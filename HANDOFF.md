@@ -16,7 +16,7 @@
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
 - 当前已发布版本：v0.6.8-scroll，见 https://github.com/musiyun124/Shixin/releases/tag/v0.6.8-scroll
-- v0.6.9-icon：加入用户绘制的桌面图标，已完成本机编译和校验，尚未发布到 GitHub Releases。
+- v0.6.9-icon：加入用户绘制的桌面图标，已发布到 https://github.com/musiyun124/Shixin/releases/tag/v0.6.9-icon 。
 - 目标平台：Android 12 及以上，ARM64，包名 `app.shixin.mail`。
 
 ## 已实现功能
