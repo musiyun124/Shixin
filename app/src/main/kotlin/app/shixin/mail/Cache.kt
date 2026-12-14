@@ -1,0 +1,26 @@
+package app.shixin.mail
+import android.content.Context
+import android.security.keystore.*
+import java.security.KeyStore
+import javax.crypto.*
+import javax.crypto.spec.GCMParameterSpec
+import org.json.JSONObject
+internal data class Letter(val uid:Long,val from:String,val title:String,val time:Long,val unread:Boolean,val star:Boolean,val body:String?=null,val slot:Int=0,val html:String?=null,val replyTo:String="",val messageId:String=""){val identity get()=uid or (slot.toLong() shl 32)}
+internal class Cache(ctx:Context,val slot:Int){
+ private val db=ctx.openOrCreateDatabase(if(slot==0)"inbox.db" else "mail-$slot.db",0,null)
+ init{db.execSQL("CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY,data BLOB NOT NULL)")}
+ private val alias=if(slot==0)"sx1" else "sx1-$slot"
+ private val key by lazy {
+  val ks=KeyStore.getInstance("AndroidKeyStore").apply{load(null)}
+  ks.getKey(alias,null) as? SecretKey ?: KeyGenerator.getInstance("AES","AndroidKeyStore").run{
+   init(KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT).setBlockModes("GCM").setEncryptionPaddings("NoPadding").build());generateKey()
+  }
+ }
+ private fun put(id:Long,s:String){val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,key);c.updateAAD(id.toString().toByteArray());db.execSQL("INSERT OR REPLACE INTO entries VALUES(?,?)",arrayOf(id,c.iv+c.doFinal(s.toByteArray())))}
+ private fun decode(id:Long,x:ByteArray):String{val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,key,GCMParameterSpec(128,x,0,12));c.updateAAD(id.toString().toByteArray());return String(c.doFinal(x,12,x.size-12),Charsets.UTF_8)}
+ fun info()=db.rawQuery("SELECT data FROM entries WHERE id=0",null).use{if(it.moveToFirst())JSONObject(decode(0,it.getBlob(0))) else JSONObject()}
+ fun wipe(){db.execSQL("DELETE FROM entries")}
+ fun save(x:Letter){put(x.uid,JSONObject().put("f",x.from).put("t",x.title).put("d",x.time).put("u",x.unread).put("s",x.star).put("b",x.body).put("html",x.html).put("reply",x.replyTo).put("mid",x.messageId).toString())}
+ fun commit(meta:JSONObject,rows:List<Letter>,reset:Boolean){db.beginTransaction();try{if(reset)wipe();put(0,meta.toString());rows.forEach{save(it)};db.setTransactionSuccessful()}finally{db.endTransaction()}}
+ fun list()=db.rawQuery("SELECT id,data FROM entries WHERE id>0 ORDER BY id DESC",null).use{cur->buildList{while(cur.moveToNext()){val id=cur.getLong(0);val o=JSONObject(decode(id,cur.getBlob(1)));add(Letter(id,o.getString("f"),o.getString("t"),o.getLong("d"),o.getBoolean("u"),o.getBoolean("s"),if(o.has("b"))o.getString("b") else null,html=if(o.has("html"))o.getString("html") else null,replyTo=o.optString("reply"),messageId=o.optString("mid")))}}}
+}

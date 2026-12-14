@@ -1,0 +1,28 @@
+package app.shixin.mail
+import android.content.Context
+import kotlinx.coroutines.*
+internal data class Account(val slot:Int,val address:String,val more:Boolean,val last:Long,val messages:List<Letter>,val oauth:Boolean=false)
+internal class Accounts(private val ctx:Context){
+ private val slots=java.util.concurrent.ConcurrentHashMap<Int,Cache>()
+ fun db(i:Int)=slots.computeIfAbsent(i){Cache(ctx,it)}
+ fun load():List<Account>{
+  val ids=ctx.databaseList().mapNotNull{Regex("mail-([0-9]+)[.]db").matchEntire(it)?.groupValues?.get(1)?.toIntOrNull()}
+  return (listOf(0)+ids).distinct().sorted().mapNotNull{i->
+   val c=db(i);val meta=c.info();val addr=meta.optString("user")
+   if(addr.isEmpty())null else Account(i,addr,meta.optBoolean("more"),meta.optLong("last"),c.list().map{it.copy(slot=i)},meta.optBoolean("oauth"))
+  }
+ }
+ suspend fun fetch(targets:List<Account>,secret:String,limit:Int,older:Boolean,full:Boolean,id:Long,mark:Boolean):String=coroutineScope{
+  targets.chunked(3).flatMap{batch->batch.map{acc->async(Dispatchers.IO){
+   val name=acc.address.substringAfter('@')
+   try{
+    val cache=db(acc.slot);val info=cache.info();check(info.optString("user",acc.address)==acc.address)
+    val skipped=if(info.optBoolean("oauth")) GoogleMail.authorized(ctx,acc.address).sync(cache,acc.address,limit,older,full,id,mark) else receive(cache,acc.address,secret.ifEmpty{info.getString("key")},limit,older,full,id,mark)
+    if(skipped>0)"$name：$skipped 封正文暂不支持" else ""
+   }catch(e:CancellationException){throw e}
+   catch(e:NeedsConsent){"Gmail：请在账户页重新授权"}
+   catch(e:javax.mail.AuthenticationFailedException){if(name.equals("gmail.com",true))"Gmail：请检查应用专用密码和账户权限" else "$name：请检查 IMAP 和授权码"}
+   catch(e:Exception){if(acc.oauth)"Gmail：请检查网络或重新授权" else "$name：收信失败，请检查网络和 IMAP 设置"}
+  }}.awaitAll()}.filter{it.isNotEmpty()}.joinToString("；")
+ }
+}

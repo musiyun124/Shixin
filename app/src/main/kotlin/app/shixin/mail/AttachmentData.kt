@@ -1,0 +1,85 @@
+package app.shixin.mail
+
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.util.UUID
+import javax.mail.Multipart
+import javax.mail.Part
+import javax.mail.internet.MimeUtility
+
+internal object AttachmentPolicy {
+    external fun remaining(used: Long, current: Int, adding: Int): Int
+    external fun incomingLimit(): Int
+}
+internal class FileLimit : Exception()
+internal class FileUnavailable : Exception()
+internal data class FileSpec(val name: String, val mime: String, val size: Int,
+                             val id: String = UUID.randomUUID().toString())
+internal fun validateFiles(files: List<FileSpec>) {
+    if (files.any { it.size < 0 } || AttachmentPolicy.remaining(files.sumOf { it.size.toLong() },files.size,0) < 0) throw FileLimit()
+    require(files.distinctBy { it.id }.size == files.size)
+    files.forEach { require(UUID.fromString(it.id).toString() == it.id && fileLabel(it.name) == it.name && fileType(it.mime) == it.mime) }
+}
+internal class MailFile(val spec: FileSpec, val bytes: ByteArray) {
+    init {
+        require(spec.size == bytes.size && spec.name == fileLabel(spec.name) && spec.mime == fileType(spec.mime))
+    }
+}
+internal data class RemoteFile(val path: List<Int>, val name: String, val mime: String,
+                               val size: Long, val source: String, val partId: String = "")
+
+private val badName = Regex("""[\p{Cc}\p{Cf}\p{Zl}\p{Zp}:*?"<>|;]""")
+private val mimePattern = Regex("""[a-z0-9][a-z0-9.+_-]{0,50}/[a-z0-9][a-z0-9.+_-]{0,96}""")
+internal fun fileType(raw: String?): String {
+    val type = raw.orEmpty().substringBefore(';').trim().lowercase()
+    return if (mimePattern.matches(type) && !type.startsWith("multipart/") && !type.startsWith("message/")) type
+           else "application/octet-stream"
+}
+internal fun fileLabel(raw: String?): String {
+    val base = raw.orEmpty().substringAfterLast('/').substringAfterLast('\\')
+        .replace(badName, "_").trim(' ', '.').ifBlank { "附件.bin" }
+    if (base.toByteArray().size <= 180) return base
+    val ext = base.substringAfterLast('.', "").takeIf { it.length in 1..14 && it.all(Char::isLetterOrDigit) }
+    val stem = if (ext == null) base else base.dropLast(ext.length + 1)
+    val stop = stem.offsetByCodePoints(0, minOf(32, stem.codePointCount(0,stem.length)))
+    return stem.substring(0,stop) + "…" + (ext?.let { ".$it" } ?: "")
+}
+
+// Provider-reported lengths may be missing or stale. Cap the actual stream, too.
+internal fun InputStream.readCapped(max: Int): ByteArray {
+    if (max < 0) throw FileLimit()
+    val result = ByteArrayOutputStream(minOf(32768, max))
+    val buf = ByteArray(32768)
+    while (true) {
+        val n = read(buf, 0, minOf(buf.size - 1, max - result.size()) + 1)
+        if (n < 0) break
+        if (n == 0) throw FileUnavailable()
+        if (n > max - result.size()) throw FileLimit()
+        result.write(buf, 0, n)
+    }
+    return result.toByteArray()
+}
+
+internal fun imapFiles(root: Part, source: String): List<RemoteFile> {
+    val result = mutableListOf<RemoteFile>()
+    var remaining = 256
+    fun visit(p: Part, path: List<Int>) {
+        if (--remaining < 0 || path.size > 10) throw FileLimit()
+        val name = p.fileName.orEmpty()
+        if (name.isNotBlank() || p.disposition.equals(Part.ATTACHMENT, true)) {
+            val decoded = runCatching { MimeUtility.decodeText(name) }.getOrDefault(name)
+            result.add(RemoteFile(path,fileLabel(decoded),fileType(p.contentType),p.size.toLong(),source))
+        } else if (p.isMimeType("multipart/*")) {
+            val parts = p.content as Multipart
+            for (i in 0 until parts.count) visit(parts.getBodyPart(i), path + i)
+        }
+    }
+    visit(root, emptyList())
+    return result
+}
+internal fun imapFileBytes(root: Part, target: RemoteFile, source: String, max: Int): ByteArray {
+    if (source != target.source || target.path.size > 10) throw FileUnavailable()
+    if (target !in imapFiles(root,source)) throw FileUnavailable()
+    val part = target.path.fold(root) { p, index -> (p.content as Multipart).getBodyPart(index) }
+    return part.inputStream.use { it.readCapped(max) }
+}

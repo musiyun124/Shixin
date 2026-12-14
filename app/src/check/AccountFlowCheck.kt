@@ -1,0 +1,23 @@
+package app.shixin.mail
+fun main() {
+    val first=Account(0,"first@example.invalid",false,0,emptyList())
+    val second=Account(2,"second@example.invalid",false,0,emptyList(),true)
+    val all=listOf(first,second)
+    val add=AccountFormTarget()
+    check(add.resolve(all, " " + first.address.uppercase() + " ")==null)
+    check(add.resolve(all,second.address)==null)
+    check(add.resolve(all," ")==null)
+    check(add.resolve(all,"third@example.invalid")?.slot==1)
+    check(add.resolve(emptyList(),"third@example.invalid")?.slot==0)
+    val edit=AccountFormTarget(first)
+    check(edit.resolve(all,second.address)==first)
+    val changed=listOf(first.copy(address="changed@example.invalid"))
+    check(edit.resolve(changed,first.address)==null)
+    check(changed.matchingAccount(first)==null)
+    check(all.matchingAccount(first.copy(last=100))==first)
+    check(runCatching{AccountFormTarget(second)}.isFailure)
+    check(second.updateLabel=="重新授权")
+    check(second.copy(address="@gmail.com", oauth=false).updateLabel=="更新应用密码")
+    check(first.updateLabel=="更新授权码")
+    println("Account flow: 13 checks OK")
+}

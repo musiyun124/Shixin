@@ -1,0 +1,38 @@
+plugins {
+ id("com.android.application") version "9.4.1"
+ id("org.jetbrains.kotlin.plugin.compose") version "2.4.20"
+}
+// Keep the existing local signing configuration. Only the APK for device testing
+// disables runtime debugging; an ordinary assembleDebug can still use a debugger.
+val deviceApk = providers.gradleProperty("shixinDeviceApk").orNull == "true"
+android {
+ if (deviceApk) {
+  buildTypes { getByName("debug") { isDebuggable = false } }
+ }
+ namespace = "app.shixin.mail"
+ buildToolsVersion = "37.0.0"
+ compileSdk { version = release(37) { minorApiLevel = 1 } }
+ defaultConfig {
+  applicationId = "app.shixin.mail"
+  minSdk = 31
+  targetSdk = 37
+  versionCode = 28
+  versionName = "0.6.8-scroll"
+ }
+ buildFeatures { compose = true }
+ packaging {
+  resources {
+   merges += setOf("META-INF/NOTICE.md", "META-INF/LICENSE.md")
+  }
+ }
+}
+dependencies {
+ implementation("com.google.android.gms:play-services-auth:21.3.0")
+ implementation("androidx.compose.material3:material3:1.4.0")
+ implementation("org.jsoup:jsoup:1.18.3")
+ implementation("com.sun.mail:android-mail:1.6.7")
+ implementation("com.sun.mail:android-activation:1.6.7")
+ implementation("androidx.activity:activity-compose:1.13.0")
+ implementation("androidx.compose.foundation:foundation:1.13.0")
+ implementation("io.github.itoseo:coui:17.0.1")
+}

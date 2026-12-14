@@ -1,0 +1,37 @@
+package app.shixin.mail
+import org.jsoup.Jsoup
+fun main(){
+    val original="Contact reader@example.org with 762821 or see https://example.org/a?id=42"
+    val plan=TextPlan.make(original,null)
+    val safe=plan.masked.single()
+    check(!safe.contains("reader@") && !safe.contains("https://") && !safe.contains("762821"))
+    check(plan.restore(0,safe)==original)
+    check(runCatching{plan.restore(0,"错过占位符")}.isFailure)
+    check(redactForWeb(original).count{it=='…'}==3)
+    val html="<p>Hello</p><a href=\"https://example.org/doc\">Read</a>"
+    val rich=TextPlan.make("Hello Read",html)
+    check(rich.rich && rich.originals==listOf("Hello","Read"))
+    val tr=listOf("你好","阅读 <b>说明</b>")
+    val result=Jsoup.parse(rich.styled(tr,false)!!)
+    check(result.selectFirst("a")!!.attr("href")=="https://example.org/doc")
+    check(result.select("b").isEmpty() && result.text().contains("<b>说明</b>"))
+    check(rich.styled(tr,true)!!.contains("Hello"))
+    val paragraphs=TextPlan.make("Hello\n\nWelcome",null)
+    check(paragraphs.plain(listOf("您好","","欢迎"),true).contains("Hello\n您好"))
+    check(paragraphs.batches().single()==listOf(0,2))
+    val long="A".repeat(2399)+"🍀"+"B".repeat(3000)
+    val parts=TextPlan.make(long,null)
+    check(parts.originals.joinToString("")==long && parts.originals.none{it.last().isHighSurrogate()})
+    check(parts.batches().all{ b->b.sumOf{parts.masked[it].length}<=3200 })
+    check(aiEndpoint("https://example.org/v1/").toString()=="https://example.org/v1/chat/completions")
+    check(runCatching{aiEndpoint("http://example.org")}.isFailure)
+    check(runCatching{aiEndpoint("https://example.org/?q=abc")}.isFailure)
+    check(runCatching{aiEndpoint("https://user@example.org/v1")}.isFailure)
+    val gateway=aiEndpoint("http://127.0.0.1:3425/v1/")
+    check(gateway.toString()=="http://127.0.0.1:3425/v1/chat/completions")
+    check(gateway.resolve("../models").toString()=="http://127.0.0.1:3425/v1/models")
+    check(aiEndpoint("http://localhost:3425/v1").host=="localhost")
+    check(runCatching{aiEndpoint("http://127.0.0.1.example.org/v1")}.isFailure)
+    check(runCatching{aiEndpoint("http://192.168.1.1/v1")}.isFailure)
+    println("Translation 21 checks OK (offline)")
+}

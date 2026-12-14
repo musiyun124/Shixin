@@ -1,0 +1,40 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")"
+d=app/src/main/kotlin/app/shixin/mail
+libs=.tools/gradle-9.6.0/lib
+root="$HOME/.gradle/caches/modules-2/files-2.1"
+cp=$(find "$libs" -name 'kotlin-stdlib-[0-9]*.jar' | head -1):$(find "$root/com.sun.mail" "$root/org.jsoup/jsoup" -name '*.jar' | paste -sd :)
+mkdir -p output
+tmp=$(mktemp -d output/checkmail.XXXXXX)
+trap 'rm -f -- "$tmp"/{test.jar,libshixin.so,core.o,Models.kt,DraftParts.kt,LocalDraft.kt}; rmdir "$tmp"' EXIT
+cp="$cp:$libs/gson-2.13.1.jar"
+# Use the production data classes, account hash, draft format and file chunk operations.
+# Android's ContentResolver, Keystore/SQLite and networking are deliberately not run here.
+{
+    echo 'package app.shixin.mail'
+    echo 'import java.security.MessageDigest'
+    grep '^internal data class Account(' "$d/Accounts.kt"
+    grep '^internal data class Letter(' "$d/Cache.kt"
+    sed -n '/^internal fun fingerprint/,/^internal val Account.owner/p' "$d/LocalVault.kt"
+} > "$tmp/Models.kt"
+{
+    echo 'package app.shixin.mail'
+    echo 'import java.util.Base64'
+    sed -n '/^private const val BLOCK/,$p' "$d/DraftFiles.kt"
+} > "$tmp/DraftParts.kt"
+sed '/^internal fun respond(/,$d' "$d/Delivery.kt" > "$tmp/LocalDraft.kt"
+rustc --crate-type lib -C panic=abort -O --emit=obj core/src/lib.rs -o "$tmp/core.o"
+ld.lld -shared -z defs -z max-page-size=16384 -soname libshixin.so "$tmp/core.o" -o "$tmp/libshixin.so"
+sources=("$d/InboxText.kt" "$d/InboxRows.kt" app/src/check/InboxRowsCheck.kt
+         "$d/AccountFlow.kt" app/src/check/AccountFlowCheck.kt "$d/Outbox.kt" "$d/AttachmentData.kt" "$d/GoogleFileData.kt"
+         "$tmp/Models.kt" "$tmp/DraftParts.kt" "$tmp/LocalDraft.kt"
+         app/src/check/{TestVault,JsonAdapter,FileFlowCheck,OutboxCheck,AttachmentCheck}.kt)
+if [[ -e app/src/check/TranslationCheck.kt ]]; then sources+=("$d/TextPlan.kt" app/src/check/TranslationCheck.kt); fi
+java -Xmx420m -cp "$libs/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -classpath "$cp" -d "$tmp/test.jar" "${sources[@]}"
+java -cp "$tmp/test.jar:$cp" app.shixin.mail.InboxRowsCheckKt
+java -cp "$tmp/test.jar:$cp" app.shixin.mail.AccountFlowCheckKt
+java -cp "$tmp/test.jar:$cp" app.shixin.mail.OutboxCheckKt
+java -Djava.library.path="$tmp" -cp "$tmp/test.jar:$cp" app.shixin.mail.AttachmentCheckKt
+java -Djava.library.path="$tmp" -cp "$tmp/test.jar:$cp" app.shixin.mail.FileFlowCheckKt
+if [[ -e app/src/check/TranslationCheck.kt ]]; then java -cp "$tmp/test.jar:$cp" app.shixin.mail.TranslationCheckKt; fi
