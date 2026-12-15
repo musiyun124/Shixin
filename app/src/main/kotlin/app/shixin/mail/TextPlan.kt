@@ -4,14 +4,88 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.TextNode
 import java.net.URI
 
-internal fun aiEndpoint(raw:String):URI {
-    val base=URI(raw.trim().trimEnd('/'))
-    val local=base.scheme.equals("http",true) && base.host?.lowercase() in setOf("127.0.0.1","localhost")
-    require((base.scheme.equals("https",true) || local) && !base.host.isNullOrBlank() && base.userInfo==null &&
-        base.fragment==null && base.rawQuery==null && !base.isOpaque && base.port in -1..65535 && base.port!=0)
-    require(!base.path.endsWith("/chat/completions"))
-    return URI(base.toASCIIString()+"/chat/completions")
+internal const val AI_CHAT = "chat"
+internal const val AI_RESPONSES = "responses"
+internal const val AI_ANTHROPIC = "anthropic"
+internal val AI_PROTOCOLS = listOf(
+    AI_CHAT to "OpenAI Chat Completions",
+    AI_RESPONSES to "OpenAI Responses",
+    AI_ANTHROPIC to "Anthropic Messages",
+)
+internal fun aiProtocolLabel(protocol: String) =
+    AI_PROTOCOLS.firstOrNull { it.first == protocol }?.second ?: AI_PROTOCOLS[0].second
+
+internal data class AiPreset(val id: String, val label: String, val protocol: String,
+                             val base: String, val modelsUrl: String)
+internal val AI_PRESETS = listOf(
+    AiPreset("custom", "自定义供应商", AI_CHAT, "", ""),
+    AiPreset("openai", "OpenAI", AI_CHAT, "https://api.openai.com/v1", "https://api.openai.com/v1/models"),
+    AiPreset("deepseek", "DeepSeek", AI_CHAT, "https://api.deepseek.com", "https://api.deepseek.com/models"),
+    AiPreset("mimo", "Xiaomi MiMo", AI_CHAT, "https://api.xiaomimimo.com/v1", "https://api.xiaomimimo.com/v1/models"),
+    AiPreset("opencode_go", "OpenCode Go", AI_CHAT, "https://opencode.ai/zen/go/v1", "https://opencode.ai/zen/go/v1/models"),
+)
+internal fun aiPreset(id: String) = AI_PRESETS.firstOrNull { it.id == id }
+
+private fun validatedAiUrl(raw: String): URI {
+    val uri = URI(raw.trim().trimEnd('/'))
+    val local = uri.scheme.equals("http", true) && uri.host?.lowercase() in setOf("127.0.0.1", "localhost")
+    require((uri.scheme.equals("https", true) || local) && !uri.host.isNullOrBlank() && uri.userInfo == null &&
+        uri.fragment == null && uri.rawQuery == null && !uri.isOpaque && uri.port in -1..65535 && uri.port != 0) {
+        "地址需为 HTTPS（或本机 127.0.0.1／localhost HTTP），不能包含账号、查询参数或锚点"
+    }
+    return uri
 }
+
+private fun aiSuffix(protocol: String): String = when (protocol) {
+    AI_RESPONSES -> "/responses"
+    AI_ANTHROPIC -> "/messages"
+    AI_CHAT -> "/chat/completions"
+    else -> throw IllegalArgumentException("不支持的协议：$protocol")
+}
+
+// Base URL plus the protocol endpoint. Order bookkeeping lives in the HTTP layer.
+internal fun aiEndpoint(raw: String, protocol: String = AI_CHAT): URI {
+    val base = validatedAiUrl(raw)
+    require(!base.path.endsWith("/chat/completions") && !base.path.endsWith("/responses") &&
+        !base.path.endsWith("/messages")) { "基础 URL 不要附带 /chat/completions、/responses 或 /messages" }
+    return URI(base.toASCIIString() + aiSuffix(protocol))
+}
+
+// Explicit override wins; otherwise base + /models works for all three protocols.
+internal fun aiModelsEndpoint(base: String, override: String = ""): URI {
+    val raw = override.trim()
+    if (raw.isNotEmpty()) return validatedAiUrl(raw)
+    val b = validatedAiUrl(base)
+    require(!b.path.endsWith("/chat/completions") && !b.path.endsWith("/responses") &&
+        !b.path.endsWith("/messages")) { "基础 URL 不要附带协议端点路径" }
+    return URI(b.toASCIIString() + "/models")
+}
+
+internal data class AiHeader(val name: String, val value: String)
+private val aiHeaderName = Regex("^[!#$%&'*+.^_`|~0-9A-Za-z-]{1,64}$")
+internal fun validAiHeaderName(name: String) = aiHeaderName.matches(name)
+internal fun validAiHeaderValue(value: String) =
+    value.length <= 2048 && value.none { it == '\r' || it == '\n' || (it.code < 32 && it != '\t') }
+
+// One header per line: "Name: value". Blank lines are ignored and later duplicates win.
+internal fun parseAiHeaders(raw: String): List<AiHeader> {
+    if (raw.isBlank()) return emptyList()
+    val result = LinkedHashMap<String, AiHeader>()
+    for (line in raw.replace("\r\n", "\n").replace('\r', '\n').split('\n')) {
+        val text = line.trim()
+        if (text.isEmpty()) continue
+        val colon = text.indexOf(':')
+        require(colon > 0) { "自定义请求头需为每行一个 Name: value" }
+        val name = text.substring(0, colon).trim()
+        val value = text.substring(colon + 1).trim()
+        require(validAiHeaderName(name)) { "自定义请求头名称不合法：$name" }
+        require(validAiHeaderValue(value)) { "自定义请求头内容不合法：$name" }
+        result[name.lowercase()] = AiHeader(name, value)
+    }
+    return result.values.toList()
+}
+internal fun cleanAiModels(models: List<String>): List<String> = models.map { it.trim() }
+    .filter { it.length in 1..240 && it.none(Char::isISOControl) }.distinct()
 
 // URLs, addresses and common numeric codes stay local, not in the translation prompt.
 private val privateText=Regex("""(?i)https?://[^\s<>"']+|[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,128}@[a-z0-9.-]{1,253}|(?<![0-9])[0-9]{4,}(?![0-9])""")

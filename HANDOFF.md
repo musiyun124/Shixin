@@ -7,7 +7,7 @@
 1. 阅读 `README.md`，了解功能介绍、构建方式和工程结构。
 2. 确认本机环境：手机上的 ARM64 Linux 环境，当前使用 JDK 25、Rust 1.85、Gradle 9.6.0、Android Gradle Plugin 9.4.1、Kotlin Compose 2.4.20、Android SDK 37.1、Build Tools 37.0.0；工具链位于 `.tools/`（不入库，已被忽略）。
 3. 运行 `bash check-mail.sh`，确认离线回归通过。它不访问真实邮箱。
-4. 需要核对 Android 特有行为时运行 `app/src/check/` 中的 ART 冒烟测试。用 `javac --release 11` 编译，用 SDK 的 D8 以 `--min-api 31` 打成测试 jar，在 Android 应用私有目录中把测试 jar 和签名 APK 的测试副本设为只读，再以 `CLASSPATH="测试jar绝对路径:APK绝对路径" app_process /system/bin <测试类>` 运行。测试使用模拟邮件；至少保留 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`VerifyCodeSmoke`、`FolderSourceSmoke`、`ImapMoveSmoke`、`MoveSmoke` 的验证路径。桌面 JVM 测试不能替代 Android ICU 正则等行为验证。
+4. 需要核对 Android 特有行为时运行 `app/src/check/` 中的 ART 冒烟测试。用 `javac --release 11` 编译，用 SDK 的 D8 以 `--min-api 31` 打成测试 jar，在 Android 应用私有目录中把测试 jar 和签名 APK 的测试副本设为只读，再以 `CLASSPATH="测试jar绝对路径:APK绝对路径" app_process /system/bin <测试类>` 运行。测试使用模拟邮件；至少保留 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`FolderSourceSmoke`、`ImapMoveSmoke`、`MoveSmoke` 的验证路径。桌面 JVM 测试不能替代 Android ICU 正则等行为验证。
 5. 当前开发交付统一使用**新签名 Release**，不再交付 Debug APK。构建步骤见下文。
 6. 从 `main` 分支继续开发；每次交付前递增 `versionCode` 和 `versionName`。Git 提交不要把密钥、工具链、APK 或真实邮箱数据加入版本库。
 
@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.36-contacts-collapse`（versionCode 56），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
-- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.36 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `55df7292dce75826b210612ed22024a171273fba343f4c1697c43aff746d7734`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前源码版本：`0.6.37-ai-provider`（versionCode 57），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.37 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `b038135b920775df59d4f6ed4f4f255ff911ff4d41d62edd9575d2d085ffe678`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -44,6 +44,8 @@ bash check-mail.sh
 ## 已验证范围
 
 - `bash check-mail.sh` 离线回归通过。
+- v0.6.37 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
+- v0.6.37 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke` 在新 APK 上全部通过。
 - v0.6.36 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
 - v0.6.36 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke` 在新 APK 上全部通过。
 - v0.6.35 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
@@ -70,13 +72,13 @@ bash check-mail.sh
 - 「更多」各分类按需只读加载：已发送、草稿、回收站、垃圾箱；支持分页与搜索已加载邮件头。本地草稿仍在草稿中，可继续编辑与删除。
 - 当前筛选栏是纯文字加短下划线，文字和下划线作为居中组，间距 4dp，未选中保留 3dp 高度，按压反馈为 11dp 圆角浅底；外层保持 48dp 触达高度，不要再使用 `list=true` 的矩形灰块或 ChipTab。
 - 收件箱长按进入多选；点击切换勾选，支持当前筛选内全选、按日期组选择、批量已读/未读/星标/取消星标/移入回收站。失败保留勾选并显示进度。
-- 从右向左滑动露出星标和删除圆按钮，带跟手、回弹、48dp 触达与删除前确认；从左向右滑动切换已读／未读（v0.6.35，用户明确要求，取代旧「不要加右滑展开」约定）：`readSwipeOffset(position, width)` 限制 0..width，`shouldToggleRead(position, velocity, width)` 与 `shouldReveal` 镜像（≥38% 宽度或向右速度 >4×width 触发，反向甩动 >-4×width 取消）。`SwipeMailRow` 新增 `toggleRead` 回调，由 `MainActivity` 走 `update(x.copy(unread = !x.unread))` 写回服务器；前导面板固定蓝色 `Color(0xFF2B6CF6)`，未读时显示空心打开信封 `mailOpenIcon`（标为已读），已读时显示带点信封 `mailUnreadIcon`（标为未读）；`drawBehind` 按 `readOffset` 画蓝色底、Icon 用 `graphicsLayer` 平移居中并随进度淡入；右滑仅在行收回状态起手，已露出左侧托盘时右拖仍是收起；语义 `customActions` 增加标为已读/标为未读。
+- 从右向左滑动露出星标和删除圆按钮，带跟手、回弹、48dp 触达与删除前确认；从左向右滑动切换已读／未读（v0.6.35，用户明确要求，取代旧「不要加右滑展开」约定）：`readSwipeOffset(position, width)` 限制 0..width，`shouldToggleRead(position, velocity, width)` 与 `shouldReveal` 镜像（≥38% 宽度或向右速度 >4×width 触发，反向甩动 >-4×width 取消）。`SwipeMailRow` 新增 `toggleRead` 回调，由 `MainActivity` 走 `update(x.copy(unread = !x.unread))` 写回服务器；v0.6.37 改为与星标/删除同款的蓝色 `Color(0xFF2B6CF6)` 45dp 圆形 `SwipeButton`（52dp 触达），未读显示空心打开信封 `mailOpenIcon`（标为已读），已读显示带点信封 `mailUnreadIcon`（标为未读），`graphicsLayer` 做 p 驱动的淡入/缩放/平移，不再画整条蓝色底；右滑仅在行收回状态起手，已露出左侧托盘时右拖仍是收起；语义 `customActions` 增加标为已读/标为未读。
 - 联系人从当前收件箱本地缓存提取近期发件人，自动去重并排除自己地址，按姓名/地址搜索；点联系人写信时再单选或多选发件账户，不申请系统通讯录权限。
 - 联系人页顶栏与收件箱同构（v0.6.36 用户明确要求「联系人界面跟收件箱界面一样的效果」）：`contactHeader=rememberCouiCollapsingAppBarState(contactList)`，`CollapsingTopAppBar(state=contactHeader,searchState=contactState,title="联系人"){ SearchBar(...) }`；`Scaffold` 的 `modifier` 在 `page==1` 时接 `Modifier.nestedScroll(contactHeader.nestedScrollConnection)`，正文传 `contactInset=remember(contactHeader,pad,density){contactHeader.contentPadding(pad,density)}`。这样即使只有两三条联系人，上拉也能折叠大标题、松手因 `canScroll()` 为 false 而回弹，与收件箱一致。不要再退回 v0.6.32–v0.6.35 的静态 `TopAppBarSurface` + 自组合标题行（不会折叠也不会回弹）。搜索状态为 `contactSearching`/`contactState=rememberCouiSearchBarState(contactSearching)`，`onExpandedChange` 收起时清空 `contactQuery`，`BackHandler(page==1 && (contactSearching||contactQuery.isNotEmpty()))` 只关搜索不返回上一页；离开联系人页时 `remember(page)` 自动复位。
 - 联系人页列表必须铺满正文视口并让内容从悬浮栏下方滚过：`LazyColumn(Modifier.fillMaxSize().padding(horizontal=16.dp), contentPadding = 委托 PaddingValues)`；`ContactsPage` 的 contentPadding 必须用委托对象在 `calculateTopPadding()` 里现算 `pad.calculateTopPadding() + 8.dp`（不要 `remember` 里快照，折叠 header 的 top padding 含动画 translationY，快照会卡住不动），底部 `+12dp`。总高度 = top 8dp + `contactHeader.contentPadding` 的动画值。
 - v0.6.34 联系人「卡住」根因：联系人少时列表总高仍可能小于视口；键盘打开、列表被滚过之后收起键盘，视口恢复原高度而 LazyList 保留旧滚动偏移，顶部联系人半藏、底部留白且无法滚回。修复：`LaunchedEffect(list)` 用 `snapshotFlow { list.layoutInfo.viewportSize.height }.distinctUntilChanged()`，只在视口「变大」（键盘收起/窗口变大）时检查最后一项下方留白 > 8px，先 `list.scrollBy(-blank)` 收回，下一帧仍留白则 `list.scrollToItem(0)` 兜底。v0.6.36 改成只在视口变大时触发，避免把折叠 header 的 padding 动画误判为留白（不要在折叠顶部时持续监视留白）。
 - 联系人页不再显示「所有邮箱 · 近期发件人」灰字分组标题；`ContactsPage` 不再接收 `changeQuery`，`MailTabStrip` 之类的范围文案只出现在收件箱。
-- 联系人行是单张分组卡片：`ContactSingle/ContactFirst/ContactLast` 圆角常量为文件级，行间用 `Divider(startIndent=16.dp,endIndent=16.dp)`，与收件箱 `InboxSingle/First/Last` 一致；不要再为每行新建 `RoundedCornerShape`。
+- 联系人行是单张分组卡片：`ContactSingle/ContactFirst/ContactLast` 圆角常量为文件级，行间用 `Divider(startIndent=16.dp,endIndent=16.dp)`，与收件箱 `InboxSingle/First/Last` 一致；不要再为每行新建 `RoundedCornerShape`。v0.6.37 起首尾/单行用 `Modifier.clip(Contact*).background(colors.card)`，否则 COUI `Item` 按压高亮会按直角灰块溢出圆角。
 - 联系人页顶栏是 `CollapsingTopAppBar` 折叠大标题（与收件箱同）；`behavior`（`exitUntilCollapsedScrollBehavior`）只服务设置页 `page==2`，`Scaffold` 的 `nestedScroll` 按页选择：`when(page){1->contactHeader.nestedScrollConnection; 2->behavior.nestedScrollConnection; else->Modifier}`。
 - 联系人重算用 `contactSignature(accounts, slot)`（`slot:messages.size:last` 串联）作 key，刷新返回新 `InboxSnapshot` 而数据未变时不再重算整表；`MailContact.key` 预存小写地址，列表 key 不再每帧 `lowercase()`。
 - 「我的邮箱」位于设置二级页，只负责添加、进入对应账号收件箱、更新授权、移除账户；空状态可跳转添加。添加邮箱页不显示旧提示「QQ 和网易 163 邮箱请使用 IMAP 授权码。」实际支持服务商仍仅 QQ、163、Gmail，不宣称通用 IMAP。
@@ -94,7 +96,13 @@ bash check-mail.sh
 - `MailBody` 保留定位与背景属性；`MailLayout` 使用 `sx5` 缓存，旧缓存可在展示时升级；`FlowMail` 修复内联 `nowrap`、圆点列/列表右侧间距和卡片留白。**历史踩坑：Android ICU 曾拒绝 CSS 正则中未转义的 `}` 导致打开闪退，v0.6.13 已修复为 `\\}`，不要改回，也不要仅用桌面 JVM 测试替代 Android 测试。**
 - 远程图片策略、自动缓存正文、显示摘要、打开时标为已读、单次收取数量等设置项使用当前中文命名；正文字号三档 `15sp/17sp/20sp`，使用中英文预览和固定高度测量，`previewMeasurePolicy` 根据字体缩放测量取最高，仅渲染当前项；旧 `textSize` 非标准值回退标准。
 - 验证码识别与一键复制：`VerifyCode.kt` 从主题与正文中按关键词（验证码、校验码、动态码、安全码、verification／security／login code、one-time password、OTP、passcode 等）在关键词后 48 字符窗口内取候选，支持全角数字和 `483 920`／`483-920` 写法；电话、订单号、快递单号、金额、日期、版本号与同位重复数字会被排除，未命中提示语时不显示。`VerifyCodeUi.kt` 在阅读器（含「更多」分类里的只读详情）标题区显示「邮件中的验证码 + 复制」，只把验证码本身写入剪贴板，不复制上下文；识别完全在本机进行，不写入缓存、不发送给翻译服务。
-- 写信、回复、转发、抄送、密送、附件与本地草稿，附件和草稿加密存储；AI 翻译保持 OpenAI 兼容接口、拉取模型、双语对照、结果缓存；支持本地 AI 网关，其他外部地址要求 HTTPS。
+- 写信、回复、转发、抄送、密送、附件与本地草稿，附件和草稿加密存储。
+- v0.6.37 翻译 AI 供应商完整配置（`TextPlan.kt` 的 `AI_CHAT/AI_RESPONSES/AI_ANTHROPIC`、`AI_PROTOCOLS`、`AI_PRESETS`、`aiEndpoint(base, protocol)`、`aiModelsEndpoint`、`parseAiHeaders/cleanAiModels`，`Translate.kt` 的 `Engine`、`fetchModels`、`request`，`TranslationUi.kt` 的 `TranslationSettings`/`ProviderEditor`）：
+  - 协议：OpenAI Chat Completions（`base+/chat/completions`）、OpenAI Responses（`base+/responses`，请求 `instructions`+`input`，解析 `output_text` 或 `output[].content[].text`）、Anthropic Messages（`base+/messages`，`x-api-key`+`anthropic-version: 2023-06-01`，`max_tokens=8192`，`system`+`messages`，解析 `content[].text`）。
+  - 预设与默认值：自定义供应商（空）、OpenAI `https://api.openai.com/v1`、DeepSeek `https://api.deepseek.com`、Xiaomi MiMo `https://api.xiaomimimo.com/v1`、OpenCode Go `https://opencode.ai/zen/go/v1`；模型列表 URL 默认是各自 `base+/models`，选择预设会填协议/基础 URL/模型列表 URL 与默认名称（可改）。服务类型固定显示「文字翻译」。
+  - 一条 `Engine` 保存：`preset/protocol/base/modelsUrl/key/model(默认)/models(多模型)/headers`，`encode()` 写 `v=2`；`decode` 兼容旧配置（默认 `chat`/`custom`/无 headers/单模型），旧配置翻译缓存指纹仍用 `sx-translate-v1` 公式不失效；有协议/请求头时用 `sx-translate-v2` 并在指纹中纳入协议与 headers。
+  - 模型列表 URL 可选覆盖；`fetchModels(base,key,protocol,modelsUrl,headers)` 兼作「测试连接」与「获取并保存模型列表」，拉取结果与已有模型合并去重，若默认模型不在列表取第一个；编辑时 Key 留空使用 `current.key`。自定义请求头 `Name: value` 每行一个、同名后者覆盖（大小写不敏感），保存/拉取/翻译都后置设置以覆盖内置头（允许覆盖 `Authorization`），并做名称/控制字符校验。
+  - 注意 Kotlin 泛型后直接 `=` 会与 `>=` 冲突：写 `List<Pair<String,String>> = emptyList()` 要留空格；v0.6.37 曾因此编译失败。
 - COUI-Kit 界面和用户绘制的方形、圆形、自适应、单色主题图标。
 
 ## 用户已确定的决定
@@ -130,7 +138,7 @@ bash check-mail.sh
 - 继续真机检查长按/侧滑手感、不同字号下 COUI 工具栏布局、批量进度与失败反馈、设置/我的邮箱/添加邮箱逐级返回，以及联系人选取发件账户。
 - 联系人页、收件箱和设置页的滚动帧率需在真机复核：本机 `dumpsys gfxinfo` 不可用，v0.6.31 的掉帧结论来自代码路径推导，尚未实测。
 - 真实账号上验证 Google 授权：账号选择器、同意页、移除后重新添加另一个 Google 账号、授权超时/DEVELOPER_ERROR 提示。
-- 真实邮箱的发信、附件收发和在线翻译仍需更多端到端验证。
+- 真实邮箱的发信、附件收发和在线翻译仍需更多端到端验证；三种 AI 协议尤其 OpenAI Responses / Anthropic Messages、自定义请求头覆盖与模型列表端点需用真实 Key 真机核对。
 - 正式发布前的发布签名管理、隐私说明、开源许可选择和生产 OAuth 配置。
 - 当前开发环境没有配置 Git HTTPS/SSH 推送凭据；如在新环境推送，先由用户在终端、凭据助手或 SSH 中完成授权，不要把 token 或密码写入仓库或聊天记录。
 

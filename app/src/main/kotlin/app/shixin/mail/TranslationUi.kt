@@ -10,12 +10,12 @@ import kotlinx.coroutines.*
 @Composable internal fun TranslationSettings(vault:LocalVault){
     val scope=rememberCoroutineScope()
     var configs by remember { mutableStateOf(emptyList<Engine>()) }
-    var name by remember { mutableStateOf("") }; var base by remember { mutableStateOf("") }
-    var model by remember { mutableStateOf("") }; var key by remember { mutableStateOf("") }
-    var models by remember{mutableStateOf(emptyList<String>())};var picking by remember{mutableStateOf(false)}
-    var error by remember { mutableStateOf("") };var busy by remember { mutableStateOf(false) }
-    var expanded by remember { mutableStateOf(false) };var clear by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var clear by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<Engine?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    var editing by remember { mutableStateOf<Engine?>(null) }
     fun update(action:()->Unit){
         busy=true;error=""
         scope.launch {
@@ -25,52 +25,34 @@ import kotlinx.coroutines.*
         }
     }
     LaunchedEffect(Unit){update{}}
-    com.itos.coui.layout.Group(title="AI 服务",footer="点击翻译时使用所选的 OpenAI 兼容服务。"){
-    configs.forEach { e->
-        com.itos.coui.layout.Item(summary={com.itos.coui.text.Text(text=e.model,kind=com.itos.coui.text.CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},trailing={Action("移除",!busy){deleting=e}}){com.itos.coui.text.Text(text=e.name,kind=com.itos.coui.text.CouiTextKind.ItemTitle)}
-        com.itos.coui.layout.Divider()
+    if(adding||editing!=null){
+        key(adding,editing?.id){
+            ProviderEditor(vault,if(adding) null else editing,
+                onChanged={configs=it},
+                onBack={if(!busy){adding=false;editing=null}})
+        }
+        return
     }
-    com.itos.coui.layout.Item(enabled=!busy,onClick={expanded=!expanded;models=emptyList();model="";picking=false;key="";error=""}){com.itos.coui.text.Text(text=if(expanded)"取消添加" else "＋  添加 AI 服务",kind=com.itos.coui.text.CouiTextKind.ItemTitle,color=colors.accentOnSurface)}
-    }
-    if (expanded) MailForm("服务配置", footer = "支持 HTTPS 服务和本机网关，例如 http://127.0.0.1:3425/v1。") {
-        Field("服务名称（可选）",name,!busy,limit=60){name=it}
-        Field("Base URL",base,!busy,limit=500,keyboard=androidx.compose.ui.text.input.KeyboardType.Uri){base=it;models=emptyList();model=""}
-        Field("API Key",key,!busy,password=true){key=it;model="";models=emptyList()}
-        FormActions {
-            Action(if(busy)"处理中…" else "拉取模型",!busy && base.isNotBlank() && key.isNotBlank(),modifier=Modifier.fillMaxWidth()){
-                busy=true;error="";model="";models=emptyList()
-                val url=base.trim();val secret=key.trim()
-                scope.launch{
-                    try {
-                        models=withContext(Dispatchers.IO){fetchModels(url,secret)}
-                        if(models.isEmpty())error="未返回可用模型" else picking=true
-                    }catch(e:TranslationHttp){error="模型列表请求失败（HTTP ${e.status}），请检查地址、Key 和 /models 支持情况"}
-                    catch(e:java.net.ConnectException){error="连接失败，请检查网关是否已启动、端口是否正确"}
-                    catch(e:java.net.SocketTimeoutException){error="网关响应超时"}
-                    catch(e:org.json.JSONException){error="模型列表格式不兼容，需要 data 数组和 id 字段"}
-                    catch(e:IllegalArgumentException){error="请检查地址和 Key，HTTP 仅限本机 127.0.0.1 或 localhost"}
-                    catch(e:Exception){error="无法获取模型，请检查网络或网关配置"}
-                    finally{busy=false}
+    com.itos.coui.layout.Group(title="AI 服务",footer="点击翻译时使用所选配置及其默认模型；支持 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages。") {
+        configs.forEach { e->
+            key(e.id){
+                com.itos.coui.layout.Item(enabled=!busy,onClick={ if(!busy){editing=e} },
+                    summary={com.itos.coui.text.Text(text=e.model+" · "+aiProtocolLabel(e.protocol)+(if(e.models.size>1)" · ${e.models.size} 个模型" else ""),
+                        kind=com.itos.coui.text.CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
+                    trailing={Action("移除",!busy){deleting=e}}) {
+                    com.itos.coui.text.Text(text=e.name,kind=com.itos.coui.text.CouiTextKind.ItemTitle)
                 }
-            }
-            if(models.isNotEmpty()){
-                Action(model.ifEmpty{"选择模型"},!busy,modifier=Modifier.fillMaxWidth()){picking=true}
-                MailChoices(picking,"选择翻译模型",models,models.indexOf(model),{picking=false}){model=models[it]}
-            }
-            Action("保存配置",!busy && model in models,primary=true,modifier=Modifier.fillMaxWidth()){
-                val engine=runCatching{Engine.create(name.trim(),base.trim(),model.trim(),key.trim())}.getOrNull()
-                if(engine==null)error="请填写 HTTPS 或本机网关地址、模型和 Key，地址不要带 /chat/completions 或查询参数。"
-                else{
-                    update { vault.write("app",LocalVault.CONFIG,engine.id,engine.encode()) }
-                    name="";model="";key="";base="";expanded=false;models=emptyList()
-                }
+                com.itos.coui.layout.Divider()
             }
         }
+        com.itos.coui.layout.Item(enabled=!busy,onClick={ if(!busy){error="";adding=true;editing=null} }){
+            com.itos.coui.text.Text(text="＋  添加 AI 服务",kind=com.itos.coui.text.CouiTextKind.ItemTitle,color=colors.accentOnSurface)
+        }
     }
-    if (error.isNotBlank()) T(error, 14, m = Modifier.padding(horizontal = 32.dp, vertical = 8.dp), lines = 4)
+    if(error.isNotBlank()) T(error,14,m=Modifier.padding(horizontal=32.dp,vertical=8.dp),lines=4)
     com.itos.coui.layout.Group {
-        com.itos.coui.layout.Item(enabled = !busy, onClick = { clear = true }) {
-            com.itos.coui.text.Text(text = "清除译文缓存", kind = com.itos.coui.text.CouiTextKind.ItemTitle)
+        com.itos.coui.layout.Item(enabled=!busy,onClick={clear=true}) {
+            com.itos.coui.text.Text(text="清除译文缓存",kind=com.itos.coui.text.CouiTextKind.ItemTitle)
         }
     }
     if(clear)Confirm("清除译文？","清除所有账户的本地翻译缓存，不删除邮件、草稿和服务配置。","清除",{clear=false}){
@@ -79,6 +61,186 @@ import kotlinx.coroutines.*
     deleting?.let{e->Confirm("移除 ${e.name}？","将删除这份本地服务配置和 Key。已缓存的译文可使用清除缓存功能删除。","移除",{deleting=null}){
         deleting=null;update{vault.delete("app",LocalVault.CONFIG,e.id)}
     }}
+}
+
+@Composable private fun ProviderEditor(
+    vault:LocalVault,initial:Engine?,onChanged:(List<Engine>)->Unit,onBack:()->Unit
+){
+    val scope=rememberCoroutineScope()
+    var current by remember { mutableStateOf(initial) }
+    var preset by remember { mutableStateOf(initial?.preset ?: "custom") }
+    var name by remember { mutableStateOf(initial?.name.orEmpty()) }
+    var protocol by remember { mutableStateOf(initial?.protocol ?: AI_CHAT) }
+    var base by remember { mutableStateOf(initial?.base.orEmpty()) }
+    var key by remember { mutableStateOf("") }
+    var modelsUrl by remember { mutableStateOf(initial?.modelsUrl.orEmpty()) }
+    var models by remember { mutableStateOf(initial?.models ?: emptyList()) }
+    var model by remember { mutableStateOf(initial?.model.orEmpty()) }
+    var headersText by remember { mutableStateOf(initial?.headers?.joinToString("\n"){"${it.first}: ${it.second}"}.orEmpty()) }
+    var addOpen by remember { mutableStateOf(false) }
+    var newModel by remember { mutableStateOf("") }
+    var status by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    val effectiveKey=key.trim().takeIf{it.isNotEmpty()} ?: current?.key.orEmpty()
+    fun buildEngine():Engine{
+        val hdr=parseAiHeaders(headersText).map{it.name to it.value}
+        return Engine.create(name.trim(),base.trim(),model.trim(),effectiveKey.trim(),
+            preset=preset,protocol=protocol,modelsUrl=modelsUrl.trim(),models=models,headers=hdr,
+            id=current?.id ?: java.util.UUID.randomUUID().toString())
+    }
+    fun save(close:Boolean){
+        if(busy)return
+        error="";status=""
+        val engine=try{buildEngine()}catch(e:IllegalArgumentException){
+            error=e.message?.takeIf{it.isNotBlank()}?:"请检查基础 URL、协议、模型和 API Key";return
+        }
+        busy=true
+        scope.launch {
+            try{
+                val list=withContext(Dispatchers.IO){
+                    vault.write("app",LocalVault.CONFIG,engine.id,engine.encode())
+                    Engine.all(vault)
+                }
+                current=engine;key="";onChanged(list)
+                if(close)onBack() else status="配置已保存"
+            }catch(e:Exception){error="保存失败，请检查本机存储"}
+            finally{busy=false}
+        }
+    }
+    fun fetch(saveAfter:Boolean){
+        if(busy)return
+        error="";status=""
+        val b=base.trim();val k=effectiveKey.trim()
+        if(b.isEmpty()){error="请填写基础 URL";return}
+        if(k.isEmpty()){error="请填写 API Key";return}
+        val hdr=try{parseAiHeaders(headersText).map{it.name to it.value}}
+            catch(e:IllegalArgumentException){error=e.message?:"自定义请求头格式错误";return}
+        busy=true
+        scope.launch {
+            try{
+                val fetched=withContext(Dispatchers.IO){fetchModels(b,k,protocol,modelsUrl.trim(),hdr)}
+                if(fetched.isEmpty()){error="服务未返回可用模型";return@launch}
+                models=cleanAiModels(models+fetched)
+                if(model !in models)model=models.first()
+                status="已获取 ${fetched.size} 个模型"
+                if(saveAfter){
+                    val engine=try{buildEngine()}catch(e:IllegalArgumentException){null}
+                    if(engine!=null){
+                        val list=withContext(Dispatchers.IO){
+                            vault.write("app",LocalVault.CONFIG,engine.id,engine.encode())
+                            Engine.all(vault)
+                        }
+                        current=engine;key="";onChanged(list);status="已获取并保存 ${fetched.size} 个模型"
+                    }else status="已获取 ${fetched.size} 个模型，请补全默认模型和 Key 后保存配置"
+                }
+            }catch(e:TranslationHttp){error="模型列表请求失败（HTTP ${e.status}），请检查地址、协议、Key 与模型列表端点"}
+            catch(e:java.net.ConnectException){error="连接失败，请检查网络或服务地址"}
+            catch(e:java.net.SocketTimeoutException){error="连接超时，请检查网络"}
+            catch(e:org.json.JSONException){error="模型列表格式不兼容，需要 data 数组和 id 字段"}
+            catch(e:IllegalArgumentException){error=e.message?.takeIf{it.isNotBlank()}?:"请检查地址、协议和 API Key"}
+            catch(e:Exception){error="无法获取模型，请检查网络或服务配置"}
+            finally{busy=false}
+        }
+    }
+    fun test(){
+        if(busy)return
+        error="";status=""
+        val b=base.trim();val k=effectiveKey.trim()
+        if(b.isEmpty()){error="请填写基础 URL";return}
+        if(k.isEmpty()){error="请填写 API Key";return}
+        val hdr=try{parseAiHeaders(headersText).map{it.name to it.value}}
+            catch(e:IllegalArgumentException){error=e.message?:"自定义请求头格式错误";return}
+        busy=true
+        scope.launch {
+            try{
+                val fetched=withContext(Dispatchers.IO){fetchModels(b,k,protocol,modelsUrl.trim(),hdr)}
+                status="连接成功 · 返回 ${fetched.size} 个模型"
+            }catch(e:TranslationHttp){error="测试失败（HTTP ${e.status}），请检查地址、协议、Key 与模型列表端点"}
+            catch(e:java.net.ConnectException){error="连接失败，请检查网络或服务地址"}
+            catch(e:java.net.SocketTimeoutException){error="连接超时，请检查网络"}
+            catch(e:org.json.JSONException){error="连接成功但响应格式不兼容，需要 data 数组"}
+            catch(e:IllegalArgumentException){error=e.message?.takeIf{it.isNotBlank()}?:"请检查地址、协议和 API Key"}
+            catch(e:Exception){error="测试连接失败，请检查网络或服务配置"}
+            finally{busy=false}
+        }
+    }
+    val defaultModelUrl=remember(base){runCatching{aiModelsEndpoint(base.trim()).toString()}.getOrNull()}
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
+            RoundBack(onBack)
+            T("供应商配置",20,true,m=Modifier.padding(start=10.dp))
+        }
+        MailForm("供应商") {
+            com.itos.coui.layout.Item(trailing={
+                com.itos.coui.text.Text(text="文字翻译",kind=com.itos.coui.text.CouiTextKind.ItemValue,color=colors.onSurfaceVariant)
+            }){com.itos.coui.text.Text(text="服务类型",kind=com.itos.coui.text.CouiTextKind.ItemTitle)}
+            Field("供应商名称",name,!busy,limit=60){name=it}
+            ChoiceRow("协议",AI_PROTOCOLS.map{it.second},AI_PROTOCOLS.indexOfFirst{it.first==protocol}.coerceAtLeast(0),!busy){ idx->
+                protocol=AI_PROTOCOLS[idx].first;status="";error=""
+            }
+            ChoiceRow("供应商预设",AI_PRESETS.map{it.label},AI_PRESETS.indexOfFirst{it.id==preset}.let{if(it<0)0 else it},!busy){ idx->
+                val p=AI_PRESETS[idx];preset=p.id
+                if(p.id!="custom"){
+                    protocol=p.protocol;base=p.base;modelsUrl=p.modelsUrl
+                    if(name.isBlank()||AI_PRESETS.any{it.label==name})name=p.label
+                }
+                status="";error=""
+            }
+            Field("基础 URL",base,!busy,limit=500,keyboard=androidx.compose.ui.text.input.KeyboardType.Uri){base=it;status="";error=""}
+            Field("API Key",key,!busy,password=true){key=it;status="";error=""}
+            T(if(current!=null)"保存在本地。留空会保留已保存的密钥。" else "保存在本地，不会写入译文缓存或导出。",13,
+                c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=16.dp,vertical=2.dp),lines=2)
+            com.itos.coui.layout.Divider()
+            com.itos.coui.layout.Item(enabled=!busy,onClick={test()},trailing={PreferenceArrow()}){
+                com.itos.coui.text.Text(text="测试连接",kind=com.itos.coui.text.CouiTextKind.ItemTitle)
+            }
+        }
+        MailForm("供应商模型") {
+            com.itos.coui.layout.Item(enabled=!busy,onClick={addOpen=!addOpen},trailing={PreferenceArrow()}){
+                com.itos.coui.text.Text(text="手动添加模型",kind=com.itos.coui.text.CouiTextKind.ItemTitle)
+            }
+            if(addOpen){
+                Field("模型 ID",newModel,!busy,limit=240){newModel=it}
+                Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Action("取消",!busy,modifier=Modifier.weight(1f)){addOpen=false;newModel=""}
+                    Action("添加模型",!busy && newModel.isNotBlank(),primary=true,modifier=Modifier.weight(1f)){
+                        val add=newModel.trim()
+                        if(add.isNotEmpty()){
+                            models=cleanAiModels(models+add)
+                            if(model.isBlank())model=add
+                            newModel="";addOpen=false;status="已添加模型 $add";error=""
+                        }
+                    }
+                }
+            }
+            com.itos.coui.layout.Divider()
+            com.itos.coui.layout.Item(enabled=!busy,onClick={fetch(true)},
+                summary={com.itos.coui.text.Text(text="获取模型列表并写入当前配置",kind=com.itos.coui.text.CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
+                trailing={PreferenceArrow()}){
+                com.itos.coui.text.Text(text="获取并保存模型列表",kind=com.itos.coui.text.CouiTextKind.ItemTitle)
+            }
+            if(models.isNotEmpty()){
+                ChoiceRow("默认模型",models,models.indexOf(model).coerceAtLeast(0),!busy){model=models[it];status="";error=""}
+                T("配置中共有 ${models.size} 个模型，翻译时使用默认模型。",13,c=colors.onSurfaceVariant,
+                    m=Modifier.padding(horizontal=16.dp,vertical=2.dp),lines=2)
+            }
+        }
+        MailForm("高级") {
+            Field("模型列表 URL",modelsUrl,!busy,limit=500,keyboard=androidx.compose.ui.text.input.KeyboardType.Uri){modelsUrl=it;status="";error=""}
+            T("可选。留空时使用该协议默认的模型列表端点。"+(defaultModelUrl?.let{"\n默认：$it"}.orEmpty()),13,
+                c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=16.dp,vertical=2.dp),lines=3)
+            Field("自定义请求头",headersText,!busy,multiline=true,limit=4096){headersText=it}
+            T("可选。每行一个 Name: value，随每次请求发送；同名时覆盖内置请求头（含 Authorization）。",13,
+                c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=16.dp,vertical=2.dp),lines=4)
+        }
+        if(status.isNotBlank())T(status,14,c=colors.accentOnSurface,m=Modifier.padding(horizontal=24.dp,vertical=4.dp),lines=4)
+        if(error.isNotBlank())T(error,14,c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=24.dp,vertical=4.dp),lines=5)
+        FormActions {
+            Action(if(busy)"处理中…" else "保存配置",!busy,primary=true,modifier=Modifier.fillMaxWidth()){save(true)}
+        }
+        Spacer(Modifier.height(12.dp))
+    }
 }
 
 @Composable internal fun TranslationPanel(vault:LocalVault,acc:Account,source:String,html:String?,size:Int,

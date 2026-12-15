@@ -11,7 +11,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.*
 import androidx.compose.ui.platform.LocalDensity
@@ -105,18 +104,15 @@ private val mailUnreadIcon by lazy {
     val readLabel=if(mail.unread)"标为已读" else "标为未读"
     Box(modifier.fillMaxWidth().clipToBounds().background(colors.card)) {
         if(showRead && canSwipe) {
+            // Same circular action button as the star/trash tray, revealed from the leading edge.
             Box(Modifier.align(androidx.compose.ui.AbsoluteAlignment.CenterLeft)
-                .width(with(density){width.toDp()}).fillMaxHeight()
-                .drawBehind{
-                    val w=readOffset.coerceIn(0f,size.width)
-                    drawRect(Color(0xFF2B6CF6),size=size.copy(width=w))
-                },contentAlignment=Alignment.Center){
-                Icon(Modifier.size(23.dp).graphicsLayer{
+                .padding(horizontal=8.dp).graphicsLayer {
                     val p=(readOffset/width).coerceIn(0f,1f)
-                    alpha=p
-                    translationX=readOffset/2f-width/2f
-                },imageVector=if(mail.unread)mailOpenIcon else mailUnreadIcon,
-                    contentDescription=readLabel,tint=Color.White)
+                    alpha=p;scaleX=.72f+.28f*p;scaleY=scaleX
+                    translationX=-width*(1f-p)*.45f
+                }) {
+                SwipeButton(readLabel,if(mail.unread)mailOpenIcon else mailUnreadIcon,
+                    Color(0xFF2B6CF6),false){}
             }
         }
         if(showActions && canSwipe) {

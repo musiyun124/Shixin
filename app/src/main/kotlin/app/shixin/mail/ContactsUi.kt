@@ -8,6 +8,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.LayoutDirection
@@ -94,10 +95,11 @@ private val ContactLast = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18
             }
         }
         itemsIndexed(results, key = { _, contact -> contact.key }, contentType = { _, _ -> "contact" }) { index, contact ->
+            // Clip the press highlight to the card shape, like the inbox rows do.
             val surface = when {
-                results.size == 1 -> Modifier.background(colors.card, ContactSingle)
-                index == 0 -> Modifier.background(colors.card, ContactFirst)
-                index == results.lastIndex -> Modifier.background(colors.card, ContactLast)
+                results.size == 1 -> Modifier.clip(ContactSingle).background(colors.card)
+                index == 0 -> Modifier.clip(ContactFirst).background(colors.card)
+                index == results.lastIndex -> Modifier.clip(ContactLast).background(colors.card)
                 else -> Modifier.background(colors.card)
             }
             if (index > 0) Divider(modifier = Modifier.background(colors.card),

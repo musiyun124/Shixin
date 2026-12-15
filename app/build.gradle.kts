@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 56
-  versionName = "0.6.36-contacts-collapse"
+  versionCode = 57
+  versionName = "0.6.37-ai-provider"
  }
  buildFeatures { compose = true }
  packaging {
