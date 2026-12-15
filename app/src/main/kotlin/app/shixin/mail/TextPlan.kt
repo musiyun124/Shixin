@@ -4,6 +4,8 @@ import org.jsoup.Jsoup
 import org.jsoup.nodes.TextNode
 import java.net.URI
 
+// Mobile browser UA for image downloads and AI requests; generic Android model on purpose.
+internal const val MOBILE_UA = "Mozilla/5.0 (Linux; Android 13; Mobile) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 internal const val AI_CHAT = "chat"
 internal const val AI_RESPONSES = "responses"
 internal const val AI_ANTHROPIC = "anthropic"

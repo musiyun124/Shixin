@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.41-filter-align`（versionCode 61），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
-- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.41 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `c4853e4db669b2f02b0d2a9b6acc233c402ae93adaf8812e1926125ceba01d60`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前源码版本：`0.6.42-html-reader`（versionCode 62），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.42 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `f0063a1eb479c06714c1d39e972f957d5c5fb703753f765b5fe8c0d7ea32e512`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -44,6 +44,8 @@ bash check-mail.sh
 ## 已验证范围
 
 - `bash check-mail.sh` 离线回归通过。
+- v0.6.42 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
+- v0.6.42 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`（新渲染断言）、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
 - v0.6.41 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
 - v0.6.41 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
 - v0.6.40 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
@@ -101,8 +103,10 @@ bash check-mail.sh
 
 ### 阅读、排版与设置
 
-- HTML/纯文本、附件、远程图片、CID/内嵌、CSS 背景图、响应式 `@media max-width`、宽表格固定布局、定位、长文本与列表间距修复；`artworkWidth` 识别固定宽度图文并用 `zoom` 整体缩放。
-- `MailBody` 保留定位与背景属性；`MailLayout` 使用 `sx5` 缓存，旧缓存可在展示时升级；`FlowMail` 修复内联 `nowrap`、圆点列/列表右侧间距和卡片留白。**历史踩坑：Android ICU 曾拒绝 CSS 正则中未转义的 `}` 导致打开闪退，v0.6.13 已修复为 `\\}`，不要改回，也不要仅用桌面 JVM 测试替代 Android 测试。**
+- HTML/纯文本、附件、远程图片、CID/内嵌、CSS 背景图。
+- **v0.6.42 阅读器重构（重要）**：不再用 `applySheet`/`prepareFlow` 逐元素改写 HTML/CSS，改为保留发件人原始 HTML、`<style>`、`class`/`id` 和 `@media` 规则，交给 WebView 原生渲染（其他邮箱 App 的做法）。`MailBody.parseBody` 只做安全清理：移除 `script/iframe/object/embed/form/template/svg/...`、`on*` 事件、`srcdoc`、`javascript:`/`vbscript:`/`data:text/html`/`file:` URL，去掉 `<style>` 的 `@import`，并把 Jsoup 移到 `<head>` 的 `<style>` 移回 body 开头；仍用 `retainPictures` 标记 `data-sx` 图片/CID/背景。`MAIL_HTML_VERSION` 升到 `<!--sx6-->`，旧缓存打开时按需重渲染。`FlowMail.kt` 已删除（`check-mail.sh` 不再编译它）；`MailLayout.kt` 只剩 `needsMailLayout` 与 `mailDesignWidth(doc)`（无 `@media max-width` 时取 320..1200 的固定 px 宽度，否则 null）。`Reader` 根据 `designWidth > maxWidth` 使用 `<meta name="viewport" content="width=600">` 整体缩放固定宽度模板，响应式邮件用 `width=device-width,initial-scale=1`；注入的最小 CSS 只做 body 字体/边距、`img{max-width:100%;height:auto}`、`table{max-width:100%!important}`、`td,th{overflow-wrap:anywhere}`、`pre` 换行、链接色。不要再加回逐元素宽度改写（pixiv 三列表格被压成 1/3 宽就是旧 `table-layout:fixed` + 清空 `td` 宽度导致）。
+- **历史踩坑**：Android ICU 曾拒绝 CSS 正则中未转义的 `}` 导致打开闪退；v0.6.42 起 CSS 不再由正则解析（只保留简单的 `@media max-width` 与 `width: Npx` 检测），不要再把 CSS 交给复杂正则。
+- 远程图片下载（`Pictures.kt`）与 AI 翻译/模型列表请求（`Translate.kt`）统一使用移动端 Chrome UA `MOBILE_UA`（定义在 `TextPlan.kt`，通用 Android 13 标识，不含真实机型），图片下载额外带 `Accept` 与 `Accept-Language`。
 - 远程图片策略、自动缓存正文、显示摘要、打开时标为已读、单次收取数量等设置项使用当前中文命名；正文字号三档 `15sp/17sp/20sp`，使用中英文预览和固定高度测量，`previewMeasurePolicy` 根据字体缩放测量取最高，仅渲染当前项；旧 `textSize` 非标准值回退标准。
 - 验证码识别与一键复制：`VerifyCode.kt` 从主题与正文中按关键词（验证码、校验码、动态码、安全码、verification／security／login code、one-time password、OTP、passcode 等）在关键词后 48 字符窗口内取候选，支持全角数字和 `483 920`／`483-920` 写法；电话、订单号、快递单号、金额、日期、版本号与同位重复数字会被排除，未命中提示语时不显示。`VerifyCodeUi.kt` 在阅读器（含「更多」分类里的只读详情）标题区显示「邮件中的验证码 + 复制」，只把验证码本身写入剪贴板，不复制上下文；识别完全在本机进行，不写入缓存、不发送给翻译服务。
 - 写信、回复、转发、抄送、密送、附件与本地草稿，附件和草稿加密存储。
@@ -136,7 +140,7 @@ bash check-mail.sh
 - 收件箱与筛选：`MainActivity.kt`、`MailTabsUi.kt`、`MailTabs.kt`、`AccountFlow.kt`、`InboxScopeUi.kt`、`FolderSource.kt`、`FolderView.kt`。
 - 多选、侧滑、批量：`InboxGestures.kt`、`InboxSelection.kt`、`BatchServer.kt`、`ServerFlags.kt`。
 - 服务器移动：`MovePlan.kt`、`MoveDialogs.kt`、`ServerMoves.kt`、`ImapMoves.kt`、`GoogleMail.kt`、`Qq.kt`。
-- 阅读与排版：`Reader.kt`、`MailBody.kt`、`MailLayout.kt`、`FlowMail.kt`、`MailImages.kt`、`Pictures.kt`、`Cache.kt`。
+- 阅读与排版：`Reader.kt`、`MailBody.kt`、`MailLayout.kt`、`MailImages.kt`、`Pictures.kt`、`Cache.kt`（`FlowMail.kt` 已于 v0.6.42 删除）。
 - 验证码：`VerifyCode.kt`（纯逻辑，可离线测试）、`VerifyCodeUi.kt`（复制卡片与剪贴板）。
 - 账户、联系人、设置：`Accounts.kt`、`AccountUi.kt`、`MailContacts.kt`、`ContactsUi.kt`、`SettingsControls.kt`、`ComposeMail.kt`。
 - 测试：`check-mail.sh`、`app/src/check/*Check.kt`、`*Smoke.java`、`PreviewSmoke.kt`。`VerifyCodeCheck.kt` 已接入 `check-mail.sh`。

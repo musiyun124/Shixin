@@ -78,6 +78,7 @@ internal fun translationRef(engine:Engine,source:String,html:String?,language:St
         engine.protocol,engine.headers.sortedBy{it.first.lowercase()}.joinToString("\n"){"${it.first.lowercase()}:${it.second}"})
 
 private fun HttpURLConnection.setEngineHeaders(engine:Engine,jsonBody:Boolean){
+    setRequestProperty("User-Agent",MOBILE_UA)
     if(jsonBody)setRequestProperty("Content-Type","application/json; charset=utf-8")
     if(engine.protocol==AI_ANTHROPIC){
         setRequestProperty("x-api-key",engine.key)
@@ -191,6 +192,7 @@ internal fun fetchModels(base:String,key:String,protocol:String=AI_CHAT,modelsUr
     val c=endpoint.aiConnection()
     try {
         c.instanceFollowRedirects=false;c.useCaches=false;c.connectTimeout=12000;c.readTimeout=18000
+        c.setRequestProperty("User-Agent",MOBILE_UA)
         if(protocol==AI_ANTHROPIC){
             c.setRequestProperty("x-api-key",key)
             c.setRequestProperty("anthropic-version","2023-06-01")

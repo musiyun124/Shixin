@@ -27,9 +27,9 @@ import androidx.compose.ui.unit.dp
  val rendered=result?:return
  val content=rendered.content
  BoxWithConstraints(Modifier.fillMaxWidth()) {
- val layout=artworkStyle(rendered.designWidth,maxWidth.value)
- val container=if(layout.isEmpty())"sx-flow" else "sx-art"
- key(content,size,layout){
+ val designWidth=rendered.designWidth
+ val viewport=if(designWidth!=null && designWidth>maxWidth.value) "width=$designWidth" else "width=device-width,initial-scale=1"
+ key(content,size,viewport){
  val context = LocalContext.current
  var pendingLink by remember { mutableStateOf<Uri?>(null) }
  pendingLink?.let { link ->
@@ -62,7 +62,7 @@ import androidx.compose.ui.unit.dp
      };return true
     }
    }
-   val page="""<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src data:;style-src 'unsafe-inline';base-uri 'none';form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${mobileStyle(size)}</style><body><div id="$container" style="position:relative;isolation:isolate;${layout}">${content}</div></body>"""
+   val page="""<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src data:;style-src 'unsafe-inline';base-uri 'none';form-action 'none'"><meta name="viewport" content="$viewport"><style>${mobileStyle(size)}</style><body>${content}</body>"""
    loadDataWithBaseURL("https://mail.invalid/",page,"text/html","UTF-8",null)
   }
  },onRelease={it.destroy()},update={})}
@@ -72,11 +72,9 @@ import androidx.compose.ui.unit.dp
 private fun mobileStyle(size:Int)="""
 html{font-size:${size}px;-webkit-text-size-adjust:100%}
 body{margin:0;color:#202124;background:white;overflow-wrap:anywhere;font:1rem/1.55 sans-serif}
-img{max-width:100%;height:auto;vertical-align:middle}img:not([src]){display:none}table,div,section{max-width:100%}td{overflow-wrap:anywhere}
-table:not([cellspacing]){border-spacing:0}table:not([cellpadding])>tbody>tr>td{padding:0}pre{white-space:pre-wrap}
-h1,h2,h3{line-height:1.35;text-wrap:balance}
+img{max-width:100%;height:auto;vertical-align:middle}img:not([src]){display:none}
+table{max-width:100%!important}
+td,th{overflow-wrap:anywhere}
+pre{white-space:pre-wrap}
 a{color:#0868cb}
-a[style*='padding' i],a[style*='background' i],a[style*='border-radius' i],a:has(>span[style*='padding' i]){display:inline-block!important;vertical-align:middle;white-space:normal}
-a>span[style*='padding' i]{display:inline-block!important}
-$FLOW_STYLE
 """

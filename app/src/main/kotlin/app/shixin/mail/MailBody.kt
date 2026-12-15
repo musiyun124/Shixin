@@ -1,7 +1,8 @@
 package app.shixin.mail
+
 import org.jsoup.Jsoup
-import org.jsoup.safety.Safelist
 import org.jsoup.nodes.Document
+import org.jsoup.nodes.Element
 
 // null: old text cache; empty: no HTML alternative
 internal data class MailBody(val plain:String,val html:String?)
@@ -16,28 +17,48 @@ internal fun preferHtml(n:Int,alternative:Boolean,part:(Int)->MailBody?):MailBod
  }
  return first
 }
-private val allowed=Safelist.basic().addTags("div","span","table","thead","tbody","tfoot","tr","td","th","caption","h1","h2","h3","h4","h5","h6","hr","center","del","u","small","section","article","font","address","header","footer","main","figure","figcaption","colgroup","col","sup","sub").addAttributes(":all","style","align","dir").addAttributes("td","colspan","rowspan","bgcolor").removeProtocols("a","href","ftp","mailto").addProtocols("a","href","https","http").addTags("img").addAttributes("font","face","size","color").addAttributes("img","alt","width","height").addAttributes(":all","data-sx","data-sx-mobile","valign","width","height","cellspacing","cellpadding","bgcolor")
-private val prop=Regex("(padding-(top|bottom|left|right)|margin-(top|bottom|left|right)|border-(top|bottom|left|right|color|style|width|spacing)|background|letter-spacing|font-family|font|word-break|white-space|text-indent|table-layout|box-sizing|display|width|height|max-width|min-height|vertical-align|background-size|background-position|background-repeat|margin|border-collapse|box-shadow|color|background-color|text-align|font-weight|font-style|font-size|line-height|padding|border-radius|border|text-decoration)")
-private val safe=Regex("[a-zA-Z0-9 #.,%()-]{1,60}")
+
+private val unsafeTags = "script,iframe,object,embed,applet,form,template,base,link,meta,frame,frameset,svg,math,audio,video,canvas"
+private fun dangerousUrl(value:String):Boolean {
+    val v=value.trim().lowercase().filterNot{it.code<=32}
+    return v.startsWith("javascript:")||v.startsWith("vbscript:")||v.startsWith("data:text/html")||v.startsWith("file:")
+}
+
+// Keep the sender's original HTML, <style>, class and id so the WebView renders the
+// mail the way its author wrote it. Only dangerous elements, scripts, event handlers
+// and script URLs are removed; pictures are still handled by retainPictures.
 internal fun parseBody(raw:String,isHtml:Boolean,inline:(String)->String?={null}):MailBody{
  if(!isHtml)return MailBody(raw.trim().take(64000),"")
+ if(raw.isBlank())return MailBody("",MAIL_HTML_VERSION)
  val doc=Jsoup.parse(raw);doc.outputSettings().prettyPrint(false)
- applySheet(doc)
- val body=doc.body();val wrapper=org.jsoup.nodes.Element("div")
- for(k in listOf("style","background","bgcolor","align","dir","data-sx-mobile"))if(body.hasAttr(k)){wrapper.attr(k,body.attr(k));body.removeAttr(k)}
- wrapper.appendChildren(body.childNodes().toList());body.appendChild(wrapper)
- doc.select("script,style,iframe,object,svg,form,template").remove()
- retainPictures(doc,inline)
- val plain=doc.body().clone().also{b->b.select("img[alt]").forEach{it.before(org.jsoup.nodes.TextNode(it.attr("alt").take(150)))}}.wholeText().trim().take(64000)
- doc.select("[style]").forEach{el->
-  val css=el.attr("style").split(';').mapNotNull{entry->
-   val k=entry.substringBefore(':').trim().lowercase();val v=entry.substringAfter(':',"").trim().removeSuffix("!important").trim().replace("\"","").replace("'","")
-   layoutStyle(k,v)?.let { return@mapNotNull it }
-   if(k=="background" && v.contains("url(",true))return@mapNotNull backgroundParts(entry.substringAfter(':'))
-   if(k in listOf("background","background-image") && v.matches(Regex("[a-zA-Z0-9 #.,%()-]{1,240}")) && v.startsWith("linear-gradient(") && !v.contains("url",true))return@mapNotNull "background-image:$v"
-   if(prop.matches(k)&&safe.matches(v)&&(!v.contains('(')||v.matches(Regex("rgba?[(][0-9,. %]+[)]"))))"$k:$v" else null
-  };el.attr("style",css.joinToString(";"))
+ doc.select(unsafeTags).remove()
+ for(el in doc.allElements){
+  for(attr in el.attributes().asList()){
+   val key=attr.key
+   val value=attr.value
+   when{
+    key.startsWith("on",true)||key.equals("srcdoc",true)->el.removeAttr(key)
+    key.equals("href",true)||key.equals("xlink:href",true)->if(dangerousUrl(value))el.removeAttr(key)
+    key.equals("src",true)||key.equals("data-src",true)||key.equals("background",true)||
+      key.equals("action",true)||key.equals("formaction",true)->if(dangerousUrl(value))el.removeAttr(key)
+   }
+  }
  }
- val html=Jsoup.clean(doc.body().html(),"",allowed,Document.OutputSettings().prettyPrint(false))
- return MailBody(plain,MAIL_HTML_VERSION+if(html.toByteArray().size<=780000)html else Jsoup.clean(doc.body().html(),Safelist.basic()).take(300000))
+ // Remove @import so remote stylesheets are never requested; CSP also blocks them.
+ for(sheet in doc.select("style")){
+  val css=sheet.data()
+  if(css.contains("@import",true))sheet.text(css.replace(Regex("""(?is)@import\b[^;]*;?"""),""))
+ }
+ // Jsoup moves <style> into <head>; keep them at the start of the body for the reader.
+ val headStyles=doc.select("head style").toList()
+ for(sheet in headStyles.asReversed())doc.body().prependChild(sheet)
+ retainPictures(doc,inline)
+ val plain=doc.body().clone().also{b->b.select("img[alt]").forEach{it.before(org.jsoup.nodes.TextNode(it.attr("alt").take(150)))}}
+   .wholeText().trim().take(64000)
+ var html=doc.body().html()
+ if(html.toByteArray().size>780000){
+  doc.select("style").remove()
+  html=doc.body().html()
+ }
+ return MailBody(plain,MAIL_HTML_VERSION+html)
 }

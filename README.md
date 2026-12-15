@@ -2,7 +2,7 @@
 
 拾信是一款在 Android 手机上开发和编译的多账户邮箱客户端，界面基于 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)。应用采用本地缓存优先的方式：打开先看已缓存邮件，下拉才手动刷新；没有邮件推送、常驻收信服务或定时轮询。
 
-当前开发基线为 `0.6.41-filter-align`（versionCode 61）· Android 12 及以上 · ARM64 · Release 测试版。每次构建交付前递增 versionCode 与 versionName。
+当前开发基线为 `0.6.42-html-reader`（versionCode 62）· Android 12 及以上 · ARM64 · Release 测试版。每次构建交付前递增 versionCode 与 versionName。
 
 ## 功能
 
@@ -20,7 +20,7 @@
 
 ### 阅读与撰写
 
-- HTML 与纯文本阅读，保留原始排版；支持远程图片、CID/内嵌图片、Base64 图片、CSS 背景图、常见响应式布局以及固定宽度图文缩放。
+- HTML 与纯文本阅读：保留发件人原始 HTML、`<style>`、`class`/`id` 与响应式 `@media` 规则，只移除脚本、iframe、表单、事件属性与脚本链接，不再逐元素改写排版；WebView 仍禁 JS、禁网络、禁文件访问，CSP 只允许内联样式与 `data:` 图片。支持远程图片（下载时使用移动端 Chrome UA）、CID/内嵌图片、Base64 图片、内联 CSS 背景图；固定宽度（无 max-width 媒体查询）的桌面模板按自身布局宽度通过 viewport 整体缩放适配，响应式邮件走设备宽度。
 - 附件、写信、回复、转发、抄送、密送和本地草稿；附件与草稿加密存储。
 - 翻译使用自选的 AI 供应商配置（不使用微软/Google 网页翻译或本地离线模型）：一条配置保存供应商名称、协议、基础 URL、API Key、模型列表与默认模型、可选模型列表 URL 和自定义请求头。支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 三种协议；内置预设：自定义供应商、OpenAI（`https://api.openai.com/v1`）、DeepSeek（`https://api.deepseek.com`）、Xiaomi MiMo（`https://api.xiaomimimo.com/v1`）、OpenCode Go（`https://opencode.ai/zen/go/v1`），选择预设自动填入协议、基础 URL 和默认模型列表 URL。服务类型固定为「文字翻译」。
 - 供应商配置页可编辑已有配置、测试连接（拉取模型列表探测）、手动添加模型、获取并保存模型列表（写入当前配置的模型列表与默认模型）、选择默认模型、自定义模型列表 URL（留空使用 `基础 URL/models`）以及自定义请求头（每行 `Name: value`，同名覆盖内置头，允许覆盖 `Authorization`）。编辑时 API Key 留空保留已保存密钥；Key、请求头与配置均加密保存在本机。支持手动翻译与双语对照并缓存结果；支持本地 AI 网关，其他外部地址要求 HTTPS，翻译缓存指纹包含协议与请求头。
@@ -70,7 +70,7 @@ printf 'sdk.dir=%s/.tools/sdk\n' "$PWD" > local.properties
 
 当前交付的 Release 测试版使用 `-PshixinDeviceApk=true :app:assembleRelease` 构建未签名包，再由开发环境用隔离保存的 Release 密钥通过 `apksigner` 签名并校验后分发。签名密钥、密码和 APK 均不在仓库中；不同签名的安装包无法直接覆盖安装。`release.sh` 是旧开发环境的归档脚本，需要 `.last-release` 指向上一版同签名 APK，不代表当前 Release 签名流程。
 
-`check-mail.sh` 覆盖收件箱、筛选、多选、排版、发信、附件、草稿、翻译（含三种协议端点、预设、请求头解析）和验证码识别（`VerifyCodeCheck`）。`app/src/check/VerifyCodeSmoke.java` 用于在 ART 上核对 Android ICU 的正则行为，`ProviderSmoke.java` 覆盖配置编解码与旧配置迁移，`NavSmoke.java` 核对 Nav3 与 COUI 转场类已打包。这些检查只运行离线模拟数据，不访问真实邮箱，不能替代真机授权、收发信或性能测试。
+`check-mail.sh` 覆盖收件箱、筛选、多选、排版（保留原始样式/清理危险标签/固定宽度检测）、发信、附件、草稿、翻译（含三种协议端点、预设、请求头解析）和验证码识别（`VerifyCodeCheck`）。`app/src/check/VerifyCodeSmoke.java` 用于在 ART 上核对 Android ICU 的正则行为，`ProviderSmoke.java` 覆盖配置编解码与旧配置迁移，`NavSmoke.java` 核对 Nav3 与 COUI 转场类已打包。这些检查只运行离线模拟数据，不访问真实邮箱，不能替代真机授权、收发信或性能测试。
 
 ## 账户与配置
 
