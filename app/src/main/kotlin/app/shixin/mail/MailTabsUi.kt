@@ -9,11 +9,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.semantics.*
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
@@ -28,27 +33,27 @@ internal fun MailTabStrip(
     accounts: List<Account>, scopeSlot: Int, selected: MailTab, enabled: Boolean,
     onScope: (Int) -> Unit, onSelect: (MailTab) -> Unit
 ) {
-    val layout = remember(selected) { MailTabLayout(selected) }
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        // The strip can pan under very large font scales; at default size all items fit.
-        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()).selectableGroup(),
+        // Mailbox scope stays on the left; every filter lives in the single 筛选 menu.
+        Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically) {
             ScopeTab(accounts, scopeSlot, selected == MailTab.ALL, enabled,
                 onScope = onScope, onAll = { onSelect(MailTab.ALL) })
-            Spacer(Modifier.width(3.dp))
-            FilterTab(MailTab.UNREAD.title, selected == MailTab.UNREAD, enabled,
-                Modifier.widthIn(min = 42.dp)) {
-                onSelect(if (selected == MailTab.UNREAD) MailTab.ALL else MailTab.UNREAD)
-            }
-            FilterTab(MailTab.STARRED.title, selected == MailTab.STARRED, enabled,
-                Modifier.widthIn(min = 42.dp)) {
-                onSelect(if (selected == MailTab.STARRED) MailTab.ALL else MailTab.STARRED)
-            }
         }
         Spacer(Modifier.width(2.dp))
-        MoreCategories(layout, enabled, onSelect)
+        FilterButton(selected, enabled, onSelect)
     }
 }
+
+private fun funnelIcon(filled: Boolean) = ImageVector.Builder(if (filled) "FilterOn" else "FilterOff",
+    24.dp, 24.dp, 24f, 24f).addPath(
+    pathData = PathParser().parsePathString("M3 5H21L14 13V19L10 17V13L3 5Z").toNodes(),
+    fill = if (filled) SolidColor(Color.Black) else null,
+    stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f,
+    strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round
+).build()
+private val filterOutlineIcon by lazy { funnelIcon(false) }
+private val filterFilledIcon by lazy { funnelIcon(true) }
 
 private val TabPressShape = RoundedCornerShape(11.dp)
 
@@ -138,21 +143,23 @@ private fun ScopeTab(
 }
 
 @Composable
-private fun MoreCategories(layout: MailTabLayout, enabled: Boolean, onSelect: (MailTab) -> Unit) {
+private fun FilterButton(selected: MailTab, enabled: Boolean, onSelect: (MailTab) -> Unit) {
+    val layout = remember(selected) { MailTabLayout(selected) }
     var expanded by remember { mutableStateOf(false) }
     LaunchedEffect(enabled) { if (!enabled) expanded = false }
     val source = remember { MutableInteractionSource() }
-    val rotation by animateFloatAsState(if (expanded) 180f else 0f, label = "More arrow")
-    val active = layout.menuSelection != null
+    val active = layout.hasSelection
     val tint = if (active || expanded) colors.accentOnSurface else colors.onSurfaceVariant
-    val items = remember(layout) {
-        layout.overflow.map { tab -> CouiMenuItem(tab, tab.title, selected = tab == layout.menuSelection) }
+    val label = layout.buttonLabel
+    val items = remember(selected) {
+        layout.items.map { tab ->
+            CouiMenuItem(tab, tab.filterLabel, selected = tab == selected, dividerBefore = tab == MailTab.SENT)
+        }
     }
-    // Match COUI's ButtonMenuSample. The popup's parent bounds are the button bounds.
     Box {
         Box(Modifier.heightIn(min = 48.dp)
             .semantics {
-                contentDescription = if (active) "更多分类，当前${layout.buttonLabel}" else "更多分类"
+                contentDescription = "邮件筛选，当前$label"
                 stateDescription = if (expanded) "已展开" else "已收起"
             }
             .clickable(enabled = enabled, interactionSource = source, indication = null, role = Role.Button) {
@@ -162,13 +169,15 @@ private fun MoreCategories(layout: MailTabLayout, enabled: Boolean, onSelect: (M
                 .couiButtonFeedback(CouiTheme.isDark, source, true, hoverLocked = expanded)
                 .padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                T(layout.buttonLabel, 14, active, tint, lines = 1)
-                Icon(Modifier.padding(start = 3.dp).size(16.dp).graphicsLayer { rotationZ = rotation },
-                    imageVector = detailChevron, contentDescription = null, tint = tint)
+                Icon(Modifier.size(18.dp),
+                    imageVector = if (active || expanded) filterFilledIcon else filterOutlineIcon,
+                    contentDescription = null, tint = tint)
+                Spacer(Modifier.width(4.dp))
+                T(label, 14, active, tint, lines = 1)
             }
         }
         Menu(expanded = enabled && expanded, onDismissRequest = { expanded = false },
-            items = items, offset = DpOffset(0.dp, 4.dp), showSelectionCheckmark = false,
+            items = items, offset = DpOffset(0.dp, 4.dp), showSelectionCheckmark = true,
             onItemClick = { item ->
                 expanded = false
                 onSelect(item.value)

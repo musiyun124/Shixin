@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 58
-  versionName = "0.6.38-provider-crashfix"
+  versionCode = 59
+  versionName = "0.6.39-filter-menu"
  }
  buildFeatures { compose = true }
  packaging {

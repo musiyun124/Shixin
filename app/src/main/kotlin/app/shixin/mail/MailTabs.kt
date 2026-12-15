@@ -1,7 +1,7 @@
 package app.shixin.mail
 
-internal enum class MailTab(val title: String, val inboxFilter: Int? = null) {
-    ALL("全部", 0), UNREAD("未读", 1), STARRED("星标", 2),
+internal enum class MailTab(val title: String, val inboxFilter: Int? = null, val filterLabel: String = title) {
+    ALL("全部", 0, "全部邮件"), UNREAD("未读", 1, "未读邮件"), STARRED("星标", 2, "星标邮件"),
     TRASH("回收站"), SENT("已发送"), SPAM("垃圾箱"), DRAFTS("草稿");
 
     val remote get() = inboxFilter == null
@@ -11,12 +11,15 @@ internal enum class MailTab(val title: String, val inboxFilter: Int? = null) {
     }
 }
 
+// The single 筛选 menu: local quick filters first, then read-only server categories.
 internal val MAIL_MORE_TABS = listOf(MailTab.SENT, MailTab.DRAFTS, MailTab.TRASH, MailTab.SPAM)
+internal val FILTER_TABS = listOf(MailTab.ALL, MailTab.UNREAD, MailTab.STARRED) + MAIL_MORE_TABS
 
 internal class MailTabLayout(selected: MailTab) {
-    val overflow = MAIL_MORE_TABS
-    val menuSelection = selected.takeIf { it in overflow }
-    val buttonLabel = menuSelection?.title ?: "更多"
+    val items = FILTER_TABS
+    val hasSelection = selected != MailTab.ALL
+    // The button always names the current filter; default is 全部邮件.
+    val buttonLabel = selected.filterLabel
 }
 
 internal data class FolderMessage(val mail: Letter, val ref: String, val path: String = "", val validity: Long = 0L) {
