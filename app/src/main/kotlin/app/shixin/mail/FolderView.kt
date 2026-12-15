@@ -115,6 +115,7 @@ internal fun LazyListScope.folderItems(feed:FolderFeed, results:List<FolderMessa
     var error by remember(item){mutableStateOf("")}
     var attempt by remember(item){mutableIntStateOf(0)}
     var rich by remember(item){mutableStateOf(tab!=MailTab.SPAM)}
+    var note by remember(item){mutableStateOf("")}
     LaunchedEffect(item,attempt) {
         error=""
         try {
@@ -130,6 +131,9 @@ internal fun LazyListScope.folderItems(feed:FolderFeed, results:List<FolderMessa
         T(stamp(item.mail.time),13,c=colors.onSurfaceVariant)
         ReaderAddresses(if(outgoing)account.address else item.mail.from,if(outgoing)item.mail.from else account.address)
         val content=body
+        val code=remember(item,content){if(outgoing)null else verificationCode(item.mail.title,content?.plain)}
+        if(code!=null)VerifyCodeCard(code,true){note=if(copyVerifyCode(ctx,code))"验证码已复制" else "复制失败，请长按正文手动选择"}
+        if(note.isNotEmpty())T(note,13,c=colors.onSurfaceVariant,lines=2)
         val html=content?.html
         when {
             error.isNotEmpty()->{ T(error,14,lines=4);Action("重试"){attempt++} }

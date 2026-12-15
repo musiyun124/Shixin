@@ -2,7 +2,7 @@
 
 拾信是一款在 Android 手机上开发和编译的多账户邮箱客户端，界面基于 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)。应用采用本地缓存优先的方式：打开先看已缓存邮件，下拉才手动刷新；没有邮件推送、常驻收信服务或定时轮询。
 
-当前开发基线为 `0.6.29-tab-polish`（versionCode 49）· Android 12 及以上 · ARM64 · Release 测试版。每次构建交付前递增 versionCode 与 versionName。
+当前开发基线为 `0.6.30-code-copy`（versionCode 50）· Android 12 及以上 · ARM64 · Release 测试版。每次构建交付前递增 versionCode 与 versionName。
 
 ## 功能
 
@@ -23,6 +23,7 @@
 - HTML 与纯文本阅读，保留原始排版；支持远程图片、CID/内嵌图片、Base64 图片、CSS 背景图、常见响应式布局以及固定宽度图文缩放。
 - 附件、写信、回复、转发、抄送、密送和本地草稿；附件与草稿加密存储。
 - 用户自选 OpenAI 兼容翻译服务，支持拉取模型、手动翻译与双语对照，并缓存翻译结果；支持本地 AI 网关，其他外部地址要求 HTTPS。
+- 阅读器会从主题和正文里识别验证码（支持中英文常见提示语、全角数字与 `483 920`／`483-920` 写法），在标题下方提供一键复制；电话、订单号、快递单号、金额、日期与编号类数字不会被当成验证码，未出现验证码提示语时不显示。
 - 阅读器「更多」可归档、移动到服务器文件夹或 Gmail 用户标签、移入回收站。操作写回服务器并确认成功后，才清理对应账户的本地收件箱记录；失败时保留本地记录并提示。
 - 更改已读和星标状态会分别写回服务器；刷新时用服务器返回状态校准本次取回的邮件。
 
@@ -68,7 +69,7 @@ printf 'sdk.dir=%s/.tools/sdk\n' "$PWD" > local.properties
 
 当前交付的 Release 测试版使用 `-PshixinDeviceApk=true :app:assembleRelease` 构建未签名包，再由开发环境用隔离保存的 Release 密钥通过 `apksigner` 签名并校验后分发。签名密钥、密码和 APK 均不在仓库中；不同签名的安装包无法直接覆盖安装。`release.sh` 是旧开发环境的归档脚本，需要 `.last-release` 指向上一版同签名 APK，不代表当前 Release 签名流程。
 
-`check-mail.sh` 只运行离线模拟数据，不访问真实邮箱，不能替代真机授权、收发信或性能测试。
+`check-mail.sh` 覆盖收件箱、筛选、多选、排版、发信、附件、草稿、翻译和验证码识别（`VerifyCodeCheck`）。`app/src/check/VerifyCodeSmoke.java` 用于在 ART 上核对 Android ICU 的正则行为。这些检查只运行离线模拟数据，不访问真实邮箱，不能替代真机授权、收发信或性能测试。
 
 ## 账户与配置
 

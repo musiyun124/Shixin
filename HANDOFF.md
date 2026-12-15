@@ -7,7 +7,7 @@
 1. 阅读 `README.md`，了解功能介绍、构建方式和工程结构。
 2. 确认本机环境：手机上的 ARM64 Linux 环境，当前使用 JDK 25、Rust 1.85、Gradle 9.6.0、Android Gradle Plugin 9.4.1、Kotlin Compose 2.4.20、Android SDK 37.1、Build Tools 37.0.0；工具链位于 `.tools/`（不入库，已被忽略）。
 3. 运行 `bash check-mail.sh`，确认离线回归通过。它不访问真实邮箱。
-4. 需要核对 Android 特有行为时运行 `app/src/check/` 中的 ART 冒烟测试。用 `javac --release 11` 编译，用 SDK 的 D8 以 `--min-api 31` 打成测试 jar，在 Android 应用私有目录中把测试 jar 和签名 APK 的测试副本设为只读，再以 `CLASSPATH="测试jar绝对路径:APK绝对路径" app_process /system/bin <测试类>` 运行。测试使用模拟邮件；至少保留 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`FolderSourceSmoke`、`ImapMoveSmoke`、`MoveSmoke` 的验证路径。桌面 JVM 测试不能替代 Android ICU 正则等行为验证。
+4. 需要核对 Android 特有行为时运行 `app/src/check/` 中的 ART 冒烟测试。用 `javac --release 11` 编译，用 SDK 的 D8 以 `--min-api 31` 打成测试 jar，在 Android 应用私有目录中把测试 jar 和签名 APK 的测试副本设为只读，再以 `CLASSPATH="测试jar绝对路径:APK绝对路径" app_process /system/bin <测试类>` 运行。测试使用模拟邮件；至少保留 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`VerifyCodeSmoke`、`FolderSourceSmoke`、`ImapMoveSmoke`、`MoveSmoke` 的验证路径。桌面 JVM 测试不能替代 Android ICU 正则等行为验证。
 5. 当前开发交付统一使用**新签名 Release**，不再交付 Debug APK。构建步骤见下文。
 6. 从 `main` 分支继续开发；每次交付前递增 `versionCode` 和 `versionName`。Git 提交不要把密钥、工具链、APK 或真实邮箱数据加入版本库。
 
@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.29-tab-polish`（versionCode 49），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
-- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.29 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `aad3d36b4479ec477a6c94529eb4c921d8e7d85d84898684005edf531b7fe347`；手机下载目录中的同名文件为交付副本。未确认用户是否已安装此确切版本。
+- 当前源码版本：`0.6.30-code-copy`（versionCode 50），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.30 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `40a21aaa8f72e17ad0c0c4e0a03d7134e7f688f6bef6c475379257b74a705fd6`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -42,7 +42,8 @@ bash check-mail.sh
 ## 已验证范围
 
 - `bash check-mail.sh` 离线回归通过。
-- v0.6.29 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过。
+- v0.6.30 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
+- v0.6.30 的 ART 冒烟 `VerifyCodeSmoke` 通过（Android ICU 下的验证码关键词、分隔符、全角数字与电话／订单／金额排除）。
 - Android ART 模拟测试 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke` 已通过；更早版本中 `FolderSourceSmoke`、`ImapMoveSmoke`、`MoveSmoke` 曾通过。
 - 实际邮件排版经过用户多轮真机确认；没有使用真实测试邮箱完成服务商端到端验证。因此不能宣称 QQ/163/Gmail 的真实移动、标记、发送、附件、OAuth 回调和多端同步都已验证通过。
 - 离线测试使用合成邮箱地址和模拟数据，不包含真实凭据或真实邮件内容。
@@ -73,6 +74,7 @@ bash check-mail.sh
 - HTML/纯文本、附件、远程图片、CID/内嵌、CSS 背景图、响应式 `@media max-width`、宽表格固定布局、定位、长文本与列表间距修复；`artworkWidth` 识别固定宽度图文并用 `zoom` 整体缩放。
 - `MailBody` 保留定位与背景属性；`MailLayout` 使用 `sx5` 缓存，旧缓存可在展示时升级；`FlowMail` 修复内联 `nowrap`、圆点列/列表右侧间距和卡片留白。**历史踩坑：Android ICU 曾拒绝 CSS 正则中未转义的 `}` 导致打开闪退，v0.6.13 已修复为 `\\}`，不要改回，也不要仅用桌面 JVM 测试替代 Android 测试。**
 - 远程图片策略、自动缓存正文、显示摘要、打开时标为已读、单次收取数量等设置项使用当前中文命名；正文字号三档 `15sp/17sp/20sp`，使用中英文预览和固定高度测量，`previewMeasurePolicy` 根据字体缩放测量取最高，仅渲染当前项；旧 `textSize` 非标准值回退标准。
+- 验证码识别与一键复制：`VerifyCode.kt` 从主题与正文中按关键词（验证码、校验码、动态码、安全码、verification／security／login code、one-time password、OTP、passcode 等）在关键词后 48 字符窗口内取候选，支持全角数字和 `483 920`／`483-920` 写法；电话、订单号、快递单号、金额、日期、版本号与同位重复数字会被排除，未命中提示语时不显示。`VerifyCodeUi.kt` 在阅读器（含「更多」分类里的只读详情）标题区显示「邮件中的验证码 + 复制」，只把验证码本身写入剪贴板，不复制上下文；识别完全在本机进行，不写入缓存、不发送给翻译服务。
 - 写信、回复、转发、抄送、密送、附件与本地草稿，附件和草稿加密存储；AI 翻译保持 OpenAI 兼容接口、拉取模型、双语对照、结果缓存；支持本地 AI 网关，其他外部地址要求 HTTPS。
 - COUI-Kit 界面和用户绘制的方形、圆形、自适应、单色主题图标。
 
@@ -98,15 +100,15 @@ bash check-mail.sh
 - 多选、侧滑、批量：`InboxGestures.kt`、`InboxSelection.kt`、`BatchServer.kt`、`ServerFlags.kt`。
 - 服务器移动：`MovePlan.kt`、`MoveDialogs.kt`、`ServerMoves.kt`、`ImapMoves.kt`、`GoogleMail.kt`、`Qq.kt`。
 - 阅读与排版：`Reader.kt`、`MailBody.kt`、`MailLayout.kt`、`FlowMail.kt`、`MailImages.kt`、`Pictures.kt`、`Cache.kt`。
+- 验证码：`VerifyCode.kt`（纯逻辑，可离线测试）、`VerifyCodeUi.kt`（复制卡片与剪贴板）。
 - 账户、联系人、设置：`Accounts.kt`、`AccountUi.kt`、`MailContacts.kt`、`ContactsUi.kt`、`SettingsControls.kt`、`ComposeMail.kt`。
-- 测试：`check-mail.sh`、`app/src/check/*Check.kt`、`*Smoke.java`、`PreviewSmoke.kt`。
+- 测试：`check-mail.sh`、`app/src/check/*Check.kt`、`*Smoke.java`、`PreviewSmoke.kt`。`VerifyCodeCheck.kt` 已接入 `check-mail.sh`。
 
 ## 未完成事项
 
 - 服务器任意自定义文件夹浏览、移回收件箱、服务器草稿续写、其他客户端移出邮件后的完整旧缓存校准。
 - 用测试邮箱逐项验证各服务商 IMAP/Gmail 的移动、已读/星标、发送、附件和授权流程及多端同步。
 - 继续真机检查长按/侧滑手感、不同字号下 COUI 工具栏布局、批量进度与失败反馈、设置/我的邮箱/添加邮箱逐级返回，以及联系人选取发件账户。
-- 验证码识别与一键复制。
 - 真实邮箱的发信、附件收发和在线翻译仍需更多端到端验证。
 - 正式发布前的发布签名管理、隐私说明、开源许可选择和生产 OAuth 配置。
 - 当前开发环境没有配置 Git HTTPS/SSH 推送凭据；如在新环境推送，先由用户在终端、凭据助手或 SSH 中完成授权，不要把 token 或密码写入仓库或聊天记录。

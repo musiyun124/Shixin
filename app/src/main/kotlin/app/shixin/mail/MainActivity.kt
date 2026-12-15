@@ -349,6 +349,10 @@ class MainActivity: ComponentActivity(){
         ReaderDetailsToggle(details) { details=!details }
        }
        if(details) ReaderAddresses(active.from,acc.address)
+       val code=remember(active.identity,active.title,active.body){verificationCode(active.title,active.body)}
+       if(code!=null)VerifyCodeCard(code,!busy){
+        note=if(copyVerifyCode(this@MainActivity,code))"验证码已复制" else "复制失败，请长按正文手动选择"
+       }
        if(note.isNotEmpty())T(note,14,c=muted,lines=3)
        val markup=active.html
        MailChoices(moreActions,"邮件操作",listOf(if(active.unread)"标为已读" else "标为未读","转发",if(showFiles)"隐藏附件入口" else "查看附件",if(rich)"纯文本" else "排版","重新获取图文","归档","移动到…","移入回收站"),null,{moreActions=false}){i->
