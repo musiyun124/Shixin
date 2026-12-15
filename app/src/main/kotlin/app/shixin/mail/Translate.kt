@@ -71,6 +71,8 @@ internal class Engine(
     }
 }
 internal class TranslationHttp(val status:Int):Exception()
+internal val TRANSLATION_LANGUAGES=listOf("简体中文","繁体中文","英语","日语","韩语","法语","德语","西班牙语","意大利语","葡萄牙语")
+internal const val TRANSLATION_LANGUAGE_KEY="translation-language"
 internal fun translationRef(engine:Engine,source:String,html:String?,language:String):String =
     if(engine.protocol==AI_CHAT && engine.headers.isEmpty())
         fingerprint("sx-translate-v1",engine.id,engine.endpoint.toString(),engine.model,language,source,html.orEmpty())

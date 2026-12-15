@@ -47,6 +47,9 @@ public final class ProviderSmoke {
             checkFail(() -> Engine.Companion.create("x", "https://ok.example/v1", "m", "k-123", "custom", "chat", "", (List<String>) null,
                 Collections.singletonList(new Pair<>("Bad Name", "v")), "bad-2"));
             checkFail(() -> Engine.Companion.create("x", "https://ok.example/v1", "", "k-123", "custom", "chat", "", (List<String>) null, Collections.emptyList(), "bad-3"));
+            check(TranslateKt.getTRANSLATION_LANGUAGES().size() == 10
+                && TranslateKt.getTRANSLATION_LANGUAGES().contains("简体中文")
+                && TranslateKt.getTRANSLATION_LANGUAGES().contains("葡萄牙语"));
             System.out.println("ART: provider presets, protocols, multi-model config, encode/decode, legacy migration and cache fingerprint OK");
         } catch (Throwable t) { t.printStackTrace(System.out); System.exit(1); }
     }

@@ -8,6 +8,8 @@ import com.itos.coui.navigation.CouiNavigationBarDefaults
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.vector.*
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -544,6 +546,12 @@ class MainActivity: ComponentActivity(){
        else {
         val pagerState=rememberPagerState(initialPage=startIndex,pageCount={mailList.value.size})
         val translatingIds=remember{mutableStateListOf<Long>()}
+        var translationLanguage by remember{mutableStateOf("简体中文")}
+        var languagePicker by remember{mutableStateOf(false)}
+        LaunchedEffect(Unit){
+            val saved=withContext(Dispatchers.IO){runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_LANGUAGE_KEY)}.getOrNull()}
+            if(saved!=null && saved in TRANSLATION_LANGUAGES)translationLanguage=saved
+        }
         LaunchedEffect(pagerState){
             snapshotFlow{pagerState.settledPage}.collect{ page->
                 val target=mailList.value.getOrNull(page) ?: return@collect
@@ -567,7 +575,14 @@ class MainActivity: ComponentActivity(){
           3->if(current.identity in translatingIds)translatingIds.remove(current.identity) else translatingIds.add(current.identity)
          }}
          com.itos.coui.layout.Scaffold(
-          topBar={com.itos.coui.topappbar.TopAppBar(title={},
+          topBar={com.itos.coui.topappbar.TopAppBar(title={
+           if(translating)Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){
+            Row(Modifier.clip(RoundedCornerShape(18.dp)).clickable{languagePicker=true}.padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
+             T("原文 → $translationLanguage",15,true,lines=1)
+             com.itos.coui.icon.Icon(Modifier.size(16.dp),detailChevron,contentDescription="切换翻译语言",tint=colors.onSurfaceVariant)
+            }
+           }
+          },
            colors=com.itos.coui.topappbar.CouiTopAppBarDefaults.colors(backgroundColor=Color.Transparent),
            navigationIcon={RoundBack{backFrom("reader")}},
            actions={TopIconAction(readerPencilIcon,"回复",!busy && current.body!=null){editor=EditDraft(acc,respond(current,false));push("editor")}})},
@@ -606,7 +621,7 @@ class MainActivity: ComponentActivity(){
              }else if(needsMailLayout(markup) && downloading){
               T("正在更新排版…",14,c=muted)
              }else if(pageTranslating){
-              TranslationPanel(vault,pageAcc,mail.body,markup,size,"简体中文")
+              ReaderTranslation(vault,pageAcc,mail.body,markup,size,translationLanguage)
              }else{
               if(!markup.isNullOrBlank())HtmlReader(markup,size,pageAcc.owner,vault){ }
               else androidx.compose.foundation.text.selection.SelectionContainer{T(mail.body,size,lines=Int.MAX_VALUE)}
@@ -615,6 +630,11 @@ class MainActivity: ComponentActivity(){
             }
            }
           }
+         }
+         MailChoices(languagePicker,"翻译语言",TRANSLATION_LANGUAGES,TRANSLATION_LANGUAGES.indexOf(translationLanguage),{languagePicker=false}){ idx->
+          val picked=TRANSLATION_LANGUAGES[idx]
+          translationLanguage=picked;languagePicker=false
+          scope.launch(Dispatchers.IO){runCatching{vault.write("app",LocalVault.SETTINGS,TRANSLATION_LANGUAGE_KEY,picked)}}
          }
         }
        }

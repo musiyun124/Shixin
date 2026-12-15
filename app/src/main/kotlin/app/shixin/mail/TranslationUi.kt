@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.CouiDialogActionStyle
+import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.icon.Icon
@@ -120,7 +121,10 @@ import kotlinx.coroutines.*
     var keyVisible by remember { mutableStateOf(false) }
     var status by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
+    var testStatus by remember { mutableStateOf("") }
+    var testError by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    fun clearTest(){testStatus="";testError=""}
     val effectiveKey=key.trim().takeIf{it.isNotEmpty()} ?: current?.key.orEmpty()
     fun currentHeaders():List<Pair<String,String>>{
         val hdr=headers.filter{it.first.isNotBlank()||it.second.isNotBlank()}.map{it.first.trim() to it.second.trim()}
@@ -139,7 +143,7 @@ import kotlinx.coroutines.*
     }
     fun save(close:Boolean){
         if(busy)return
-        error="";status=""
+        error="";status="";clearTest()
         val engine=try{buildEngine()}catch(e:IllegalArgumentException){
             error=e.message?.takeIf{it.isNotBlank()}?:"请检查基础 URL、协议、模型和 API Key";return
         }
@@ -158,7 +162,7 @@ import kotlinx.coroutines.*
     }
     fun fetch(saveAfter:Boolean){
         if(busy)return
-        error="";status=""
+        error="";status="";clearTest()
         val b=base.trim();val k=effectiveKey.trim()
         if(b.isEmpty()){error="请填写基础 URL";return}
         if(k.isEmpty()){error="请填写 API Key";return}
@@ -193,33 +197,30 @@ import kotlinx.coroutines.*
     }
     fun test(){
         if(busy)return
-        error="";status=""
+        testStatus="";testError=""
         val engine=try{buildEngine()}catch(e:IllegalArgumentException){
-            error=e.message?.takeIf{it.isNotBlank()}?:"请先补全配置，再测试连接";return
+            testError=e.message?.takeIf{it.isNotBlank()}?:"请先补全配置，再测试连接";return
         }
         busy=true
         scope.launch {
             try{
                 val translated=withContext(Dispatchers.IO){translateProbe(engine)}
-                status="连接成功 · 译文：$translated"
-            }catch(e:TranslationHttp){error="测试失败（HTTP ${e.status}），请检查地址、协议、Key 与默认模型"}
-            catch(e:java.net.ConnectException){error="连接失败，请检查网络或服务地址"}
-            catch(e:java.net.SocketTimeoutException){error="连接超时，请检查网络"}
-            catch(e:org.json.JSONException){error="服务返回格式不兼容，无法解析翻译结果"}
-            catch(e:IllegalArgumentException){error=e.message?.takeIf{it.isNotBlank()}?:"请检查地址、协议和 API Key"}
-            catch(e:Exception){error="测试连接失败，请检查网络或服务配置"}
+                testStatus="连接成功 · 译文：$translated"
+            }catch(e:TranslationHttp){testError="测试失败（HTTP ${e.status}），请检查地址、协议、Key 与默认模型"}
+            catch(e:java.net.ConnectException){testError="连接失败，请检查网络或服务地址"}
+            catch(e:java.net.SocketTimeoutException){testError="连接超时，请检查网络"}
+            catch(e:org.json.JSONException){testError="服务返回格式不兼容，无法解析翻译结果"}
+            catch(e:IllegalArgumentException){testError=e.message?.takeIf{it.isNotBlank()}?:"请检查地址、协议和 API Key"}
+            catch(e:Exception){testError="测试连接失败，请检查网络或服务配置"}
             finally{busy=false}
         }
     }
     val defaultModelUrl=remember(base){runCatching{aiModelsEndpoint(base.trim()).toString()}.getOrNull()}
     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)) {
         MailForm("供应商") {
-            com.itos.coui.layout.Item(trailing={
-                com.itos.coui.text.Text(text="文字翻译",kind=com.itos.coui.text.CouiTextKind.ItemValue,color=colors.onSurfaceVariant)
-            }){com.itos.coui.text.Text(text="服务类型",kind=com.itos.coui.text.CouiTextKind.ItemTitle)}
             Field("供应商名称",name,!busy,limit=60){name=it}
             AnchorMenuRow("协议",AI_PROTOCOLS.map{it.second},AI_PROTOCOLS.indexOfFirst{it.first==protocol}.coerceAtLeast(0),!busy){ idx->
-                protocol=AI_PROTOCOLS[idx].first;status="";error=""
+                protocol=AI_PROTOCOLS[idx].first;status="";error="";clearTest()
             }
             AnchorMenuRow("供应商预设",AI_PRESETS.map{it.label},AI_PRESETS.indexOfFirst{it.id==preset}.let{if(it<0)0 else it},!busy){ idx->
                 val p=AI_PRESETS[idx];preset=p.id
@@ -227,17 +228,17 @@ import kotlinx.coroutines.*
                     protocol=p.protocol;base=p.base;modelsUrl=p.modelsUrl
                     if(name.isBlank()||AI_PRESETS.any{it.label==name})name=p.label
                 }
-                status="";error=""
+                status="";error="";clearTest()
             }
-            FoldRow("基础 URL",null,baseOpen,!busy,onToggle={ if(!baseOpen){baseEdit=base;baseOpen=true}else{baseOpen=false;baseEdit=base};status="";error="" }){
+            FoldRow("基础 URL",null,baseOpen,!busy,onToggle={ if(!baseOpen){baseEdit=base;baseOpen=true}else{baseOpen=false;baseEdit=base};status="";error="";clearTest() }){
                 Field("编辑",baseEdit,!busy,limit=500,keyboard=androidx.compose.ui.text.input.KeyboardType.Uri){baseEdit=it}
                 Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    Action("默认",!busy,modifier=Modifier.weight(1f)){baseEdit=aiPreset(preset)?.base.orEmpty();status="";error=""}
+                    Action("默认",!busy,modifier=Modifier.weight(1f)){baseEdit=aiPreset(preset)?.base.orEmpty();status="";error="";clearTest()}
                     Action("确认",!busy,primary=true,modifier=Modifier.weight(1f)){
                         val value=baseEdit.trim()
                         val ok=runCatching{aiEndpoint(value,protocol);aiModelsEndpoint(value,"")}.isSuccess
                         if(!ok)error="请填写 HTTPS（或本机 127.0.0.1／localhost）基础 URL，且不要附带协议端点路径"
-                        else{base=value;baseOpen=false;status="";error=""}
+                        else{base=value;baseOpen=false;status="";error="";clearTest()}
                     }
                 }
             }
@@ -253,6 +254,10 @@ import kotlinx.coroutines.*
             com.itos.coui.layout.Item(enabled=!busy,onClick={test()},trailing={PreferenceArrow()}){
                 com.itos.coui.text.Text(text="测试连接",kind=com.itos.coui.text.CouiTextKind.ItemTitle)
             }
+            if(testStatus.isNotBlank())T(testStatus,14,c=colors.accentOnSurface,
+                m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=4)
+            if(testError.isNotBlank())T(testError,14,c=colors.onSurfaceVariant,
+                m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=5)
         }
         MailForm("供应商模型") {
             if(models.isNotEmpty()){
@@ -283,7 +288,7 @@ import kotlinx.coroutines.*
                     kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
                 trailing={PreferenceArrow()}){Text(text="自定义请求头",kind=CouiTextKind.ItemTitle)}
         }
-        Dialog(visible=headersDialog,title="自定义请求头",onDismissRequest={headersDialog=false},
+        Dialog(visible=headersDialog,title="自定义请求头",material=CouiDialogDefaults.material(CouiTheme.isDark),onDismissRequest={headersDialog=false},
                 confirmAction=CouiDialogAction("确认",style=CouiDialogActionStyle.Primary,onClick={
                     val list=headersDraft.filter{it.first.isNotBlank()||it.second.isNotBlank()}.map{it.first.trim() to it.second.trim()}
                     val err=when{
@@ -295,10 +300,10 @@ import kotlinx.coroutines.*
                         }
                     }
                     if(err!=null)headersError=err
-                    else{headers=list;headersDialog=false;headersError="";status="";error=""}
+                    else{headers=list;headersDialog=false;headersError="";status="";error="";clearTest()}
                 }),
                 dismissAction=CouiDialogAction("取消",{headersDialog=false})){
-                Column(Modifier.fillMaxWidth().padding(horizontal=4.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Column(Modifier.fillMaxWidth().padding(horizontal=CouiDialogDefaults.contentPadding),verticalArrangement=Arrangement.spacedBy(8.dp)){
                     headersDraft.forEachIndexed { idx, entry ->
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
                             Box(Modifier.weight(1f)){RoundedField(entry.first,"请求头名称",!busy){ v->headersDraft=headersDraft.toMutableList().also{it[idx]=v to entry.second} }}
@@ -314,15 +319,15 @@ import kotlinx.coroutines.*
                     }
                 }
         }
-        Dialog(visible=keyDialog,title="API Key",onDismissRequest={keyDialog=false},
+        Dialog(visible=keyDialog,title="API Key",material=CouiDialogDefaults.material(CouiTheme.isDark),onDismissRequest={keyDialog=false},
                 confirmAction=CouiDialogAction("确认",style=CouiDialogActionStyle.Primary,onClick={
                     val value=keyInput.trim()
-                    if(value.isNotEmpty()){key=value;status="";error=""}
+                    if(value.isNotEmpty()){key=value;status="";error="";clearTest()}
                     keyDialog=false;keyInput=""
                 }),
                 dismissAction=CouiDialogAction("取消",{keyDialog=false;keyInput=""})){
                 val keyShape=RoundedCornerShape(14.dp)
-                Box(Modifier.fillMaxWidth().padding(horizontal=4.dp).background(colors.card,keyShape).border(1.dp,colors.outlineVariant,keyShape).padding(horizontal=8.dp,vertical=2.dp)){
+                Box(Modifier.fillMaxWidth().padding(horizontal=CouiDialogDefaults.contentPadding).background(colors.card,keyShape).border(1.dp,colors.outlineVariant,keyShape).padding(horizontal=8.dp,vertical=2.dp)){
                     com.itos.coui.textfield.TextField(modifier=Modifier.fillMaxWidth(),value=keyInput,onValueChange={keyInput=it},
                         enabled=!busy,minLines=1,maxLines=1,contentPadding=PaddingValues(horizontal=4.dp,vertical=12.dp),
                         placeholder="API Key",
@@ -371,7 +376,7 @@ import kotlinx.coroutines.*
         T("应用内翻译 · AI",14,true)
         if(engine==null)T("在「设置 → 邮件翻译」中添加自己的 AI 服务。",14,c=colors.onSurfaceVariant,lines=3)
         else{
-            val languages=remember { listOf("简体中文","英语","日语","繁体中文") }
+            val languages=remember { TRANSLATION_LANGUAGES }
             ChoiceRow("翻译服务", engines.map { "${it.name} · ${it.model}" }, selected, !working) { selected=it }
             com.itos.coui.layout.Divider()
             ChoiceRow("目标语言", languages, languages.indexOf(language), !working) { language=languages[it] }
@@ -404,7 +409,7 @@ import kotlinx.coroutines.*
 
 
 
-@Composable private fun FoldRow(title:String,subtitle:String?,open:Boolean,enabled:Boolean,onToggle:()->Unit,content:@Composable ()->Unit){
+@Composable private fun FoldRow(title:String,subtitle:String?,open:Boolean,enabled:Boolean,onToggle:()->Unit,content:@Composable ColumnScope.() -> Unit){
     val rotation by animateFloatAsState(if(open)180f else 0f,label="FoldRow arrow")
     Item(enabled=enabled,onClick=onToggle,
         summary=subtitle?.let{ hint->{ Text(text=hint,kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant) } },
@@ -422,7 +427,7 @@ import kotlinx.coroutines.*
                 delay(300);runCatching{requester.bringIntoView()}
             }
         }
-        Box(Modifier.fillMaxWidth().bringIntoViewRequester(requester)){content()}
+        Column(Modifier.fillMaxWidth().bringIntoViewRequester(requester),content=content)
     }
 }
 
@@ -465,5 +470,38 @@ private val trashHeaderIcon by lazy{uiStroke("TrashHeader","M3 6H21 M9 6V3H15V6 
         Menu(expanded=enabled && expanded,anchor=anchor,onDismissRequest={expanded=false},
             items=labels.mapIndexed{i,label->CouiMenuItem(i,label,selected=i==safe)},
             onItemClick={ item-> expanded=false; onSelect(item.value) })
+    }
+}
+
+
+// Reader one-tap translation: translate immediately, show only the translated result.
+@Composable internal fun ReaderTranslation(vault:LocalVault,acc:Account,source:String,html:String?,size:Int,language:String){
+    var output by remember{mutableStateOf<Translated?>(null)}
+    var working by remember{mutableStateOf(true)}
+    var error by remember{mutableStateOf("")}
+    var plain by remember{mutableStateOf(false)}
+    var attempt by remember{mutableIntStateOf(0)}
+    LaunchedEffect(language,source,html,attempt){
+        output=null;plain=false;error="";working=true
+        try{
+            val engine=withContext(Dispatchers.IO){Engine.all(vault)}.firstOrNull()
+            if(engine==null)error="在「设置 → 邮件翻译」中添加自己的 AI 服务。"
+            else output=translate(vault,acc.owner,engine,language,source,html,false)
+        }catch(e:CancellationException){throw e}
+        catch(e:TranslationHttp){error="服务返回 HTTP ${e.status}，请检查地址、模型、Key 和额度"}
+        catch(e:Exception){error="翻译失败，可能是网络、文本过长、占位符变化或模型未返回预期格式。"}
+        finally{working=false}
+    }
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(10.dp)){
+        if(working)T("正在翻译…",14,c=colors.onSurfaceVariant)
+        else if(error.isNotBlank()){
+            T(error,14,c=colors.onSurfaceVariant,lines=5)
+            Action("重试"){attempt++}
+        }else output?.let{result->
+            val markup=result.html
+            if(markup!=null)Action(if(plain)"显示排版" else "纯文本"){plain=!plain}
+            if(!plain && markup!=null)HtmlReader(markup,size,acc.owner,vault){plain=true}
+            else SelectionContainer{T(result.text,size,lines=Int.MAX_VALUE)}
+        }
     }
 }

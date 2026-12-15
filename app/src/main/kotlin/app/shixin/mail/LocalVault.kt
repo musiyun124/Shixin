@@ -28,6 +28,7 @@ internal class LocalVault private constructor(ctx:Context) : SQLiteOpenHelper(ct
         private var instance:LocalVault? = null
         @Synchronized fun get(ctx:Context):LocalVault = instance ?: LocalVault(ctx.applicationContext).also { instance = it }
         const val CONFIG = "config"
+        const val SETTINGS = "settings"
         const val DRAFT = "draft"
         const val TRANSLATION = "translation"
         const val RENDER = "render"

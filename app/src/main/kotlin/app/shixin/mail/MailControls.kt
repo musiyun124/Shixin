@@ -14,9 +14,12 @@ import androidx.compose.ui.unit.dp
 import com.itos.coui.button.Button
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.CouiDialogActionStyle
+import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.dialog.CouiSingleChoiceItem
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.dialog.SingleChoiceDialog
+import com.itos.coui.theme.CouiTheme
 import com.itos.coui.layout.Item
 import com.itos.coui.segmentbutton.SegmentedControl
 import com.itos.coui.text.CouiTextKind
@@ -71,6 +74,7 @@ import com.itos.coui.textfield.UnderlinedTextField
     title: String, description: String, button: String, close: () -> Unit, accept: () -> Unit
 ) {
     Dialog(onDismissRequest = close, title = title, message = description,
+        material = CouiDialogDefaults.material(CouiTheme.isDark),
         confirmAction = CouiDialogAction(button, accept, style = CouiButtonStyle.Primary),
         dismissAction = CouiDialogAction("取消", close))
 }
@@ -82,6 +86,7 @@ import com.itos.coui.textfield.UnderlinedTextField
     if (labels.isEmpty()) return
     SingleChoiceDialog(
         visible = visible, title = title,
+        material = CouiDialogDefaults.material(CouiTheme.isDark),
         items = labels.mapIndexed { i, label -> CouiSingleChoiceItem(i, label.ifBlank { "选项 ${i + 1}" }) },
         selectedValue = selected?.takeIf { it in labels.indices },
         onItemSelected = { index -> if (visible && index in labels.indices) { close(); choose(index) } },
