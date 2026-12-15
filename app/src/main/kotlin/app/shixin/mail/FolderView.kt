@@ -76,7 +76,8 @@ internal class FolderFeed {
 }
 
 internal fun LazyListScope.folderItems(feed:FolderFeed, results:List<FolderMessage>, tab:MailTab, query:String,
-                                      accounts:List<Account>, vault:LocalVault, enabled:Boolean, edit:(EditDraft)->Unit) {
+                                      accounts:List<Account>, vault:LocalVault, enabled:Boolean,
+                                      openItem:(FolderMessage)->Unit, edit:(EditDraft)->Unit) {
     if(tab==MailTab.DRAFTS) item(key="local-drafts") {
         MailGroup { DraftList(vault,accounts,enabled,query,edit) }
     }
@@ -100,7 +101,7 @@ internal fun LazyListScope.folderItems(feed:FolderFeed, results:List<FolderMessa
         val item=results[index]
         val row=remember(item){InboxRow(item.mail,stamp(item.mail.time))}
         Item(modifier=Modifier.padding(bottom=2.dp).pill(colors.card),enabled=enabled,
-            contentPadding=PaddingValues(horizontal=16.dp,vertical=14.dp),onClick={feed.current=item}) {
+            contentPadding=PaddingValues(horizontal=16.dp,vertical=14.dp),onClick={openItem(item)}) {
             Column { InboxSummary(row,true,false) }
         }
     }

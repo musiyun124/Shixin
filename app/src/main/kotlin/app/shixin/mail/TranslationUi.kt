@@ -8,15 +8,13 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 
-@Composable internal fun TranslationSettings(vault:LocalVault){
+@Composable internal fun TranslationSettings(vault:LocalVault, onOpenProvider:(Engine?)->Unit){
     val scope=rememberCoroutineScope()
     var configs by remember { mutableStateOf(emptyList<Engine>()) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var clear by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<Engine?>(null) }
-    var adding by remember { mutableStateOf(false) }
-    var editing by remember { mutableStateOf<Engine?>(null) }
     fun update(action:()->Unit){
         busy=true;error=""
         scope.launch {
@@ -26,18 +24,10 @@ import kotlinx.coroutines.*
         }
     }
     LaunchedEffect(Unit){update{}}
-    if(adding||editing!=null){
-        key(adding,editing?.id){
-            ProviderEditor(vault,if(adding) null else editing,
-                onChanged={configs=it},
-                onBack={if(!busy){adding=false;editing=null}})
-        }
-        return
-    }
     com.itos.coui.layout.Group(title="AI 服务",footer="点击翻译时使用所选配置及其默认模型；支持 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages。") {
         configs.forEach { e->
             key(e.id){
-                com.itos.coui.layout.Item(enabled=!busy,onClick={ if(!busy){editing=e} },
+                com.itos.coui.layout.Item(enabled=!busy,onClick={ if(!busy)onOpenProvider(e) },
                     summary={com.itos.coui.text.Text(text=e.model+" · "+aiProtocolLabel(e.protocol)+(if(e.models.size>1)" · ${e.models.size} 个模型" else ""),
                         kind=com.itos.coui.text.CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
                     trailing={Action("移除",!busy){deleting=e}}) {
@@ -46,7 +36,7 @@ import kotlinx.coroutines.*
                 com.itos.coui.layout.Divider()
             }
         }
-        com.itos.coui.layout.Item(enabled=!busy,onClick={ if(!busy){error="";adding=true;editing=null} }){
+        com.itos.coui.layout.Item(enabled=!busy,onClick={ if(!busy){error="";onOpenProvider(null)} }){
             com.itos.coui.text.Text(text="＋  添加 AI 服务",kind=com.itos.coui.text.CouiTextKind.ItemTitle,color=colors.accentOnSurface)
         }
     }
@@ -64,7 +54,7 @@ import kotlinx.coroutines.*
     }}
 }
 
-@Composable private fun ProviderEditor(
+@Composable internal fun ProviderEditor(
     vault:LocalVault,initial:Engine?,onChanged:(List<Engine>)->Unit,onBack:()->Unit
 ){
     val scope=rememberCoroutineScope()
@@ -168,12 +158,6 @@ import kotlinx.coroutines.*
     }
     val defaultModelUrl=remember(base){runCatching{aiModelsEndpoint(base.trim()).toString()}.getOrNull()}
     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)) {
-        Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
-            // TopAppBarButton (RoundBack on API 34+) needs a top-bar backdrop; inside page
-            // content it throws, so the editor header uses a plain clickable label instead.
-            T("‹ 返回",16,c=colors.accentOnSurface,m=Modifier.clickable(enabled=!busy) { onBack() }.padding(horizontal=8.dp,vertical=10.dp))
-            T("供应商配置",20,true,m=Modifier.padding(start=6.dp))
-        }
         MailForm("供应商") {
             com.itos.coui.layout.Item(trailing={
                 com.itos.coui.text.Text(text="文字翻译",kind=com.itos.coui.text.CouiTextKind.ItemValue,color=colors.onSurfaceVariant)

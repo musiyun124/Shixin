@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 59
-  versionName = "0.6.39-filter-menu"
+  versionCode = 60
+  versionName = "0.6.40-nav3-transitions"
  }
  buildFeatures { compose = true }
  packaging {
@@ -28,6 +28,7 @@ android {
 }
 dependencies {
  implementation("com.google.android.gms:play-services-auth:21.5.0")
+ implementation("androidx.navigation3:navigation3-ui:1.2.1")
  implementation("androidx.compose.material3:material3:1.4.0")
  implementation("org.jsoup:jsoup:1.18.3")
  implementation("com.sun.mail:android-mail:1.6.7")

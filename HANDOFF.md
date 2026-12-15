@@ -7,7 +7,7 @@
 1. 阅读 `README.md`，了解功能介绍、构建方式和工程结构。
 2. 确认本机环境：手机上的 ARM64 Linux 环境，当前使用 JDK 25、Rust 1.85、Gradle 9.6.0、Android Gradle Plugin 9.4.1、Kotlin Compose 2.4.20、Android SDK 37.1、Build Tools 37.0.0；工具链位于 `.tools/`（不入库，已被忽略）。
 3. 运行 `bash check-mail.sh`，确认离线回归通过。它不访问真实邮箱。
-4. 需要核对 Android 特有行为时运行 `app/src/check/` 中的 ART 冒烟测试。用 `javac --release 11` 编译，用 SDK 的 D8 以 `--min-api 31` 打成测试 jar，在 Android 应用私有目录中把测试 jar 和签名 APK 的测试副本设为只读，再以 `CLASSPATH="测试jar绝对路径:APK绝对路径" app_process /system/bin <测试类>` 运行。测试使用模拟邮件；至少保留 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`FolderSourceSmoke`、`ImapMoveSmoke`、`MoveSmoke` 的验证路径。桌面 JVM 测试不能替代 Android ICU 正则等行为验证。
+4. 需要核对 Android 特有行为时运行 `app/src/check/` 中的 ART 冒烟测试。用 `javac --release 11` 编译，用 SDK 的 D8 以 `--min-api 31` 打成测试 jar，在 Android 应用私有目录中把测试 jar 和签名 APK 的测试副本设为只读，再以 `CLASSPATH="测试jar绝对路径:APK绝对路径" app_process /system/bin <测试类>` 运行。测试使用模拟邮件；至少保留 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke`、`FolderSourceSmoke`、`ImapMoveSmoke`、`MoveSmoke` 的验证路径。桌面 JVM 测试不能替代 Android ICU 正则等行为验证。
 5. 当前开发交付统一使用**新签名 Release**，不再交付 Debug APK。构建步骤见下文。
 6. 从 `main` 分支继续开发；每次交付前递增 `versionCode` 和 `versionName`。Git 提交不要把密钥、工具链、APK 或真实邮箱数据加入版本库。
 
@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.39-filter-menu`（versionCode 59），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
-- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.39 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `fcd46a95d9a75360f19f2c3061e1018ba9e885901280c73aff1ddc9482049779`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前源码版本：`0.6.40-nav3-transitions`（versionCode 60），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.40 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `0a6dcb59ca5af60370d09f49b1818f185371cb83da6280668e4bfe211ee21f50`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -44,6 +44,8 @@ bash check-mail.sh
 ## 已验证范围
 
 - `bash check-mail.sh` 离线回归通过。
+- v0.6.40 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
+- v0.6.40 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
 - v0.6.39 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
 - v0.6.39 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke` 在新 APK 上全部通过。
 - v0.6.38 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
@@ -72,6 +74,7 @@ bash check-mail.sh
 
 - QQ、网易 163、Gmail 多账户；全部邮箱或当前邮箱查看；按日期分组、本地搜索、未读与星标筛选。
 - 底部为收件箱、联系人、设置，写信按钮位于左侧。
+- v0.6.40 导航：新增依赖 `androidx.navigation3:navigation3-ui:1.2.1`（传递 navigation3-runtime、navigationevent-compose 等；首次需联网拉取）。`MainActivity` 用 `SnapshotStateList<String>` 作为返回栈（`home/mailboxes/account-form/translation/provider/reader/folder/editor`），`rememberDecoratedNavEntries(entries = stack.map { NavEntry(it) { render(it) } }, entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator<String>()))` 每次重组重建 entries 以拿到最新状态，再交给 `PredictiveBackNavDisplay(entries, preset = CouiBackPreset.AOSP, onBack = { backFrom(top) })`。`backFrom` 按栈顶清理对应状态（reader→open=0、folder→feed.current=null、editor→editor=null、account-form→accountForm=null、provider→providerEdit=null）再 pop。二级/三级页统一用 `DetailPage(title,onBack,ime)`（`LargeTopAppBar` + 折叠滚动 + `RoundBack` 放顶栏 navigationIcon）。供应商编辑器由二级「邮件翻译」push 成三级页 `provider`，`ProviderEditor` 去掉自绘返回行，保存后 `backFrom("provider")` 回二级；未保存返回直接丢弃。设置根/联系人/收件箱留在 `home` 路由；`open` 阅读器、`folder` 详情、`editor` 编辑器都是独立路由并带 COUI 转场。注意 `rememberDecoratedNavEntries` 的 entryProvider 重载会缓存条目导致捕获旧状态，这里故意用 entries 列表重载。`ComponentActivity` 1.13 已实现 `NavigationEventDispatcherOwner`，`PredictiveBackNavDisplay` 可直接用。
 - 筛选栏（v0.6.39 起）左侧只保留范围入口「所有邮箱／当前邮箱 ⌄」；单账号时显示「全部」且无下拉；长邮箱首项显示保留域名并省略中间（`compactMailboxLabel`），菜单及无障碍使用完整地址；切换范围后回到收件箱。右侧是唯一的筛选入口（`FilterButton`，漏斗图标 + 当前筛选名）：默认显示「全部邮件」，选中其它筛选后按钮文字**直接替换**为当前筛选名（未读邮件／星标邮件／已发送／草稿／回收站／垃圾箱），不再显示「筛选」二字（用户明确要求）；非「全部邮件」时文字与漏斗用 `colors.accentOnSurface` 蓝色，漏斗填充 `filterFilledIcon`，默认灰色空心 `filterOutlineIcon`。`MailTab.filterLabel` 保持这些显示名（ALL="全部邮件"、UNREAD="未读邮件"、STARRED="星标邮件"、DRAFTS="草稿"）。
 - 筛选菜单（COUI `Menu`，`showSelectionCheckmark=true`，单选）：`FILTER_TABS = ALL, UNREAD, STARRED, SENT, DRAFTS, TRASH, SPAM`（远端四项前有 `dividerBefore = tab == MailTab.SENT` 分隔线）。选「全部邮件」即取消筛选；旧的「未读」「星标」独立 Tab、再点取消及「更多」菜单已移除（`MailTabLayout` 改为 `items/menuSelection/hasSelection/buttonLabel`）。`MAIL_MORE_TABS` 仍为已发送、草稿、回收站、垃圾箱，按需只读加载；支持分页与搜索已加载邮件头。本地草稿仍在草稿中，可继续编辑与删除。
 - 筛选栏沿用现有按压反馈（`TabPressShape` 11dp 圆角浅底、48dp 触达），范围入口仍为文字加短下划线；不要再引入 ChipTab 或 `list=true` 灰色块。

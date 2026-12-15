@@ -2,7 +2,7 @@
 
 拾信是一款在 Android 手机上开发和编译的多账户邮箱客户端，界面基于 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)。应用采用本地缓存优先的方式：打开先看已缓存邮件，下拉才手动刷新；没有邮件推送、常驻收信服务或定时轮询。
 
-当前开发基线为 `0.6.39-filter-menu`（versionCode 59）· Android 12 及以上 · ARM64 · Release 测试版。每次构建交付前递增 versionCode 与 versionName。
+当前开发基线为 `0.6.40-nav3-transitions`（versionCode 60）· Android 12 及以上 · ARM64 · Release 测试版。每次构建交付前递增 versionCode 与 versionName。
 
 ## 功能
 
@@ -10,7 +10,7 @@
 
 - 支持 QQ 邮箱、网易 163、Gmail 多账户；可查看全部邮箱或单个邮箱，按日期分组，支持本地搜索、未读和星标筛选。
 - 手动下拉刷新，每个账户默认单次收取 50 封，可继续加载更早邮件；单次收取数量可在设置中调整。
-- 底部导航为收件箱、联系人、设置，写信按钮位于左侧。
+- 底部导航为收件箱、联系人、设置，写信按钮位于左侧。页面导航使用 `androidx.navigation3` + COUI `PredictiveBackNavDisplay`（默认 `CouiBackPreset.AOSP` 转场，支持系统预测性返回）：设置根 → 我的邮箱 → 添加/更新邮箱、设置根 → 邮件翻译 → 供应商配置（三级）、收件箱 → 阅读器、筛选分类 → 文件夹详情、写信/回复/转发/草稿 → 编辑器都以独立 NavEntry 进入/退出，返回键与返回箭头逐级回退；供应商配置三级页未保存返回直接丢弃，保存后回到「邮件翻译」。
 - 筛选栏左侧为范围入口「所有邮箱／当前邮箱 ⌄」；只有一个邮箱时显示「全部」且不显示下拉。长邮箱在入口中保留域名并省略中间部分，菜单与无障碍描述仍使用完整地址。右侧是一个漏斗筛选按钮：默认显示「全部邮件」，选中其它筛选后按钮文字直接替换为当前筛选名（未读邮件、星标邮件、已发送、草稿、回收站、垃圾箱）并变为强调蓝色、漏斗图标填充；不再出现「筛选」「未读」「星标」「更多」等独立按钮文字。
 - 点筛选按钮弹出单选带对勾的菜单：全部邮件、未读邮件、星标邮件，分隔线后是已发送、草稿、回收站、垃圾箱。选「全部邮件」即取消筛选；远程分类按需只读加载，支持分页和搜索已加载的邮件头。本地草稿也在「草稿」中，可继续编辑或删除。
 - 长按邮件进入多选，支持全选当前已加载的筛选结果或按日期选择，批量标记已读、未读、星标、取消星标和移入回收站。
@@ -70,7 +70,7 @@ printf 'sdk.dir=%s/.tools/sdk\n' "$PWD" > local.properties
 
 当前交付的 Release 测试版使用 `-PshixinDeviceApk=true :app:assembleRelease` 构建未签名包，再由开发环境用隔离保存的 Release 密钥通过 `apksigner` 签名并校验后分发。签名密钥、密码和 APK 均不在仓库中；不同签名的安装包无法直接覆盖安装。`release.sh` 是旧开发环境的归档脚本，需要 `.last-release` 指向上一版同签名 APK，不代表当前 Release 签名流程。
 
-`check-mail.sh` 覆盖收件箱、筛选、多选、排版、发信、附件、草稿、翻译（含三种协议端点、预设、请求头解析）和验证码识别（`VerifyCodeCheck`）。`app/src/check/VerifyCodeSmoke.java` 用于在 ART 上核对 Android ICU 的正则行为，`ProviderSmoke.java` 覆盖配置编解码与旧配置迁移。这些检查只运行离线模拟数据，不访问真实邮箱，不能替代真机授权、收发信或性能测试。
+`check-mail.sh` 覆盖收件箱、筛选、多选、排版、发信、附件、草稿、翻译（含三种协议端点、预设、请求头解析）和验证码识别（`VerifyCodeCheck`）。`app/src/check/VerifyCodeSmoke.java` 用于在 ART 上核对 Android ICU 的正则行为，`ProviderSmoke.java` 覆盖配置编解码与旧配置迁移，`NavSmoke.java` 核对 Nav3 与 COUI 转场类已打包。这些检查只运行离线模拟数据，不访问真实邮箱，不能替代真机授权、收发信或性能测试。
 
 ## 账户与配置
 
