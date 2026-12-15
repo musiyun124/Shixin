@@ -216,6 +216,7 @@ class MainActivity: ComponentActivity(){
    LaunchedEffect(filter,search,scopeSlot){if(page==0 && active==null) list.scrollToItem(0)}
    val inbox=page==0 && active==null && folderItem==null
    val header=com.itos.coui.topappbar.rememberCouiCollapsingAppBarState(list)
+   val contactHeader=com.itos.coui.topappbar.rememberCouiCollapsingAppBarState(contactList)
    val density=androidx.compose.ui.platform.LocalDensity.current
    var searching by remember{mutableStateOf(false)}
    val state=com.itos.coui.search.rememberCouiSearchBarState(searching)
@@ -296,13 +297,15 @@ class MainActivity: ComponentActivity(){
        settings==SettingsPage.TRANSLATION -> rememberScrollState()
        else -> rootScroll
    }
-   // The contacts page keeps a static bar: its list is short, so the collapsing
-   // title plus the per-frame backdrop blur was pure overhead while scrolling.
    val behavior = key(page,settings,visit) {
        com.itos.coui.topappbar.CouiTopAppBarDefaults.exitUntilCollapsedScrollBehavior(sectionScroll)
    }
    val ime = if (page == 1 || detail) Modifier.windowInsetsPadding(rememberCouiImeInsets()) else Modifier.imePadding()
-   com.itos.coui.layout.Scaffold(modifier=if(page==2)Modifier.nestedScroll(behavior.nestedScrollConnection) else Modifier,
+   com.itos.coui.layout.Scaffold(modifier=when(page){
+    1->Modifier.nestedScroll(contactHeader.nestedScrollConnection)
+    2->Modifier.nestedScroll(behavior.nestedScrollConnection)
+    else->Modifier
+   },
     topBar={if(inbox && selecting){
      SelectionBar(chosen.size,allIds.isNotEmpty() && chosen.size==allIds.size,busy,
         close={selection=null;note=""},toggleAll={selection=if(chosen.size==allIds.size)emptySet() else allIds})
@@ -316,30 +319,10 @@ class MainActivity: ComponentActivity(){
     }else if(active!=null){
      com.itos.coui.topappbar.TopAppBar(title={},navigationIcon={RoundBack{open=0}})
     }else if(page==1){
-     // COUI persistent search: a floating capsule over the list, title row above it.
-     // The list scrolls underneath with contentPadding; TopAppBarSurface draws the blur.
-     val toolbarHeight=com.itos.coui.topappbar.CouiTopAppBarDefaults.height
-     val searchPad=6.dp
-     val headerHeight=toolbarHeight+com.itos.coui.search.CouiSearchBarDefaults.height+searchPad*2
-     com.itos.coui.topappbar.TopAppBarSurface(
-      modifier=Modifier.fillMaxWidth(),
-      fadeHeight=headerHeight+com.itos.coui.topappbar.CouiTopAppBarDefaults.bottomExtension
-     ){
-      Column(Modifier.statusBarsPadding()){
-       Row(Modifier.fillMaxWidth().height(toolbarHeight).padding(horizontal=16.dp),
-           verticalAlignment=Alignment.CenterVertically){
-        BasicText("联系人", style=com.itos.coui.topappbar.CouiTopAppBarDefaults.titleTextStyle().copy(color=colors.onSurface),
-            maxLines=1, overflow=TextOverflow.Ellipsis)
-       }
-       com.itos.coui.search.SearchBar(
-        modifier=Modifier.padding(vertical=searchPad),
-        state=contactState, query=contactQuery,
-        onQueryChange={contactQuery=it},
-        onExpandedChange={contactSearching=it;if(!it)contactQuery=""},
-        placeholder="搜索姓名或邮箱", cancelText="取消", clearDescription="清空",
-        enabled=!busy
-       )
-      }
+     // Same collapsing header as the inbox: pulling up collapses the large title and
+     // springs back when the list cannot scroll, even with only a few contacts.
+     com.itos.coui.topappbar.CollapsingTopAppBar(state=contactHeader,searchState=contactState,title="联系人"){
+      com.itos.coui.search.SearchBar(state=contactState,query=contactQuery,onQueryChange={contactQuery=it},onExpandedChange={contactSearching=it;if(!it)contactQuery=""},placeholder="搜索姓名或邮箱",cancelText="取消",clearDescription="清空",shadowProgress=contactHeader.collapsedFraction,enabled=!busy)
      }
     }else{
      com.itos.coui.topappbar.LargeTopAppBar(
@@ -377,6 +360,7 @@ class MainActivity: ComponentActivity(){
     }
    }}){pad->
     val inset=remember(header,pad,density){header.contentPadding(pad,density)}
+    val contactInset=remember(contactHeader,pad,density){contactHeader.contentPadding(pad,density)}
     Column(Modifier.fillMaxSize().consumeWindowInsets(pad).then(ime)){
      when{
       folderItem!=null->key(folderItem.key){
@@ -552,7 +536,7 @@ class MainActivity: ComponentActivity(){
        }
       }
       page==1->{
-       ContactsPage(accounts,scopeSlot,!busy,contactList,pad,contactQuery,
+       ContactsPage(accounts,scopeSlot,!busy,contactList,contactInset,contactQuery,
            manageMailboxes={manageMailboxes()},compose={address->write(address)})
       }
       else->key(page,settings,visit){val sectionPad=remember(behavior.state,pad,density){behavior.state.contentPadding(pad,density)}

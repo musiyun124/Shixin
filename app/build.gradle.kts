@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 55
-  versionName = "0.6.35-swipe-read"
+  versionCode = 56
+  versionName = "0.6.36-contacts-collapse"
  }
  buildFeatures { compose = true }
  packaging {

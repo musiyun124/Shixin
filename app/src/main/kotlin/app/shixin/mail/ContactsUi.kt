@@ -10,6 +10,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Item
@@ -40,8 +41,8 @@ private val ContactLast = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18
     val results = remember(contacts, query) { filterContacts(contacts.orEmpty(), query) }
     LaunchedEffect(query, slot) { list.scrollToItem(0) }
     // Closing the keyboard grows the viewport; a short list can be left anchored at a
-    // stale offset with blank space below the last item, where it looks stuck with the
-    // first row hidden under the floating bar. Pull it back by the leftover blank.
+    // stale offset with blank space below the last item. React only to viewport growth
+    // (keyboard close / window resize), never to the collapsing header's padding animation.
     LaunchedEffect(list) {
         fun blankBelow(): Int {
             val info = list.layoutInfo
@@ -50,13 +51,16 @@ private val ContactLast = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18
                 info.viewportSize.height - (last.offset + last.size + info.afterContentPadding)
             } else 0
         }
-        snapshotFlow { blankBelow() > 8 }.distinctUntilChanged().collect { hasBlank ->
-            if (hasBlank) {
+        var previous = 0
+        snapshotFlow { list.layoutInfo.viewportSize.height }.distinctUntilChanged().collect { height ->
+            val grew = previous > 0 && height > previous
+            previous = height
+            if (grew) {
+                withFrameNanos { }
                 val blank = blankBelow()
                 if (blank > 8) {
                     list.scrollBy(-blank.toFloat())
                     withFrameNanos { }
-                    // A content-shorter-than-viewport list cannot scrollBy; snap it home.
                     if (blankBelow() > 8) list.scrollToItem(0)
                 }
             }
@@ -64,14 +68,15 @@ private val ContactLast = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18
     }
     val direction = LocalLayoutDirection.current
     // Full-viewport list: the floating search bar sits above it, and items scroll
-    // under the bar instead of being pushed below a fixed header.
+    // under the bar. Delegate the top padding to the collapsing header at layout time:
+    // its value carries the animated translation and must not be snapshotted in remember.
     val contentPadding = remember(pad, direction) {
-        PaddingValues(
-            start = pad.calculateStartPadding(direction),
-            end = pad.calculateEndPadding(direction),
-            top = pad.calculateTopPadding() + 8.dp,
-            bottom = pad.calculateBottomPadding() + 12.dp
-        )
+        object : PaddingValues {
+            override fun calculateLeftPadding(layoutDirection: LayoutDirection) = pad.calculateStartPadding(layoutDirection)
+            override fun calculateRightPadding(layoutDirection: LayoutDirection) = pad.calculateEndPadding(layoutDirection)
+            override fun calculateTopPadding() = pad.calculateTopPadding() + 8.dp
+            override fun calculateBottomPadding() = pad.calculateBottomPadding() + 12.dp
+        }
     }
     LazyColumn(state = list, modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
         contentPadding = contentPadding) {

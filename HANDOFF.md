@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.35-swipe-read`（versionCode 55），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
-- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.35 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `4d127f9747647cda07b27c16d5163e2b3585a264589bf0eb1bbdff06e3fcbdad`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前源码版本：`0.6.36-contacts-collapse`（versionCode 56），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.36 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `55df7292dce75826b210612ed22024a171273fba343f4c1697c43aff746d7734`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -44,6 +44,8 @@ bash check-mail.sh
 ## 已验证范围
 
 - `bash check-mail.sh` 离线回归通过。
+- v0.6.36 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
+- v0.6.36 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke` 在新 APK 上全部通过。
 - v0.6.35 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
 - v0.6.35 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`（含右滑 shouldToggleRead/readSwipeOffset）、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke` 在新 APK 上全部通过。
 - v0.6.34 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
@@ -70,12 +72,12 @@ bash check-mail.sh
 - 收件箱长按进入多选；点击切换勾选，支持当前筛选内全选、按日期组选择、批量已读/未读/星标/取消星标/移入回收站。失败保留勾选并显示进度。
 - 从右向左滑动露出星标和删除圆按钮，带跟手、回弹、48dp 触达与删除前确认；从左向右滑动切换已读／未读（v0.6.35，用户明确要求，取代旧「不要加右滑展开」约定）：`readSwipeOffset(position, width)` 限制 0..width，`shouldToggleRead(position, velocity, width)` 与 `shouldReveal` 镜像（≥38% 宽度或向右速度 >4×width 触发，反向甩动 >-4×width 取消）。`SwipeMailRow` 新增 `toggleRead` 回调，由 `MainActivity` 走 `update(x.copy(unread = !x.unread))` 写回服务器；前导面板固定蓝色 `Color(0xFF2B6CF6)`，未读时显示空心打开信封 `mailOpenIcon`（标为已读），已读时显示带点信封 `mailUnreadIcon`（标为未读）；`drawBehind` 按 `readOffset` 画蓝色底、Icon 用 `graphicsLayer` 平移居中并随进度淡入；右滑仅在行收回状态起手，已露出左侧托盘时右拖仍是收起；语义 `customActions` 增加标为已读/标为未读。
 - 联系人从当前收件箱本地缓存提取近期发件人，自动去重并排除自己地址，按姓名/地址搜索；点联系人写信时再单选或多选发件账户，不申请系统通讯录权限。
-- 联系人页搜索是 COUI 官方常驻搜索 `SearchBar`（悬浮胶囊，API 34+ 模糊材质，展开分裂取消按钮），放在 `TopAppBarSurface` 顶栏里：`Column(statusBarsPadding) { Row(64dp 标题「联系人」); SearchBar(padding vertical 6dp) }`，`fadeHeight = 标题+搜索+12dp + bottomExtension`。不要再退回自绘胶囊 + `Column` 内 `TextField`（v0.6.31 的做法：不悬浮、列表被挤到搜索栏下方）。搜索状态为 `contactSearching`/`contactState=rememberCouiSearchBarState(contactSearching)`，`onExpandedChange` 收起时清空 `contactQuery`，`BackHandler(page==1 && (contactSearching||contactQuery.isNotEmpty()))` 只关搜索不返回上一页；离开联系人页时 `remember(page)` 自动复位。
-- 联系人页列表必须铺满正文视口并让内容从悬浮栏下方滚过：`LazyColumn(Modifier.fillMaxSize().padding(horizontal=16.dp), contentPadding = pad 上+8dp/下+12dp)`，不要再套 `Modifier.padding(pad)`（那会把列表限制在顶栏和底栏之间）。
-- v0.6.34 联系人「卡住」根因：联系人只有 8 条，加上 `contentPadding` 后总高仍小于视口；键盘打开、列表被滚过之后收起键盘，视口恢复原高度而 LazyList 保留旧滚动偏移，顶部联系人半藏在悬浮搜索栏模糊区下、底部留白，且因内容装得下无法再滚动。修复：`LaunchedEffect(list)` 用 `snapshotFlow` 观察「最后一项下方留白 > 8px」，先用 `list.scrollBy(-blank)` 收回（长列表停在底部也能保持底部），下一帧仍留白则 `list.scrollToItem(0)` 兜底。不要再删除这段回正逻辑，否则问题复发。注意联系人数量不足以填满屏幕时本来就没有可滚动内容属正常。
+- 联系人页顶栏与收件箱同构（v0.6.36 用户明确要求「联系人界面跟收件箱界面一样的效果」）：`contactHeader=rememberCouiCollapsingAppBarState(contactList)`，`CollapsingTopAppBar(state=contactHeader,searchState=contactState,title="联系人"){ SearchBar(...) }`；`Scaffold` 的 `modifier` 在 `page==1` 时接 `Modifier.nestedScroll(contactHeader.nestedScrollConnection)`，正文传 `contactInset=remember(contactHeader,pad,density){contactHeader.contentPadding(pad,density)}`。这样即使只有两三条联系人，上拉也能折叠大标题、松手因 `canScroll()` 为 false 而回弹，与收件箱一致。不要再退回 v0.6.32–v0.6.35 的静态 `TopAppBarSurface` + 自组合标题行（不会折叠也不会回弹）。搜索状态为 `contactSearching`/`contactState=rememberCouiSearchBarState(contactSearching)`，`onExpandedChange` 收起时清空 `contactQuery`，`BackHandler(page==1 && (contactSearching||contactQuery.isNotEmpty()))` 只关搜索不返回上一页；离开联系人页时 `remember(page)` 自动复位。
+- 联系人页列表必须铺满正文视口并让内容从悬浮栏下方滚过：`LazyColumn(Modifier.fillMaxSize().padding(horizontal=16.dp), contentPadding = 委托 PaddingValues)`；`ContactsPage` 的 contentPadding 必须用委托对象在 `calculateTopPadding()` 里现算 `pad.calculateTopPadding() + 8.dp`（不要 `remember` 里快照，折叠 header 的 top padding 含动画 translationY，快照会卡住不动），底部 `+12dp`。总高度 = top 8dp + `contactHeader.contentPadding` 的动画值。
+- v0.6.34 联系人「卡住」根因：联系人少时列表总高仍可能小于视口；键盘打开、列表被滚过之后收起键盘，视口恢复原高度而 LazyList 保留旧滚动偏移，顶部联系人半藏、底部留白且无法滚回。修复：`LaunchedEffect(list)` 用 `snapshotFlow { list.layoutInfo.viewportSize.height }.distinctUntilChanged()`，只在视口「变大」（键盘收起/窗口变大）时检查最后一项下方留白 > 8px，先 `list.scrollBy(-blank)` 收回，下一帧仍留白则 `list.scrollToItem(0)` 兜底。v0.6.36 改成只在视口变大时触发，避免把折叠 header 的 padding 动画误判为留白（不要在折叠顶部时持续监视留白）。
 - 联系人页不再显示「所有邮箱 · 近期发件人」灰字分组标题；`ContactsPage` 不再接收 `changeQuery`，`MailTabStrip` 之类的范围文案只出现在收件箱。
 - 联系人行是单张分组卡片：`ContactSingle/ContactFirst/ContactLast` 圆角常量为文件级，行间用 `Divider(startIndent=16.dp,endIndent=16.dp)`，与收件箱 `InboxSingle/First/Last` 一致；不要再为每行新建 `RoundedCornerShape`。
-- 联系人页顶栏不是 `LargeTopAppBar` 折叠大标题；`behavior` 只服务设置页，`Scaffold` 的 `nestedScroll` 仅在 `page==2` 接入。搜索栏的模糊材质由 `TopAppBarSurface` 的 backdrop 提供（Scaffold topBar 槽自动注入），属于官方组件行为，不算折叠动画。
+- 联系人页顶栏是 `CollapsingTopAppBar` 折叠大标题（与收件箱同）；`behavior`（`exitUntilCollapsedScrollBehavior`）只服务设置页 `page==2`，`Scaffold` 的 `nestedScroll` 按页选择：`when(page){1->contactHeader.nestedScrollConnection; 2->behavior.nestedScrollConnection; else->Modifier}`。
 - 联系人重算用 `contactSignature(accounts, slot)`（`slot:messages.size:last` 串联）作 key，刷新返回新 `InboxSnapshot` 而数据未变时不再重算整表；`MailContact.key` 预存小写地址，列表 key 不再每帧 `lowercase()`。
 - 「我的邮箱」位于设置二级页，只负责添加、进入对应账号收件箱、更新授权、移除账户；空状态可跳转添加。添加邮箱页不显示旧提示「QQ 和网易 163 邮箱请使用 IMAP 授权码。」实际支持服务商仍仅 QQ、163、Gmail，不宣称通用 IMAP。
 
