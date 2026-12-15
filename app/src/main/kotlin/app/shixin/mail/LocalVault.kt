@@ -30,6 +30,7 @@ internal class LocalVault private constructor(ctx:Context) : SQLiteOpenHelper(ct
         const val CONFIG = "config"
         const val DRAFT = "draft"
         const val TRANSLATION = "translation"
+        const val RENDER = "render"
     }
     override fun onCreate(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE local_data(owner TEXT, kind TEXT, ref TEXT, updated INTEGER, data BLOB NOT NULL, PRIMARY KEY(owner,kind,ref))")
@@ -53,8 +54,8 @@ internal class LocalVault private constructor(ctx:Context) : SQLiteOpenHelper(ct
     fun read(owner:String,kind:String,ref:String):String? = readableDatabase.rawQuery(
         "SELECT data FROM local_data WHERE owner=? AND kind=? AND ref=?",arrayOf(owner,kind,ref)
     ).use { if (it.moveToFirst()) decode(owner,kind,ref,it.getBlob(0)) else null }
-    fun write(owner:String,kind:String,ref:String,value:String) {
-        val bytes=value.toByteArray(); require(bytes.size < 900000)
+    fun write(owner:String,kind:String,ref:String,value:String,max:Int=900000) {
+        val bytes=value.toByteArray(); require(bytes.size < max)
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.ENCRYPT_MODE,key); require(c.iv.size==12)
         c.updateAAD("$owner:$kind:$ref".toByteArray())

@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 62
-  versionName = "0.6.42-html-reader"
+  versionCode = 63
+  versionName = "0.6.43-reader-cache"
  }
  buildFeatures { compose = true }
  packaging {

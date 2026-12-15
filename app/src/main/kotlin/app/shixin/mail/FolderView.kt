@@ -141,7 +141,7 @@ internal fun LazyListScope.folderItems(feed:FolderFeed, results:List<FolderMessa
             content==null->T("正在读取正文…",14)
             else->{
                 if(!html.isNullOrBlank())Action(if(rich)"纯文本" else "查看图文"){rich=!rich}
-                if(rich && !html.isNullOrBlank())HtmlReader(html,size){rich=false}
+                if(rich && !html.isNullOrBlank())HtmlReader(html,size,account.owner,LocalVault.get(ctx)){rich=false}
                 else SelectionContainer { T(content.plain,size,lines=Int.MAX_VALUE) }
             }
         }

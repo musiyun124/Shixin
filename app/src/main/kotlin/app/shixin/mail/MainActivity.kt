@@ -14,6 +14,11 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.*
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.BasicText
 import com.itos.coui.layout.Divider
@@ -288,7 +293,7 @@ class MainActivity: ComponentActivity(){
        open=x.identity
        val mark = auto && x.unread
        val oldImages = needsMailLayout(x.html)
-       if (x.body == null || (oldImages && prefs.getInt("remoteImages", 2) == 2)) {
+       if (x.body == null || oldImages) {
            sync(id = x.uid, mark = mark)
        } else if (mark) update(x.copy(unread = false))
        push("reader")
@@ -534,81 +539,93 @@ class MainActivity: ComponentActivity(){
        if(mail==null||acc==null){LaunchedEffect(Unit){backFrom("reader")}}
        else {
         var translating by remember(open){mutableStateOf(false)}
-        var moreActions by remember(open){mutableStateOf(false)}
-        var moveOptions by remember(open){mutableStateOf<List<MoveTarget>>(emptyList())}
-        var pendingMove by remember(open){mutableStateOf<MoveTarget?>(null)}
-        var showFiles by remember(open){mutableStateOf(false)}
-        var rich by remember(open){mutableStateOf(true)}
-        val labels=listOf("回复",if(mail.star)"取消星标" else "加星标",if(translating)"原文" else "翻译","更多")
+        // Swipe switches within all received inbox mail, newest first; never loops.
+        val allMail=remember(snapshot){snapshot.rowsFor(-1).map{it.mail}}
+        val index=allMail.indexOfFirst{it.identity==mail.identity}
+        val prev=if(index>0)allMail[index-1] else null
+        val next=if(index in 0 until allMail.lastIndex)allMail[index+1] else null
+        fun switchTo(target:Letter){
+            if(busy)return
+            note=""
+            open=target.identity
+            val mark=auto && target.unread
+            val oldImages=needsMailLayout(target.html)
+            if(target.body==null || oldImages)sync(id=target.uid,mark=mark)
+            else if(mark)update(target.copy(unread=false))
+        }
+        val threshold=with(density){80.dp.toPx()}
+        val swipeModifier=Modifier.pointerInput(open,prev?.identity,next?.identity){
+            awaitEachGesture{
+                val down=awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
+                var totalX=0f;var totalY=0f;var decided=false;var horizontal=false
+                while(true){
+                    val event=awaitPointerEvent(PointerEventPass.Initial)
+                    val change=event.changes.firstOrNull{it.id==down.id}?:break
+                    if(!change.pressed)break
+                    val delta=change.positionChange();totalX+=delta.x;totalY+=delta.y
+                    if(!decided){
+                        val slop=viewConfiguration.touchSlop
+                        if(kotlin.math.abs(totalX)>slop || kotlin.math.abs(totalY)>slop){
+                            decided=true;horizontal=kotlin.math.abs(totalX)>kotlin.math.abs(totalY)
+                            if(!horizontal)break
+                        }
+                    }
+                    if(decided && horizontal)change.consume()
+                }
+                if(decided && horizontal){
+                    if(totalX>threshold && prev!=null)switchTo(prev)
+                    else if(totalX<-threshold && next!=null)switchTo(next)
+                }
+            }
+        }
+        val labels=listOf("转发",if(mail.star)"取消收藏" else "收藏","删除",if(translating)"原文" else "翻译")
+        val icons=remember(mail.star,translating){listOf(readerForwardIcon,readerIcon(1,mail.star),readerTrashIcon,readerIcon(2,false))}
         val runAction:(Int)->Unit={i->when(i){
-         0->{editor=EditDraft(acc,respond(mail,false));push("editor")}
+         0->if(mail.body!=null){editor=EditDraft(acc,respond(mail,true));push("editor")} else note="请先下载正文"
          1->update(mail.copy(star=!mail.star))
-         2->translating=!translating
-         else->moreActions=true
+         2->if(!busy)toTrash=listOf(mail)
+         3->translating=!translating
         }}
+        val readerScroll=key(open){rememberScrollState()}
         com.itos.coui.layout.Scaffold(
-         topBar={com.itos.coui.topappbar.TopAppBar(title={},navigationIcon={RoundBack{backFrom("reader")}})},
+         topBar={com.itos.coui.topappbar.TopAppBar(title={},navigationIcon={RoundBack{backFrom("reader")}},
+          actions={TopIconAction(readerPencilIcon,"回复",!busy && mail.body!=null){editor=EditDraft(acc,respond(mail,false));push("editor")}})},
          bottomBar={
           Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(10.dp),horizontalArrangement=Arrangement.Center){
            if(android.os.Build.VERSION.SDK_INT>=34){
-            com.itos.coui.floatingtoolbar.FloatingToolbar(items=labels.mapIndexed{i,s->com.itos.coui.floatingtoolbar.CouiFloatingToolbarItem(i,s,readerIcon(i,mail.star),!busy && (mail.body!=null||i==1||i==3))},onItemClick=runAction)
-           }else labels.forEachIndexed{i,s->Action(s,!busy && (mail.body!=null||i==1||i==3)){runAction(i)}}
+            com.itos.coui.floatingtoolbar.FloatingToolbar(items=labels.mapIndexed{i,s->com.itos.coui.floatingtoolbar.CouiFloatingToolbarItem(i,s,icons[i],!busy && (mail.body!=null||i==1||i==2))},onItemClick=runAction)
+           }else labels.forEachIndexed{i,s->Action(s,!busy && (mail.body!=null||i==1||i==2)){runAction(i)}}
           }
          }
         ){pad->
-         Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(pad).padding(horizontal=12.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-          var details by remember(open){mutableStateOf(false)}
-          T(mail.title,22,true,lines=10)
-          Row(verticalAlignment=Alignment.CenterVertically){
-           T(senderLabel(mail.from),16,true,a,Modifier.weight(1f))
-           T(stamp(mail.time),12,c=muted)
-           ReaderDetailsToggle(details) { details=!details }
-          }
-          if(details) ReaderAddresses(mail.from,acc.address)
-          val code=remember(mail.identity,mail.title,mail.body){verificationCode(mail.title,mail.body)}
-          if(code!=null)VerifyCodeCard(code,!busy){
-           note=if(copyVerifyCode(this@MainActivity,code))"验证码已复制" else "复制失败，请长按正文手动选择"
-          }
-          if(note.isNotEmpty())T(note,14,c=muted,lines=3)
-          val markup=mail.html
-          MailChoices(moreActions,"邮件操作",listOf(if(mail.unread)"标为已读" else "标为未读","转发",if(showFiles)"隐藏附件入口" else "查看附件",if(rich)"纯文本" else "排版","重新获取图文","归档","移动到…","移入回收站"),null,{moreActions=false}){i->
-           when(i){
-            0->update(mail.copy(unread=!mail.unread))
-            1->if(mail.body!=null){editor=EditDraft(acc,respond(mail,true));push("editor")} else note="请先下载正文"
-            2->showFiles=!showFiles
-            3->{translating=false;rich=!rich}
-            4->{translating=false;rich=true;sync(id=mail.uid)}
-            5->pendingMove=archiveTarget
-            6->{
-             var options=emptyList<MoveTarget>()
-             job(if(acc.oauth)"读取 Gmail 标签…" else "读取服务器文件夹…",done={
-              if(open==mail.identity)moveOptions=options
-             }){
-              options=listMoveTargets(applicationContext,stores.db(acc.slot),acc,mail)
-              if(options.isEmpty())"暂无可移动的自定义文件夹或标签" else ""
-             }
-            }
-            7->pendingMove=trashTarget
+         Box(Modifier.fillMaxSize().then(swipeModifier)){
+          Column(Modifier.fillMaxSize().verticalScroll(readerScroll).padding(pad).padding(horizontal=12.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+           var details by remember(open){mutableStateOf(false)}
+           T(mail.title,22,true,lines=10)
+           Row(verticalAlignment=Alignment.CenterVertically){
+            T(senderLabel(mail.from),16,true,a,Modifier.weight(1f))
+            T(stamp(mail.time),12,c=muted)
+            ReaderDetailsToggle(details) { details=!details }
            }
-          }
-          MoveDialogs(acc,mail,moveOptions,pendingMove,
-           dismiss={moveOptions=emptyList();pendingMove=null},
-           select={pendingMove=it},
-           confirm={target->
-            pendingMove=null
-            if(open==mail.identity && !busy)job("正在移动邮件…",done={if(open==mail.identity)backFrom("reader")}){
-             try { moveFromInbox(applicationContext,stores.db(acc.slot),acc,mail,target) }
-             catch(e:kotlinx.coroutines.CancellationException){throw e}
-             catch(e:NeedsConsent){throw e}
-             catch(e:MoveProblem){throw e}
-             catch(e:javax.mail.AuthenticationFailedException){throw e}
-             catch(_:Exception){throw MoveProblem("未能确认移动结果，请先在服务器核对，避免重复操作")}
-            }
-           })
-          if(showFiles)IncomingFiles(acc,mail,stores,!busy)
-          if(mail.body==null)Action("下载正文",!busy){sync(id=mail.uid)} else if(translating)TranslationPanel(vault,acc,mail.body,markup,size,"简体中文") else {
-           if(needsMailLayout(markup))Action("重新获取图文",!busy){sync(id=mail.uid)}
-           if(rich&&!markup.isNullOrBlank())HtmlReader(markup,size,{rich=false}) else androidx.compose.foundation.text.selection.SelectionContainer{T(mail.body,size,lines=Int.MAX_VALUE)}
+           if(details) ReaderAddresses(mail.from,acc.address)
+           val code=remember(mail.identity,mail.title,mail.body){verificationCode(mail.title,mail.body)}
+           if(code!=null)VerifyCodeCard(code,!busy){
+            note=if(copyVerifyCode(this@MainActivity,code))"验证码已复制" else "复制失败，请长按正文手动选择"
+           }
+           if(note.isNotEmpty())T(note,14,c=muted,lines=3)
+           val markup=mail.html
+           val downloading=busy && note=="下载正文…"
+           if(mail.body==null){
+            if(downloading)T("正在下载正文…",14,c=muted) else Action("下载正文",!busy){sync(id=mail.uid)}
+           }else if(needsMailLayout(markup) && downloading){
+            T("正在更新排版…",14,c=muted)
+           }else if(translating){
+            TranslationPanel(vault,acc,mail.body,markup,size,"简体中文")
+           }else{
+            if(!markup.isNullOrBlank())HtmlReader(markup,size,acc.owner,vault){ }
+            else androidx.compose.foundation.text.selection.SelectionContainer{T(mail.body,size,lines=Int.MAX_VALUE)}
+           }
+           IncomingFiles(acc,mail,stores,!busy)
           }
          }
         }
@@ -706,5 +723,20 @@ internal fun readerIcon(i:Int,star:Boolean):ImageVector{
  val path=listOf("M10 5L3 11L10 17V13Q18 13 21 20Q21 9 10 9Z","M12 2L15 9L22 10L17 15L18 22L12 18L6 22L7 15L2 10L9 9Z","M2 6H14M8 3V6M12 6Q10 14 3 17M5 9L11 15M12 21L17 9L22 21M14 17H20","M5 12H5.5M12 12H12.5M19 12H19.5")[i]
  return ImageVector.Builder("action$i",24.dp,24.dp,24f,24f).addPath(pathData=androidx.compose.ui.graphics.vector.PathParser().parsePathString(path).toNodes(),fill=if(i==1&&star)SolidColor(Color.Black) else null,stroke=SolidColor(Color.Black),strokeLineWidth=if(i==3)3f else 1.8f,strokeLineCap=StrokeCap.Round,strokeLineJoin=StrokeJoin.Round).build()
 }
+
+private fun readerStroke(name:String,path:String,width:Float=1.85f)=ImageVector.Builder(name,24.dp,24.dp,24f,24f).addPath(
+ pathData=androidx.compose.ui.graphics.vector.PathParser().parsePathString(path).toNodes(),
+ stroke=SolidColor(Color.Black),strokeLineWidth=width,strokeLineCap=StrokeCap.Round,strokeLineJoin=StrokeJoin.Round).build()
+private val readerPencilIcon by lazy{readerStroke("ReplyPencil","M4 20L4 16L15 5L19 9L8 20Z M13.5 6.5L17.5 10.5")}
+private val readerForwardIcon by lazy{readerStroke("Forward","M14 5L21 11L14 17V13Q6 13 3 20Q3 9 14 9Z")}
+private val readerTrashIcon by lazy{readerStroke("ReaderTrash","M3 6H21 M9 6V3H15V6 M5 6L6 20Q6 21 8 21H16Q18 21 18 20L19 6 M10 10V17 M14 10V17")}
+
+@Composable private fun TopIconAction(icon:ImageVector,label:String,enabled:Boolean,onClick:()->Unit){
+ Box(Modifier.size(48.dp).clickable(enabled=enabled,onClick=onClick),contentAlignment=Alignment.Center){
+  com.itos.coui.icon.Icon(Modifier.size(24.dp),imageVector=icon,contentDescription=label,
+   tint=if(enabled)colors.onSurface else colors.onSurface.copy(alpha=.38f))
+ }
+}
+
 internal fun composeIcon()=ImageVector.Builder("compose",24.dp,24.dp,24f,24f).addPath(
  pathData=androidx.compose.ui.graphics.vector.PathParser().parsePathString("M12 4V20M4 12H20").toNodes(),stroke=SolidColor(Color.White),strokeLineWidth=2f,strokeLineCap=StrokeCap.Round).build()

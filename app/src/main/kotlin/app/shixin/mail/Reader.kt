@@ -8,18 +8,28 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.unit.dp
+import org.json.JSONObject
 
-@Composable internal fun HtmlReader(html:String,size:Int,fallback:()->Unit){
+@Composable internal fun HtmlReader(html:String,size:Int,owner:String,vault:LocalVault,fallback:()->Unit){
  val height=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
  val app=LocalContext.current.applicationContext
  val policy=remember(html){app.getSharedPreferences("sample",0).getInt("remoteImages",2)}
  var remote by remember(html){mutableStateOf(policy==2 || (policy==1 && runCatching{val cm=requireNotNull(app.getSystemService(android.net.ConnectivityManager::class.java));cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true}.getOrDefault(false)))}
  var loading by remember(html){mutableStateOf(true)}
- val result by key(html){produceState<RenderedMail?>(null,html,remote){
+ val result by key(html){produceState<RenderedMail?>(null,html,remote,owner,vault){
   loading=true
   try{
-   value=pictures(html,false)
-   if(remote && (value?.missing?:0)>0)value=pictures(html,true)
+   val cacheKey=renderCacheKey(html,remote)
+   val cached=runCatching{vault.read(owner,LocalVault.RENDER,cacheKey)}.getOrNull()
+   val hit=if(cached==null)null else runCatching{decodeRender(cached)}.getOrNull()
+   if(hit!=null){ value=hit }
+   else{
+    val fresh=pictures(html,remote)
+    value=fresh
+    if(fresh.content.length<=3_500_000)runCatching{
+     vault.write(owner,LocalVault.RENDER,cacheKey,encodeRender(fresh),4_000_000)
+    }
+   }
   }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){if(value==null)fallback()}finally{loading=false}
  }}
  if(policy!=3 && html.contains("data-sx=\"https",true) && !remote)Action("加载本封图片"){remote=true}
@@ -67,6 +77,14 @@ import androidx.compose.ui.unit.dp
   }
  },onRelease={it.destroy()},update={})}
  }
+}
+
+private fun renderCacheKey(html:String,remote:Boolean) = fingerprint("sx-render-v1",html,if(remote)"remote" else "local")
+private fun encodeRender(r:RenderedMail)=JSONObject().put("c",r.content).put("m",r.missing).put("w",r.designWidth?:JSONObject.NULL).toString()
+private fun decodeRender(raw:String):RenderedMail{
+ val o=JSONObject(raw)
+ val w=if(o.isNull("w"))null else o.getInt("w")
+ return RenderedMail(o.getString("c"),o.optInt("m"),w)
 }
 
 private fun mobileStyle(size:Int)="""

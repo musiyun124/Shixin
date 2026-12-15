@@ -98,7 +98,7 @@ private fun makePreview(data:Download):Preview {
 @Composable internal fun IncomingFiles(account:Account, mail:Letter, stores:Accounts, enabled:Boolean) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
-    var files by remember { mutableStateOf<List<RemoteFile>?>(null) }
+    var files by remember(mail.identity) { mutableStateOf<List<RemoteFile>?>(null) }
     var shown by remember { mutableIntStateOf(10) }
     var progress by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
@@ -114,6 +114,16 @@ private fun makePreview(data:Download):Preview {
         is NeedsConsent -> "请到「账户」重新授权 Gmail。"
         is javax.mail.AuthenticationFailedException -> "请到「账户」检查邮箱授权码。"
         else -> "无法获取附件，请检查网络及邮箱状态。"
+    }
+    var attempt by remember(mail.identity) { mutableIntStateOf(0) }
+    // Attachments load automatically with the message; there is no separate toggle.
+    LaunchedEffect(mail.identity, enabled, attempt) {
+        if (!enabled || files != null) return@LaunchedEffect
+        progress="正在获取附件列表…"; error=""
+        try { files=withContext(Dispatchers.IO){source().list()} }
+        catch (e:CancellationException) { throw e }
+        catch (e:Exception) { error=trouble(e) }
+        finally { progress="" }
     }
     val save=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val file = pendingSave
@@ -172,24 +182,13 @@ private fun makePreview(data:Download):Preview {
     }
     Column(Modifier.fillMaxWidth()) {
         val list=files
-        Action(if(list==null) "查看附件" else "收起附件（${list.size}）",ready) {
-            if (progress.isEmpty() && pendingSave==null) {
-                error=""; shown=10; local=null
-                if (list!=null) files=null else {
-                    progress="正在获取附件列表…"
-                    scope.launch {
-                        try { files=withContext(Dispatchers.IO){source().list()} }
-                        catch (e:CancellationException) { throw e }
-                        catch (e:Exception) { error=trouble(e) }
-                        finally { progress="" }
-                    }
-                }
-            }
-        }
         if(progress.isNotEmpty()) Text(text=progress,kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)
-        if(error.isNotEmpty()) Text(text=error,kind=CouiTextKind.ItemSummary)
-        if(list!=null) {
-            Text(text=if(list.isEmpty()) "未发现文件附件" else "单个文件最多 12 MiB。另存的副本由所选位置管理。",
+        if(error.isNotEmpty()) {
+            Text(text=error,kind=CouiTextKind.ItemSummary)
+            Action("重试",ready){ error=""; files=null; attempt++ }
+        }
+        if(list!=null && list.isNotEmpty()) {
+            Text(text="附件 ${list.size} 个 · 单个文件最多 12 MiB。另存的副本由所选位置管理。",
                 kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)
             list.take(shown).forEachIndexed { index,file ->
                 Divider()

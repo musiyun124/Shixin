@@ -2,7 +2,7 @@
 
 拾信是一款在 Android 手机上开发和编译的多账户邮箱客户端，界面基于 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)。应用采用本地缓存优先的方式：打开先看已缓存邮件，下拉才手动刷新；没有邮件推送、常驻收信服务或定时轮询。
 
-当前开发基线为 `0.6.42-html-reader`（versionCode 62）· Android 12 及以上 · ARM64 · Release 测试版。每次构建交付前递增 versionCode 与 versionName。
+当前开发基线为 `0.6.43-reader-cache`（versionCode 63）· Android 12 及以上 · ARM64 · Release 测试版。每次构建交付前递增 versionCode 与 versionName。
 
 ## 功能
 
@@ -20,6 +20,8 @@
 
 ### 阅读与撰写
 
+- 阅读器操作：顶栏左侧返回、右上角铅笔图标「回复」；底部浮动工具栏为「转发」「收藏（星标）」「删除（移入回收站，需确认）」「翻译（最右，独立按钮，切换翻译面板/原文）」；无「更多」菜单。正文内从左往右滑切换上一封、从右往左滑切换下一封（范围为全部已接收邮件、按时间倒序、超过约 80dp 阈值触发、不跟手、不循环、切换后回到顶部）。有附件时正文下方自动加载附件列表（可预览/另存为/重试），不再需要“查看附件”开关。归档、移动到自定义文件夹/标签、标为已读/未读、纯文本切换、重新获取图文入口均已移除（列表可右滑切已读、左滑星标/删除）。
+- 渲染结果缓存：`pictures(html, remote)` 的最终内容/缺失数/设计宽度按 `html + remote` 指纹加密缓存在 `LocalVault`（kind `render`，上限 4MB），再次打开同一封邮件直接命中缓存，不再重新解析或下载图片；图片只走单趟加载，图片策略为「每封手动加载」时仍保留「加载本封图片」入口；旧版缓存（sx5 及更早）首次打开会先显示「正在更新排版…」并重新下载一次原始 HTML，写回 sx6 后不再重复下载。
 - HTML 与纯文本阅读：保留发件人原始 HTML、`<style>`、`class`/`id` 与响应式 `@media` 规则，只移除脚本、iframe、表单、事件属性与脚本链接，不再逐元素改写排版；WebView 仍禁 JS、禁网络、禁文件访问，CSP 只允许内联样式与 `data:` 图片。支持远程图片（下载时使用移动端 Chrome UA）、CID/内嵌图片、Base64 图片、内联 CSS 背景图；固定宽度（无 max-width 媒体查询）的桌面模板按自身布局宽度通过 viewport 整体缩放适配，响应式邮件走设备宽度。
 - 附件、写信、回复、转发、抄送、密送和本地草稿；附件与草稿加密存储。
 - 翻译使用自选的 AI 供应商配置（不使用微软/Google 网页翻译或本地离线模型）：一条配置保存供应商名称、协议、基础 URL、API Key、模型列表与默认模型、可选模型列表 URL 和自定义请求头。支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 三种协议；内置预设：自定义供应商、OpenAI（`https://api.openai.com/v1`）、DeepSeek（`https://api.deepseek.com`）、Xiaomi MiMo（`https://api.xiaomimimo.com/v1`）、OpenCode Go（`https://opencode.ai/zen/go/v1`），选择预设自动填入协议、基础 URL 和默认模型列表 URL。服务类型固定为「文字翻译」。

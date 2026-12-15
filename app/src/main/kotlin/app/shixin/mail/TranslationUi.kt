@@ -279,7 +279,7 @@ import kotlinx.coroutines.*
             val markup=if(both)result.dualHtml else result.html
             MailSegments(listOf("译文", "双语对照"), if (both) 1 else 0) { both = it == 1 }
             if (markup != null) Action(if (plain) "显示排版" else "纯文本") { plain = !plain }
-            if(!plain && markup!=null) HtmlReader(markup,size){plain=true}
+            if(!plain && markup!=null) HtmlReader(markup,size,acc.owner,vault){plain=true}
             else SelectionContainer{T(if(both)result.both else result.text,size,lines=Int.MAX_VALUE)}
             if(applyDraft!=null)Action("将译文用于草稿"){replace=true}
         }
