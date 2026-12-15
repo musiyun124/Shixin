@@ -1,5 +1,6 @@
 package app.shixin.mail
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
@@ -168,8 +169,10 @@ import kotlinx.coroutines.*
     val defaultModelUrl=remember(base){runCatching{aiModelsEndpoint(base.trim()).toString()}.getOrNull()}
     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)) {
         Row(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalAlignment=androidx.compose.ui.Alignment.CenterVertically){
-            RoundBack(onBack)
-            T("供应商配置",20,true,m=Modifier.padding(start=10.dp))
+            // TopAppBarButton (RoundBack on API 34+) needs a top-bar backdrop; inside page
+            // content it throws, so the editor header uses a plain clickable label instead.
+            T("‹ 返回",16,c=colors.accentOnSurface,m=Modifier.clickable(enabled=!busy) { onBack() }.padding(horizontal=8.dp,vertical=10.dp))
+            T("供应商配置",20,true,m=Modifier.padding(start=6.dp))
         }
         MailForm("供应商") {
             com.itos.coui.layout.Item(trailing={

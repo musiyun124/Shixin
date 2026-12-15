@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.37-ai-provider`（versionCode 57），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
-- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.37 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `b038135b920775df59d4f6ed4f4f255ff911ff4d41d62edd9575d2d085ffe678`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前源码版本：`0.6.38-provider-crashfix`（versionCode 58），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.38 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `ff511b1fe0a9917b8b67bdfabf24a7141b812567e7320e5293d263407efaf4a2`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -44,6 +44,8 @@ bash check-mail.sh
 ## 已验证范围
 
 - `bash check-mail.sh` 离线回归通过。
+- v0.6.38 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
+- v0.6.38 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke` 在新 APK 上全部通过。
 - v0.6.37 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
 - v0.6.37 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke` 在新 APK 上全部通过。
 - v0.6.36 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
@@ -103,6 +105,7 @@ bash check-mail.sh
   - 一条 `Engine` 保存：`preset/protocol/base/modelsUrl/key/model(默认)/models(多模型)/headers`，`encode()` 写 `v=2`；`decode` 兼容旧配置（默认 `chat`/`custom`/无 headers/单模型），旧配置翻译缓存指纹仍用 `sx-translate-v1` 公式不失效；有协议/请求头时用 `sx-translate-v2` 并在指纹中纳入协议与 headers。
   - 模型列表 URL 可选覆盖；`fetchModels(base,key,protocol,modelsUrl,headers)` 兼作「测试连接」与「获取并保存模型列表」，拉取结果与已有模型合并去重，若默认模型不在列表取第一个；编辑时 Key 留空使用 `current.key`。自定义请求头 `Name: value` 每行一个、同名后者覆盖（大小写不敏感），保存/拉取/翻译都后置设置以覆盖内置头（允许覆盖 `Authorization`），并做名称/控制字符校验。
   - 注意 Kotlin 泛型后直接 `=` 会与 `>=` 冲突：写 `List<Pair<String,String>> = emptyList()` 要留空格；v0.6.37 曾因此编译失败。
+  - **v0.6.37 闪退教训（v0.6.38 已修）**：`ProviderEditor` 曾把 `RoundBack` 放进正文 Row；API 34+ 时 `RoundBack` 是 COUI `TopAppBarButton`，只有顶栏/底栏/悬浮栏等 backdrop 作用域内可用，放进 Scaffold 正文取不到背景源会在组合时抛异常（点击「添加 AI 服务」即闪退）。正文内返回按钮改用普通可点击文字 `‹ 返回`；不要在正文里复用 `RoundBack`/`TopAppBarButton`。
 - COUI-Kit 界面和用户绘制的方形、圆形、自适应、单色主题图标。
 
 ## 用户已确定的决定
