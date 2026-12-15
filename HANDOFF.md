@@ -16,14 +16,16 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.32-contacts-search`（versionCode 52），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
-- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.32 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `bed334a5db51bbce4d9f418ac8f7b9685968a768cb51cf1066e556b95a17c607`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前源码版本：`0.6.33-google-picker`（versionCode 53），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.33 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `8f2d9d5e1c36c57c6e1557aa6b42dee0dd7430d25ea1952eaaa6adeef742ee7d`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
 - 原签名密钥丢失；当前新密钥保存在本机被 Git 忽略的 `.signing/`：`shixin-release.jks`、`password.txt`、`apksigner-passwords.txt`。目录权限 700，文件权限 600。后续 Release 必须继续用它签名。用户尚未明确确认已将密钥另行离线备份；换环境前务必安全备份，禁止提交或粘贴密码。
 - Gmail 使用 `gmail.modify`；后续发送需要申请 `gmail.send`。Google OAuth 尚未投入正式生产发布。
+- Google 授权依赖 `com.google.android.gms:play-services-auth:21.5.0`（v0.6.33 从 21.3.0 升级，21.3.0 没有 `AuthorizationRequest.Builder.setPrompt`；升级需联网拉取一次依赖并同步 `play-services-basement 18.9.0` 等）。D8 对 Google 混淆 jar 的 stack map 会打印警告但不影响产物，ART 类加载已验证。
+- v0.6.33 修复「使用 Google 账号」的两个问题：`googleRequest(address, send, selectAccount)` 在新增邮箱（`addr == null`）时设置 `setPrompt(AuthorizationRequest.Prompt.SELECT_ACCOUNT)`，每次弹出 Google 账号选择器，不会 silent 复用上次已授权/已移除的账号；`authorize()` 改为 `scope.launch` + `Tasks.await(..., 30s)`（IO 线程），超时给出「Google 授权超时」提示，`ExecutionException` 里的 `ApiException.DEVELOPER_ERROR` 提示 OAuth 客户端/签名配置错误（原实现用 `addOnCompleteListener`，任务失败/挂起时没有任何反馈，表现为「没反应」）。`googleRequest(acc.address, send = true)` 的发送路径不加 prompt。移除账户只清本地数据，不会撤销 Google 云端授权；重新添加同一 Google 账号时 Play 服务会直接复用已有同意，属预期。
 
 ## Release 构建与签名
 
@@ -42,6 +44,8 @@ bash check-mail.sh
 ## 已验证范围
 
 - `bash check-mail.sh` 离线回归通过。
+- v0.6.33 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
+- v0.6.33 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke` 在新 APK 上全部通过；ART 上核对过 `AuthorizationRequest$Prompt.SELECT_ACCOUNT=2` 与 `Builder.setPrompt(int)` 存在。
 - v0.6.32 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
 - v0.6.32 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke` 在新 APK 上全部通过。
 - v0.6.31 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke` 在当时的 APK 上全部通过。
@@ -118,6 +122,7 @@ bash check-mail.sh
 - 用测试邮箱逐项验证各服务商 IMAP/Gmail 的移动、已读/星标、发送、附件和授权流程及多端同步。
 - 继续真机检查长按/侧滑手感、不同字号下 COUI 工具栏布局、批量进度与失败反馈、设置/我的邮箱/添加邮箱逐级返回，以及联系人选取发件账户。
 - 联系人页、收件箱和设置页的滚动帧率需在真机复核：本机 `dumpsys gfxinfo` 不可用，v0.6.31 的掉帧结论来自代码路径推导，尚未实测。
+- 真实账号上验证 Google 授权：账号选择器、同意页、移除后重新添加另一个 Google 账号、授权超时/DEVELOPER_ERROR 提示。
 - 真实邮箱的发信、附件收发和在线翻译仍需更多端到端验证。
 - 正式发布前的发布签名管理、隐私说明、开源许可选择和生产 OAuth 配置。
 - 当前开发环境没有配置 Git HTTPS/SSH 推送凭据；如在新环境推送，先由用户在终端、凭据助手或 SSH 中完成授权，不要把 token 或密码写入仓库或聊天记录。

@@ -2,7 +2,7 @@
 
 拾信是一款在 Android 手机上开发和编译的多账户邮箱客户端，界面基于 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)。应用采用本地缓存优先的方式：打开先看已缓存邮件，下拉才手动刷新；没有邮件推送、常驻收信服务或定时轮询。
 
-当前开发基线为 `0.6.32-contacts-search`（versionCode 52）· Android 12 及以上 · ARM64 · Release 测试版。每次构建交付前递增 versionCode 与 versionName。
+当前开发基线为 `0.6.33-google-picker`（versionCode 53）· Android 12 及以上 · ARM64 · Release 测试版。每次构建交付前递增 versionCode 与 versionName。
 
 ## 功能
 
@@ -73,7 +73,7 @@ printf 'sdk.dir=%s/.tools/sdk\n' "$PWD" > local.properties
 
 ## 账户与配置
 
-- QQ、163 使用邮箱服务商提供的 IMAP 授权码；Gmail 可使用 Google 官方授权或应用专用密码。
+- QQ、163 使用邮箱服务商提供的 IMAP 授权码；Gmail 可使用 Google 官方授权或应用专用密码。「使用 Google 账号」添加新邮箱时每次都会弹出 Google 账号选择器（`AuthorizationRequest.Prompt.SELECT_ACCOUNT`），不会自动沿用上次已授权或已移除的账号；授权请求 30 秒超时并区分配置错误、网络/测试账号失败与超时提示。
 - 自行构建时，Google 登录需为包名 `app.shixin.mail` 和自己的签名证书配置 Android OAuth 客户端，并启用 Gmail API。读取与发送权限按操作申请。
 - 当前开发签名证书 SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`。此证书仅用于当前开发版，不代表可复用的发布凭据。
 - 不要在仓库、提交记录或 Issue 中粘贴真实邮箱、账户导出、API Key、OAuth 凭据、签名文件或密码。

@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 52
-  versionName = "0.6.32-contacts-search"
+  versionCode = 53
+  versionName = "0.6.33-google-picker"
  }
  buildFeatures { compose = true }
  packaging {
@@ -27,7 +27,7 @@ android {
  }
 }
 dependencies {
- implementation("com.google.android.gms:play-services-auth:21.3.0")
+ implementation("com.google.android.gms:play-services-auth:21.5.0")
  implementation("androidx.compose.material3:material3:1.4.0")
  implementation("org.jsoup:jsoup:1.18.3")
  implementation("com.sun.mail:android-mail:1.6.7")

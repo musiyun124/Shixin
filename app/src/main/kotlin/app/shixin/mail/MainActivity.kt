@@ -126,11 +126,25 @@ class MainActivity: ComponentActivity(){
    fun authorize(addr:String?=null){
     if(busy)return
     busy=true;note="等待 Google 授权…"
-    google.authorize(googleRequest(addr)).addOnCompleteListener(this@MainActivity){task->
+    // addr == null means adding a new mailbox: always show the Google account picker
+    // instead of letting Play services silently reuse the last consented account.
+    val request=googleRequest(addr,selectAccount=addr==null)
+    scope.launch{
      try{
-      val result=task.result
+      val result=kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+       com.google.android.gms.tasks.Tasks.await(google.authorize(request),30,java.util.concurrent.TimeUnit.SECONDS)
+      }
       if(result.hasResolution())consent.launch(androidx.activity.result.IntentSenderRequest.Builder(requireNotNull(result.pendingIntent)).build())
       else finishGoogle(result.accessToken)
+     }catch(e:java.util.concurrent.TimeoutException){
+      busy=false;note="Google 授权超时，请检查网络后重试"
+     }catch(e:java.util.concurrent.ExecutionException){
+      busy=false
+      val status=(e.cause as? com.google.android.gms.common.api.ApiException)?.statusCode
+      note=when(status){
+       com.google.android.gms.common.api.CommonStatusCodes.DEVELOPER_ERROR->"Google 授权配置无效，请检查 OAuth 客户端与签名"
+       else->"Google 授权失败，请检查 Play 服务、网络和测试账号"
+      }
      }catch(e:Exception){busy=false;note="授权失败，请检查 Play 服务及测试账号"}
     }
    }
