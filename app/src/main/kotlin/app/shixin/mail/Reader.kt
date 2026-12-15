@@ -48,7 +48,7 @@ import org.json.JSONObject
    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, link).addCategory(Intent.CATEGORY_BROWSABLE)) }
   }
  }
- var webHeight by remember{mutableIntStateOf(180)}
+ var webHeight by remember{mutableIntStateOf(height)}
  var ready by remember{mutableStateOf(false)}
  val failure by rememberUpdatedState(fallback)
  LaunchedEffect(Unit){kotlinx.coroutines.delay(12000);if(!ready)failure()}
@@ -61,7 +61,13 @@ import org.json.JSONObject
    }
    webViewClient=object:WebViewClient(){
     override fun onPageFinished(view:WebView,url:String){
-     view.postDelayed({if(view.isAttachedToWindow){if(view.contentHeight>0){webHeight=(view.contentHeight+2).coerceIn(80,height*8);ready=true}}},300L)
+     fun measure(){
+      if(view.isAttachedToWindow && view.contentHeight>0){
+       webHeight=(view.contentHeight+2).coerceIn(80,height*8);ready=true
+      }
+     }
+     view.postDelayed({measure()},300L)
+     view.postDelayed({measure()},1000L)
     }
     override fun onReceivedError(view:WebView,r:WebResourceRequest,error:WebResourceError){if(r.isForMainFrame)failure()}
     override fun shouldOverrideUrlLoading(view:WebView,r:WebResourceRequest):Boolean{

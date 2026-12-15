@@ -567,7 +567,9 @@ class MainActivity: ComponentActivity(){
           3->if(current.identity in translatingIds)translatingIds.remove(current.identity) else translatingIds.add(current.identity)
          }}
          com.itos.coui.layout.Scaffold(
-          topBar={com.itos.coui.topappbar.TopAppBar(title={},navigationIcon={RoundBack{backFrom("reader")}},
+          topBar={com.itos.coui.topappbar.TopAppBar(title={},
+           colors=com.itos.coui.topappbar.CouiTopAppBarDefaults.colors(backgroundColor=Color.Transparent),
+           navigationIcon={RoundBack{backFrom("reader")}},
            actions={TopIconAction(readerPencilIcon,"回复",!busy && current.body!=null){editor=EditDraft(acc,respond(current,false));push("editor")}})},
           bottomBar={
            Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(10.dp),horizontalArrangement=Arrangement.Center){
@@ -577,14 +579,14 @@ class MainActivity: ComponentActivity(){
            }
           }
          ){pad->
-          HorizontalPager(state=pagerState,modifier=Modifier.fillMaxSize().padding(pad),pageSpacing=12.dp,beyondViewportPageCount=0){ page->
+          HorizontalPager(state=pagerState,modifier=Modifier.fillMaxSize(),pageSpacing=12.dp,beyondViewportPageCount=0){ page->
            val mail=mailList.value.getOrNull(page)
            val pageAcc=if(mail==null)null else accounts.firstOrNull{it.slot==mail.slot}
            if(mail!=null && pageAcc!=null){
             val readerScroll=key(mail.identity){rememberScrollState()}
             var details by remember(mail.identity){mutableStateOf(false)}
             val pageTranslating=mail.identity in translatingIds
-            Column(Modifier.fillMaxSize().verticalScroll(readerScroll).padding(horizontal=12.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            Column(Modifier.fillMaxSize().verticalScroll(readerScroll).padding(start=12.dp,end=12.dp,top=pad.calculateTopPadding()+8.dp,bottom=pad.calculateBottomPadding()+16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
              T(mail.title,22,true,lines=10)
              Row(verticalAlignment=Alignment.CenterVertically){
               T(senderLabel(mail.from),16,true,a,Modifier.weight(1f))

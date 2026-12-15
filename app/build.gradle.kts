@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 64
-  versionName = "0.6.44-reader-pager"
+  versionCode = 65
+  versionName = "0.6.45-reader-polish"
  }
  buildFeatures { compose = true }
  packaging {

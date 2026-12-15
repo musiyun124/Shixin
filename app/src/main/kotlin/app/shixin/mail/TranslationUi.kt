@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.semantics.Role
@@ -95,7 +96,13 @@ import kotlinx.coroutines.*
     var models by remember { mutableStateOf(initial?.models ?: emptyList()) }
     var model by remember { mutableStateOf(initial?.model.orEmpty()) }
     var headers by remember { mutableStateOf(initial?.headers ?: emptyList()) }
-    var headersOpen by remember { mutableStateOf(false) }
+    var baseOpen by remember { mutableStateOf(false) }
+    var baseEdit by remember { mutableStateOf(initial?.base.orEmpty()) }
+    var modelsUrlOpen by remember { mutableStateOf(false) }
+    var modelsUrlEdit by remember { mutableStateOf(initial?.modelsUrl.orEmpty()) }
+    var headersDialog by remember { mutableStateOf(false) }
+    var headersDraft by remember { mutableStateOf(listOf<Pair<String,String>>()) }
+    var headersError by remember { mutableStateOf("") }
     var keyDialog by remember { mutableStateOf(false) }
     var keyInput by remember { mutableStateOf("") }
     var keyVisible by remember { mutableStateOf(false) }
@@ -214,7 +221,18 @@ import kotlinx.coroutines.*
                 }
                 status="";error=""
             }
-            Field("基础 URL",base,!busy,limit=500,keyboard=androidx.compose.ui.text.input.KeyboardType.Uri){base=it;status="";error=""}
+            FoldRow("基础 URL",null,baseOpen,!busy,onToggle={ if(!baseOpen){baseEdit=base;baseOpen=true}else{baseOpen=false;baseEdit=base};status="";error="" }){
+                Field("编辑",baseEdit,!busy,limit=500,keyboard=androidx.compose.ui.text.input.KeyboardType.Uri){baseEdit=it}
+                Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Action("默认",!busy,modifier=Modifier.weight(1f)){baseEdit=aiPreset(preset)?.base.orEmpty();status="";error=""}
+                    Action("确认",!busy,primary=true,modifier=Modifier.weight(1f)){
+                        val value=baseEdit.trim()
+                        val ok=runCatching{aiEndpoint(value,protocol);aiModelsEndpoint(value,"")}.isSuccess
+                        if(!ok)error="请填写 HTTPS（或本机 127.0.0.1／localhost）基础 URL，且不要附带协议端点路径"
+                        else{base=value;baseOpen=false;status="";error=""}
+                    }
+                }
+            }
             Item(enabled=!busy,onClick={keyInput="";keyVisible=false;keyDialog=true},
                 summary={Text(text=if(current!=null)"保存在本地。留空会保留已保存的密钥。" else "保存在本地，不会写入译文缓存或导出。",
                     kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
@@ -255,38 +273,56 @@ import kotlinx.coroutines.*
             }
         }
         MailForm("高级") {
-            Field("模型列表 URL",modelsUrl,!busy,limit=500,keyboard=androidx.compose.ui.text.input.KeyboardType.Uri){modelsUrl=it;status="";error=""}
-            T("可选。留空时使用该协议默认的模型列表端点。"+(defaultModelUrl?.let{"\n默认：$it"}.orEmpty()),13,
-                c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=16.dp,vertical=2.dp),lines=3)
-        }
-        MailForm("自定义请求头") {
-            Item(enabled=!busy,onClick={headersOpen=!headersOpen},
-                summary={Text(text=if(headers.isEmpty())"未设置" else "已设置 ${headers.size} 项",
+            FoldRow("模型列表 URL","可选。留空时使用该协议默认的模型列表端点。",modelsUrlOpen,!busy,onToggle={ if(!modelsUrlOpen){modelsUrlEdit=modelsUrl;modelsUrlOpen=true}else{modelsUrlOpen=false;modelsUrlEdit=modelsUrl};status="";error="" }){
+                Field("编辑",modelsUrlEdit,!busy,limit=500,keyboard=androidx.compose.ui.text.input.KeyboardType.Uri){modelsUrlEdit=it}
+                T("默认："+(defaultModelUrl?:""),13,c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=16.dp,vertical=2.dp),lines=3)
+                Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+                    Action("默认",!busy,modifier=Modifier.weight(1f)){modelsUrlEdit="";status="";error=""}
+                    Action("确认",!busy,primary=true,modifier=Modifier.weight(1f)){
+                        val value=modelsUrlEdit.trim()
+                        val ok=value.isEmpty() || runCatching{aiModelsEndpoint("",value)}.isSuccess
+                        if(!ok)error="模型列表 URL 需为 HTTPS（或本机 HTTP），且不能带查询参数"
+                        else{modelsUrl=value;modelsUrlOpen=false;status="";error=""}
+                    }
+                }
+            }
+            com.itos.coui.layout.Divider()
+            Item(enabled=!busy,onClick={headersDraft=headers;headersError="";headersDialog=true},
+                summary={Text(text="可选。随每次请求发送的额外 HTTP 请求头；同名时覆盖内置请求头。",
                     kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
-                trailing={PreferenceArrow(popup=true)}){Text(text="自定义请求头",kind=CouiTextKind.ItemTitle)}
-            if(headersOpen){
-                headers.forEachIndexed { idx, entry ->
-                    Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                            Box(Modifier.weight(1f)){Field("名称",entry.first,!busy,limit=64){ v->headers=headers.toMutableList().also{it[idx]=v to entry.second} }}
-                            Box(Modifier.size(44.dp).clickable(enabled=!busy,role=Role.Button){headers=headers.toMutableList().also{it.removeAt(idx)}},contentAlignment=Alignment.Center){
-                                Icon(Modifier.size(22.dp),trashHeaderIcon,contentDescription="删除请求头",tint=colors.onSurfaceVariant)
-                            }
+                trailing={PreferenceArrow()}){Text(text="自定义请求头",kind=CouiTextKind.ItemTitle)}
+        }
+        if(headersDialog){
+            Dialog(title="自定义请求头",onDismissRequest={headersDialog=false},
+                confirmAction=CouiDialogAction("确认",{
+                    val list=headersDraft.filter{it.first.isNotBlank()||it.second.isNotBlank()}.map{it.first.trim() to it.second.trim()}
+                    val err=when{
+                        list.any{it.first.isEmpty()}->"请填写请求头名称"
+                        else->list.firstNotNullOfOrNull{(n,v)->
+                            if(!validAiHeaderName(n))"自定义请求头名称不合法：$n"
+                            else if(!validAiHeaderValue(v))"自定义请求头内容不合法：$n"
+                            else null
                         }
-                        var showValue by remember(idx,headers.size){mutableStateOf(false)}
-                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
-                            Box(Modifier.weight(1f)){Field("值",entry.second,!busy,password=!showValue,limit=2048){ v->headers=headers.toMutableList().also{it[idx]=entry.first to v} }}
-                            Box(Modifier.size(44.dp).clickable(enabled=!busy,role=Role.Button){showValue=!showValue},contentAlignment=Alignment.Center){
-                                Icon(Modifier.size(22.dp),if(showValue)eyeOffIcon else eyeIcon,contentDescription=if(showValue)"隐藏值" else "显示值",tint=colors.onSurfaceVariant)
+                    }
+                    if(err!=null)headersError=err
+                    else{headers=list;headersDialog=false;headersError="";status="";error=""}
+                }),
+                dismissAction=CouiDialogAction("取消",{headersDialog=false})){
+                Column(Modifier.fillMaxWidth().padding(horizontal=4.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                    headersDraft.forEachIndexed { idx, entry ->
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                            Box(Modifier.weight(1f)){RoundedField(entry.first,"请求头名称",!busy){ v->headersDraft=headersDraft.toMutableList().also{it[idx]=v to entry.second} }}
+                            Box(Modifier.weight(1f)){RoundedField(entry.second,"请求头值",!busy){ v->headersDraft=headersDraft.toMutableList().also{it[idx]=entry.first to v} }}
+                            Box(Modifier.size(36.dp).clickable(enabled=!busy,role=Role.Button){headersDraft=headersDraft.toMutableList().also{it.removeAt(idx)};headersError=""},contentAlignment=Alignment.Center){
+                                Icon(Modifier.size(20.dp),trashHeaderIcon,contentDescription="删除请求头",tint=colors.onSurface)
                             }
                         }
                     }
+                    if(headersError.isNotBlank())T(headersError,13,c=colors.onSurfaceVariant,lines=3)
+                    Box(Modifier.fillMaxWidth().clickable(enabled=!busy,role=Role.Button){headersDraft=headersDraft+("" to "");headersError=""}.padding(horizontal=8.dp,vertical=10.dp)){
+                        Text(text="＋ 添加请求头",kind=CouiTextKind.ItemTitle,color=colors.accentOnSurface)
+                    }
                 }
-                Item(enabled=!busy,onClick={headers=headers+("" to "")}){
-                    Text(text="＋ 添加请求头",kind=CouiTextKind.ItemTitle,color=colors.accentOnSurface)
-                }
-                T("可覆盖 User-Agent 等请求头；同名时覆盖内置请求头（含 Authorization）。",13,
-                    c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=3)
             }
         }
         if(keyDialog){
@@ -375,6 +411,26 @@ import kotlinx.coroutines.*
     }
     if(replace)Confirm("替换草稿正文？","只替换正文，不会发送邮件。","替换",{replace=false}){
         replace=false;output?.let{applyDraft?.invoke(it.text)}
+    }
+}
+
+
+
+@Composable private fun FoldRow(title:String,subtitle:String?,open:Boolean,enabled:Boolean,onToggle:()->Unit,content:@Composable ()->Unit){
+    Item(enabled=enabled,onClick=onToggle,
+        summary=subtitle?.let{ hint->{ Text(text=hint,kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant) } },
+        trailing={
+            Icon(Modifier.size(16.dp).graphicsLayer{rotationZ=if(open)180f else 0f},detailChevron,
+                contentDescription=null,tint=if(open)colors.accentOnSurface else colors.onSurfaceVariant)
+        }){Text(text=title,kind=CouiTextKind.ItemTitle)}
+    if(open)content()
+}
+
+@Composable private fun RoundedField(value:String,placeholder:String,enabled:Boolean,onChange:(String)->Unit){
+    Box(Modifier.fillMaxWidth().background(colors.card,RoundedCornerShape(12.dp))){
+        com.itos.coui.textfield.TextField(modifier=Modifier.fillMaxWidth(),value=value,onValueChange=onChange,
+            enabled=enabled,minLines=1,maxLines=1,
+            contentPadding=PaddingValues(horizontal=12.dp,vertical=10.dp),placeholder=placeholder)
     }
 }
 
