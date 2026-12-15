@@ -37,5 +37,21 @@ fun main() {
         check(trayOffset(x.toFloat(),120f)==0f)
         for (speed in listOf(-2000f,0f,2000f))check(!shouldReveal(x.toFloat(),speed,120f))
     }
-    println("Selection checks passed: scoped select all, day groups, account keys, flags, left swipe only and closing")
+    // Right swipe: read/unread toggle mirrors the left tray and never overlaps it.
+    check(readSwipeOffset(-20f,120f)==0f)
+    check(readSwipeOffset(60f,120f)==60f)
+    check(readSwipeOffset(300f,120f)==120f)
+    check(readSwipeOffset(Float.NaN,120f)==0f)
+    check(readSwipeOffset(60f,0f)==0f)
+    check(shouldToggleRead(50f,0f,120f))
+    check(shouldToggleRead(20f,700f,120f))
+    check(!shouldToggleRead(20f,0f,120f))
+    check(!shouldToggleRead(80f,-700f,120f))
+    check(!shouldToggleRead(-50f,700f,120f))
+    check(!shouldToggleRead(120f,0f,0f))
+    check(!shouldToggleRead(Float.NaN,0f,120f))
+    check(!shouldToggleRead(120f,Float.NaN,120f))
+    for (x in -240..0) check(!shouldToggleRead(x.toFloat(),0f,120f))
+    for (x in 0..240) check(!shouldReveal(x.toFloat(),0f,120f))
+    println("Selection checks passed: scoped select all, day groups, account keys, flags, left swipe reveal and right swipe read toggle")
 }

@@ -531,7 +531,8 @@ class MainActivity: ComponentActivity(){
                                 selection=selection.orEmpty().toggleMail(x.identity)
                             }
                         },star={tray=null;batch(listOf(x),if(x.star)BatchAction.UNSTAR else BatchAction.STAR)},
-                        trash={tray=null;toTrash=listOf(x)},open={
+                        trash={tray=null;toTrash=listOf(x)},
+                        toggleRead={if(!busy){tray=null;update(x.copy(unread=!x.unread))}},open={
                         note = ""
                         open = x.identity
                         val mark = auto && x.unread

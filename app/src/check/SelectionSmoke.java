@@ -35,7 +35,12 @@ public final class SelectionSmoke {
                 verify(trayOffset(x,120)==0 && !shouldReveal(x,0,120));
                 verify(!shouldReveal(x,800,120) && !shouldReveal(x,-800,120));
             }
-            System.out.println("ART selection, filters, batch flags and left-only swipe decisions passed");
+            verify(readSwipeOffset(-20,120)==0 && readSwipeOffset(60,120)==60 && readSwipeOffset(300,120)==120);
+            verify(shouldToggleRead(50,0,120) && shouldToggleRead(20,700,120));
+            verify(!shouldToggleRead(20,0,120) && !shouldToggleRead(80,-700,120));
+            verify(!shouldToggleRead(-50,700,120) && !shouldToggleRead(120,0,0));
+            for(int x=-240;x<=0;x++) verify(!shouldToggleRead(x,0,120));
+            System.out.println("ART selection, filters, batch flags, left reveal and right read-toggle decisions passed");
         } catch(Throwable t) {t.printStackTrace(System.out); System.exit(1);}
     }
 }

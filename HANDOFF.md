@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.34-contacts-scroll`（versionCode 54），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
-- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.34 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `4ad70ee2b804690b5f44e0791e33296fa36d83cc55837a58e01bda49b0a6d45e`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前源码版本：`0.6.35-swipe-read`（versionCode 55），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.35 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `4d127f9747647cda07b27c16d5163e2b3585a264589bf0eb1bbdff06e3fcbdad`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -44,6 +44,8 @@ bash check-mail.sh
 ## 已验证范围
 
 - `bash check-mail.sh` 离线回归通过。
+- v0.6.35 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
+- v0.6.35 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`（含右滑 shouldToggleRead/readSwipeOffset）、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke` 在新 APK 上全部通过。
 - v0.6.34 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
 - v0.6.34 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke` 在新 APK 上全部通过。
 - v0.6.33 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
@@ -66,7 +68,7 @@ bash check-mail.sh
 - 「更多」各分类按需只读加载：已发送、草稿、回收站、垃圾箱；支持分页与搜索已加载邮件头。本地草稿仍在草稿中，可继续编辑与删除。
 - 当前筛选栏是纯文字加短下划线，文字和下划线作为居中组，间距 4dp，未选中保留 3dp 高度，按压反馈为 11dp 圆角浅底；外层保持 48dp 触达高度，不要再使用 `list=true` 的矩形灰块或 ChipTab。
 - 收件箱长按进入多选；点击切换勾选，支持当前筛选内全选、按日期组选择、批量已读/未读/星标/取消星标/移入回收站。失败保留勾选并显示进度。
-- 只支持从右向左滑动露出星标和删除圆按钮；右滑只用于收起，带跟手、回弹、48dp 触达与删除前确认。不要加右滑展开。
+- 从右向左滑动露出星标和删除圆按钮，带跟手、回弹、48dp 触达与删除前确认；从左向右滑动切换已读／未读（v0.6.35，用户明确要求，取代旧「不要加右滑展开」约定）：`readSwipeOffset(position, width)` 限制 0..width，`shouldToggleRead(position, velocity, width)` 与 `shouldReveal` 镜像（≥38% 宽度或向右速度 >4×width 触发，反向甩动 >-4×width 取消）。`SwipeMailRow` 新增 `toggleRead` 回调，由 `MainActivity` 走 `update(x.copy(unread = !x.unread))` 写回服务器；前导面板固定蓝色 `Color(0xFF2B6CF6)`，未读时显示空心打开信封 `mailOpenIcon`（标为已读），已读时显示带点信封 `mailUnreadIcon`（标为未读）；`drawBehind` 按 `readOffset` 画蓝色底、Icon 用 `graphicsLayer` 平移居中并随进度淡入；右滑仅在行收回状态起手，已露出左侧托盘时右拖仍是收起；语义 `customActions` 增加标为已读/标为未读。
 - 联系人从当前收件箱本地缓存提取近期发件人，自动去重并排除自己地址，按姓名/地址搜索；点联系人写信时再单选或多选发件账户，不申请系统通讯录权限。
 - 联系人页搜索是 COUI 官方常驻搜索 `SearchBar`（悬浮胶囊，API 34+ 模糊材质，展开分裂取消按钮），放在 `TopAppBarSurface` 顶栏里：`Column(statusBarsPadding) { Row(64dp 标题「联系人」); SearchBar(padding vertical 6dp) }`，`fadeHeight = 标题+搜索+12dp + bottomExtension`。不要再退回自绘胶囊 + `Column` 内 `TextField`（v0.6.31 的做法：不悬浮、列表被挤到搜索栏下方）。搜索状态为 `contactSearching`/`contactState=rememberCouiSearchBarState(contactSearching)`，`onExpandedChange` 收起时清空 `contactQuery`，`BackHandler(page==1 && (contactSearching||contactQuery.isNotEmpty()))` 只关搜索不返回上一页；离开联系人页时 `remember(page)` 自动复位。
 - 联系人页列表必须铺满正文视口并让内容从悬浮栏下方滚过：`LazyColumn(Modifier.fillMaxSize().padding(horizontal=16.dp), contentPadding = pad 上+8dp/下+12dp)`，不要再套 `Modifier.padding(pad)`（那会把列表限制在顶栏和底栏之间）。

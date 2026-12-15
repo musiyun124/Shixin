@@ -30,3 +30,14 @@ internal fun shouldReveal(position: Float, velocity: Float, width: Float): Boole
     if (velocity > 4f * width) return false
     return velocity < -4f * width || left >= .38f * width
 }
+
+// Right-swipe travel for the read/unread toggle, mirrored from the left tray.
+internal fun readSwipeOffset(position: Float, width: Float): Float =
+    if (width > 0f && width.isFinite() && position.isFinite()) position.coerceIn(0f, width) else 0f
+
+internal fun shouldToggleRead(position: Float, velocity: Float, width: Float): Boolean {
+    val right = readSwipeOffset(position, width)
+    if (right <= 0f || !velocity.isFinite() || right < .07f * width) return false
+    if (velocity < -4f * width) return false
+    return velocity > 4f * width || right >= .38f * width
+}

@@ -11,6 +11,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.*
 import androidx.compose.ui.platform.LocalDensity
@@ -27,6 +28,21 @@ private val trashIcon by lazy {
         stroke=SolidColor(Color.Black),strokeLineWidth=1.85f,strokeLineCap=StrokeCap.Round,strokeLineJoin=StrokeJoin.Round).build()
 }
 
+// Right swipe reveals a read/unread action on the leading edge.
+private val mailOpenIcon by lazy {
+    ImageVector.Builder("MailOpen",24.dp,24.dp,24f,24f).addPath(
+        pathData=PathParser().parsePathString("M3 9L12 4L21 9V19H3Z M3 9L12 15L21 9").toNodes(),
+        stroke=SolidColor(Color.Black),strokeLineWidth=1.8f,strokeLineCap=StrokeCap.Round,strokeLineJoin=StrokeJoin.Round).build()
+}
+private val mailUnreadIcon by lazy {
+    ImageVector.Builder("MailUnread",24.dp,24.dp,24f,24f)
+        .addPath(pathData=PathParser().parsePathString("M3 5H21V19H3Z M3 6L12 13L21 6").toNodes(),
+            stroke=SolidColor(Color.Black),strokeLineWidth=1.8f,strokeLineCap=StrokeCap.Round,strokeLineJoin=StrokeJoin.Round)
+        .addPath(pathData=PathParser().parsePathString("M17.5 3.5A2.5 2.5 0 1 1 17.5 8.5A2.5 2.5 0 1 1 17.5 3.5Z").toNodes(),
+            fill=SolidColor(Color.White))
+        .build()
+}
+
 @Composable private fun SwipeButton(label:String, image:ImageVector, color:Color, enabled:Boolean, click:()->Unit) {
     Box(Modifier.size(52.dp).clip(CircleShape).clickable(enabled=enabled,onClick=click),contentAlignment=Alignment.Center) {
         Box(Modifier.size(45.dp).background(color,CircleShape),contentAlignment=Alignment.Center) {
@@ -38,19 +54,39 @@ private val trashIcon by lazy {
 @Composable internal fun SwipeMailRow(
     modifier:Modifier, mail:Letter, enabled:Boolean, selecting:Boolean, checked:Boolean,
     expanded:RevealedMail?, reveal:(RevealedMail?)->Unit, toggle:()->Unit,
-    star:()->Unit, trash:()->Unit, open:()->Unit, content:@Composable ()->Unit
+    star:()->Unit, trash:()->Unit, toggleRead:()->Unit, open:()->Unit, content:@Composable ()->Unit
 ) {
     val id=mail.identity
-    val width=with(LocalDensity.current){120.dp.toPx()}
+    val density=LocalDensity.current
+    val width=with(density){120.dp.toPx()}
     val canSwipe=enabled && !selecting
     val revealed=canSwipe && expanded?.id==id
     val target=if(revealed) -width else 0f
     var offset by remember(id,width,canSwipe){mutableFloatStateOf(target)}
     var dragging by remember(id,width,canSwipe){mutableStateOf(false)}
+    var readOffset by remember(id,width,canSwipe){mutableFloatStateOf(0f)}
+    var readDragging by remember(id,width,canSwipe){mutableStateOf(false)}
     val drag=rememberDraggableState { dx ->
-        if(canSwipe && (dragging || dx < 0f || offset < 0f)) {
-            if(!dragging){dragging=true; if(expanded?.id!=id)reveal(null)}
-            offset=trayOffset(offset+dx,width)
+        if(canSwipe){
+            when{
+                readDragging || readOffset>0f->{
+                    readDragging=true
+                    readOffset=readSwipeOffset(readOffset+dx,width)
+                }
+                dragging || offset<0f->{
+                    if(!dragging){dragging=true;if(expanded?.id!=id)reveal(null)}
+                    offset=trayOffset(offset+dx,width)
+                }
+                dx>0f->{
+                    readDragging=true
+                    if(expanded!=null)reveal(null)
+                    readOffset=readSwipeOffset(dx,width)
+                }
+                dx<0f->{
+                    dragging=true
+                    offset=trayOffset(dx,width)
+                }
+            }
         }
     }
     LaunchedEffect(id,target,dragging,width,canSwipe) {
@@ -58,9 +94,31 @@ private val trashIcon by lazy {
             if(!dragging)offset=trayOffset(value,width)
         }
     }
+    LaunchedEffect(id,readDragging,width,canSwipe) {
+        if(!readDragging && readOffset!=0f) animate(readOffset,0f,animationSpec=spring(dampingRatio=.86f,stiffness=430f)) { value,_ ->
+            if(!readDragging)readOffset=readSwipeOffset(value,width)
+        }
+    }
     val showActions by remember(id,width,canSwipe) { derivedStateOf { offset < -.5f } }
+    val showRead by remember(id,width,canSwipe) { derivedStateOf { readOffset > .5f } }
     val starLabel=if(mail.star)"取消星标" else "加星标"
+    val readLabel=if(mail.unread)"标为已读" else "标为未读"
     Box(modifier.fillMaxWidth().clipToBounds().background(colors.card)) {
+        if(showRead && canSwipe) {
+            Box(Modifier.align(androidx.compose.ui.AbsoluteAlignment.CenterLeft)
+                .width(with(density){width.toDp()}).fillMaxHeight()
+                .drawBehind{
+                    val w=readOffset.coerceIn(0f,size.width)
+                    drawRect(Color(0xFF2B6CF6),size=size.copy(width=w))
+                },contentAlignment=Alignment.Center){
+                Icon(Modifier.size(23.dp).graphicsLayer{
+                    val p=(readOffset/width).coerceIn(0f,1f)
+                    alpha=p
+                    translationX=readOffset/2f-width/2f
+                },imageVector=if(mail.unread)mailOpenIcon else mailUnreadIcon,
+                    contentDescription=readLabel,tint=Color.White)
+            }
+        }
         if(showActions && canSwipe) {
             Row(Modifier.align(androidx.compose.ui.AbsoluteAlignment.CenterRight)
                 .padding(horizontal=8.dp).graphicsLayer {
@@ -72,16 +130,25 @@ private val trashIcon by lazy {
                 SwipeButton("移入回收站",trashIcon,Color(0xFFF34848),revealed && !dragging,trash)
             }
         }
-        val rowModifier=Modifier.fillMaxWidth().absoluteOffset { IntOffset(offset.roundToInt(),0) }
+        val rowModifier=Modifier.fillMaxWidth().absoluteOffset { IntOffset((offset+readOffset).roundToInt(),0) }
             .background(colors.card).then(if(checked)Modifier.background(colors.accentOnSurface.copy(alpha=.075f)) else Modifier)
             .draggable(drag,Orientation.Horizontal,enabled=canSwipe,onDragStopped={ speed ->
-                if(dragging && canSwipe){
-                    reveal(if(shouldReveal(offset,speed,width)) RevealedMail(id) else null)
-                    dragging=false
+                if(canSwipe){
+                    if(readDragging){
+                        val trigger=shouldToggleRead(readOffset,speed,width)
+                        readDragging=false
+                        if(trigger)toggleRead()
+                    }else if(dragging){
+                        reveal(if(shouldReveal(offset,speed,width)) RevealedMail(id) else null)
+                        dragging=false
+                    }
                 }
             }).semantics(mergeDescendants=true){
                 if(selecting){ selected=checked; role=Role.Checkbox }
-                else if(enabled) customActions=listOf(CustomAccessibilityAction(starLabel){star();true},CustomAccessibilityAction("移入回收站"){trash();true})
+                else if(enabled) customActions=listOf(
+                    CustomAccessibilityAction(readLabel){toggleRead();true},
+                    CustomAccessibilityAction(starLabel){star();true},
+                    CustomAccessibilityAction("移入回收站"){trash();true})
             }.combinedClickable(enabled=enabled,onLongClickLabel="选择邮件",onLongClick=toggle,
                 onClick={when{selecting->toggle();expanded!=null->reveal(null);else->open()}})
         Item(modifier=rowModifier,enabled=enabled,contentPadding=PaddingValues(horizontal=16.dp,vertical=14.dp),
