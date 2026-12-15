@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 51
-  versionName = "0.6.31-contacts-polish"
+  versionCode = 52
+  versionName = "0.6.32-contacts-search"
  }
  buildFeatures { compose = true }
  packaging {

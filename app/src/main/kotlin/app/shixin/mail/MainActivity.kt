@@ -55,6 +55,8 @@ class MainActivity: ComponentActivity(){
    var page by remember{mutableIntStateOf(0)};var filter by remember{mutableStateOf(MailTab.ALL)}
    var settings by remember{mutableStateOf(SettingsPage.ROOT)}
    var contactQuery by remember(page){mutableStateOf("")}
+   var contactSearching by remember(page){mutableStateOf(false)}
+   val contactState=com.itos.coui.search.rememberCouiSearchBarState(contactSearching)
    val contactList=androidx.compose.foundation.lazy.rememberLazyListState()
    var open by remember{mutableLongStateOf(0L)}
    var snapshot by remember { mutableStateOf(InboxSnapshot(emptyList())) }
@@ -196,6 +198,7 @@ class MainActivity: ComponentActivity(){
    val folderResults=remember(feed.pages,search){folderResults(feed.pages.values,search)}
    BackHandler(folderItem!=null){feed.current=null}
    BackHandler(open!=0L||page!=0){if(open!=0L)open=0 else page=0}
+   BackHandler(page==1 && (contactSearching||contactQuery.isNotEmpty())){contactSearching=false;contactQuery=""}
    LaunchedEffect(filter,search,scopeSlot){if(page==0 && active==null) list.scrollToItem(0)}
    val inbox=page==0 && active==null && folderItem==null
    val header=com.itos.coui.topappbar.rememberCouiCollapsingAppBarState(list)
@@ -299,7 +302,31 @@ class MainActivity: ComponentActivity(){
     }else if(active!=null){
      com.itos.coui.topappbar.TopAppBar(title={},navigationIcon={RoundBack{open=0}})
     }else if(page==1){
-     com.itos.coui.topappbar.TopAppBar(title={T(pages[1],17,true)})
+     // COUI persistent search: a floating capsule over the list, title row above it.
+     // The list scrolls underneath with contentPadding; TopAppBarSurface draws the blur.
+     val toolbarHeight=com.itos.coui.topappbar.CouiTopAppBarDefaults.height
+     val searchPad=6.dp
+     val headerHeight=toolbarHeight+com.itos.coui.search.CouiSearchBarDefaults.height+searchPad*2
+     com.itos.coui.topappbar.TopAppBarSurface(
+      modifier=Modifier.fillMaxWidth(),
+      fadeHeight=headerHeight+com.itos.coui.topappbar.CouiTopAppBarDefaults.bottomExtension
+     ){
+      Column(Modifier.statusBarsPadding()){
+       Row(Modifier.fillMaxWidth().height(toolbarHeight).padding(horizontal=16.dp),
+           verticalAlignment=Alignment.CenterVertically){
+        BasicText("联系人", style=com.itos.coui.topappbar.CouiTopAppBarDefaults.titleTextStyle().copy(color=colors.onSurface),
+            maxLines=1, overflow=TextOverflow.Ellipsis)
+       }
+       com.itos.coui.search.SearchBar(
+        modifier=Modifier.padding(vertical=searchPad),
+        state=contactState, query=contactQuery,
+        onQueryChange={contactQuery=it},
+        onExpandedChange={contactSearching=it;if(!it)contactQuery=""},
+        placeholder="搜索姓名或邮箱", cancelText="取消", clearDescription="清空",
+        enabled=!busy
+       )
+      }
+     }
     }else{
      com.itos.coui.topappbar.LargeTopAppBar(
       title = { BasicText(visit?.title ?: settings.title ?: pages[page],
@@ -510,7 +537,7 @@ class MainActivity: ComponentActivity(){
        }
       }
       page==1->{
-       ContactsPage(accounts,scopeSlot,!busy,contactList,pad,contactQuery,{contactQuery=it},
+       ContactsPage(accounts,scopeSlot,!busy,contactList,pad,contactQuery,
            manageMailboxes={manageMailboxes()},compose={address->write(address)})
       }
       else->key(page,settings,visit){val sectionPad=remember(behavior.state,pad,density){behavior.state.contentPadding(pad,density)}
