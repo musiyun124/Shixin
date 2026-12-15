@@ -7,11 +7,10 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.ui.draw.clip
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -34,80 +33,75 @@ internal fun MailTabStrip(
     onScope: (Int) -> Unit, onSelect: (MailTab) -> Unit
 ) {
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        // Mailbox scope stays on the left; every filter lives in the single 筛选 menu.
+        // Mailbox scope stays on the left; every filter lives in the single filter menu.
         Row(Modifier.weight(1f).horizontalScroll(rememberScrollState()),
             verticalAlignment = Alignment.CenterVertically) {
-            ScopeTab(accounts, scopeSlot, selected == MailTab.ALL, enabled,
-                onScope = onScope, onAll = { onSelect(MailTab.ALL) })
+            ScopeTab(accounts, scopeSlot, enabled, onScope = onScope, onAll = { onSelect(MailTab.ALL) })
         }
         Spacer(Modifier.width(2.dp))
         FilterButton(selected, enabled, onSelect)
     }
 }
 
-private fun funnelIcon(filled: Boolean) = ImageVector.Builder(if (filled) "FilterOn" else "FilterOff",
-    24.dp, 24.dp, 24f, 24f).addPath(
-    pathData = PathParser().parsePathString("M3 5H21L14 13V19L10 17V13L3 5Z").toNodes(),
-    fill = if (filled) SolidColor(Color.Black) else null,
+private fun lineIcon(name: String, path: String) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).addPath(
+    pathData = PathParser().parsePathString(path).toNodes(),
     stroke = SolidColor(Color.Black), strokeLineWidth = 1.8f,
     strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round
 ).build()
-private val filterOutlineIcon by lazy { funnelIcon(false) }
-private val filterFilledIcon by lazy { funnelIcon(true) }
+
+private val filterOutlineIcon by lazy { lineIcon("FilterOff", "M3 5H21L14 13V19L10 17V13L3 5Z") }
+private val filterFilledIcon by lazy {
+    ImageVector.Builder("FilterOn", 24.dp, 24.dp, 24f, 24f).addPath(
+        pathData = PathParser().parsePathString("M3 5H21L14 13V19L10 17V13L3 5Z").toNodes(),
+        fill = SolidColor(Color.Black), stroke = SolidColor(Color.Black), strokeLineWidth = 1.2f,
+        strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round
+    ).build()
+}
+// Mailbox icon on the scope entry mirrors the funnel on the filter entry.
+private val scopeIcon by lazy {
+    lineIcon("Mailbox", "M3 13L5.2 5.5A2 2 0 0 1 7.1 4H16.9A2 2 0 0 1 18.8 5.5L21 13M3 13H8L9.2 15.6H14.8L16 13H21V17.5A2 2 0 0 1 19 19.5H5A2 2 0 0 1 3 17.5Z")
+}
+// Solid small triangle instead of the thin chevron, matching the funnel weight.
+private val scopeArrow by lazy {
+    ImageVector.Builder("ScopeArrow", 24.dp, 24.dp, 24f, 24f).addPath(
+        pathData = PathParser().parsePathString("M6 9L12 15L18 9Z").toNodes(),
+        fill = SolidColor(Color.Black)
+    ).build()
+}
 
 private val TabPressShape = RoundedCornerShape(11.dp)
-
-// Keep the underline in the same centered group as the label. Unselected
-// tabs reserve the same 3dp indicator slot so switching never moves the text.
-@Composable
-private fun TabContent(
-    active: Boolean, source: MutableInteractionSource, hoverLocked: Boolean = false,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    Column(
-        modifier = Modifier.clip(TabPressShape)
-            .couiButtonFeedback(CouiTheme.isDark, source, true, hoverLocked = hoverLocked)
-            .padding(horizontal = 7.dp, vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        content()
-        Spacer(Modifier.height(4.dp))
-        if (active) Box(Modifier.size(20.dp, 3.dp).pill(colors.accentOnSurface))
-        else Spacer(Modifier.size(20.dp, 3.dp))
-    }
-}
-
-@Composable
-private fun FilterTab(
-    label: String, active: Boolean, enabled: Boolean, modifier: Modifier = Modifier, click: () -> Unit
-) {
-    val source = remember { MutableInteractionSource() }
-    Box(modifier.heightIn(min = 48.dp)
-        .selectable(active, source, null, enabled, Role.Tab, click),
-        contentAlignment = Alignment.Center) {
-        TabContent(active, source) {
-            T(label, 15, active, if (active) colors.onSurface else colors.onSurfaceVariant, lines = 2)
-        }
-    }
-}
+private val ControlPadding = PaddingValues(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
 
 @Composable
 private fun ScopeTab(
-    accounts: List<Account>, scopeSlot: Int, active: Boolean, enabled: Boolean,
+    accounts: List<Account>, scopeSlot: Int, enabled: Boolean,
     onScope: (Int) -> Unit, onAll: () -> Unit
 ) {
     val slot = validMailboxScope(accounts, scopeSlot)
     val choices = remember(accounts, slot) { mailboxScopeChoices(accounts, slot) }
     val label = scopeTabLabel(accounts, slot)
+    val source = remember { MutableInteractionSource() }
+    val fullLabel = mailboxScopeName(accounts, slot)
     if (choices.isEmpty()) {
-        FilterTab(label, active, enabled, Modifier.widthIn(min = 42.dp), click = onAll)
+        // Single mailbox: static entry with no menu arrow, same icon/text metrics.
+        val tint = colors.onSurfaceVariant
+        Box(Modifier.heightIn(min = 48.dp)
+            .semantics { contentDescription = "邮箱范围，$fullLabel" }
+            .clickable(enabled = enabled, interactionSource = source, indication = null, role = Role.Button) { onAll() },
+            contentAlignment = Alignment.Center) {
+            Row(Modifier.clip(TabPressShape)
+                .couiButtonFeedback(CouiTheme.isDark, source, true)
+                .padding(ControlPadding), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Modifier.size(18.dp), scopeIcon, contentDescription = null, tint = tint)
+                Spacer(Modifier.width(4.dp))
+                T(label, 14, false, tint, lines = 1)
+            }
+        }
         return
     }
     var expanded by remember { mutableStateOf(false) }
     LaunchedEffect(enabled) { if (!enabled) expanded = false }
-    val source = remember { MutableInteractionSource() }
-    val fullLabel = mailboxScopeName(accounts, slot)
-    val tint = if (expanded) colors.accentOnSurface else if (active) colors.onSurface else colors.onSurfaceVariant
+    val tint = if (expanded) colors.accentOnSurface else colors.onSurfaceVariant
     val rotation by animateFloatAsState(if (expanded) 180f else 0f, label = "Mailbox scope arrow")
     val bySlot = remember(accounts) { accounts.associateBy { it.slot } }
     val items = remember(choices, slot, bySlot) {
@@ -117,7 +111,7 @@ private fun ScopeTab(
     }
     // COUI ButtonMenuSample: the popup and trigger share a small Box.
     Box {
-        Box(Modifier.widthIn(max = 132.dp).heightIn(min = 48.dp)
+        Box(Modifier.heightIn(min = 48.dp)
             .semantics {
                 contentDescription = "切换邮箱范围，当前$fullLabel"
                 stateDescription = if (expanded) "已展开" else "已收起"
@@ -125,12 +119,15 @@ private fun ScopeTab(
             .clickable(enabled = enabled, interactionSource = source, indication = null, role = Role.Button) {
                 expanded = true
             }, contentAlignment = Alignment.Center) {
-            TabContent(active, source, hoverLocked = expanded) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    T(label, 15, active, tint, Modifier.widthIn(max = 96.dp), lines = 1)
-                    Icon(Modifier.padding(start = 2.dp).size(16.dp).graphicsLayer { rotationZ = rotation },
-                        imageVector = detailChevron, contentDescription = null, tint = tint)
-                }
+            Row(Modifier.clip(TabPressShape)
+                .couiButtonFeedback(CouiTheme.isDark, source, true, hoverLocked = expanded)
+                .padding(ControlPadding), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Modifier.size(18.dp), scopeIcon, contentDescription = null, tint = tint)
+                Spacer(Modifier.width(4.dp))
+                T(label, 14, false, tint, lines = 1)
+                Spacer(Modifier.width(3.dp))
+                Icon(Modifier.size(14.dp).graphicsLayer { rotationZ = rotation },
+                    scopeArrow, contentDescription = null, tint = tint)
             }
         }
         Menu(expanded = enabled && expanded, onDismissRequest = { expanded = false },
@@ -167,7 +164,7 @@ private fun FilterButton(selected: MailTab, enabled: Boolean, onSelect: (MailTab
             }, contentAlignment = Alignment.Center) {
             Row(Modifier.clip(TabPressShape)
                 .couiButtonFeedback(CouiTheme.isDark, source, true, hoverLocked = expanded)
-                .padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                .padding(ControlPadding),
                 verticalAlignment = Alignment.CenterVertically) {
                 Icon(Modifier.size(18.dp),
                     imageVector = if (active || expanded) filterFilledIcon else filterOutlineIcon,

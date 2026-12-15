@@ -2,7 +2,7 @@ package app.shixin.mail
 
 internal enum class SettingsPage(val title:String?) { ROOT(null), MAILBOXES("我的邮箱"), TRANSLATION("邮件翻译") }
 
-internal const val ALL_MAILBOXES = "所有邮箱"
+internal const val ALL_MAILBOXES = "全部邮箱"
 internal fun mailboxScopeName(accounts: List<Account>, slot: Int): String =
     if (slot < 0) ALL_MAILBOXES else accounts.firstOrNull { it.slot == slot }?.address ?: ALL_MAILBOXES
 
@@ -26,8 +26,9 @@ internal fun mailboxScopeLabel(accounts: List<Account>, slot: Int): String =
 
 // With a single mailbox there is nothing to switch. With several, the first
 // filter slot identifies the current scope and opens the mailbox menu.
+// One mailbox has nothing to switch: keep the same 全部邮箱 label, just no menu arrow.
 internal fun scopeTabLabel(accounts: List<Account>, slot: Int): String =
-    if (accounts.size < 2) "全部" else mailboxScopeLabel(accounts, slot)
+    if (accounts.size < 2) ALL_MAILBOXES else mailboxScopeLabel(accounts, slot)
 
 internal fun validMailboxScope(accounts: List<Account>, slot: Int): Int =
     if (slot < 0 || accounts.any { it.slot == slot }) slot else -1

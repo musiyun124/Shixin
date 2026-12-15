@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 60
-  versionName = "0.6.40-nav3-transitions"
+  versionCode = 61
+  versionName = "0.6.41-filter-align"
  }
  buildFeatures { compose = true }
  packaging {
