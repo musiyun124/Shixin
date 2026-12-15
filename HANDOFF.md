@@ -1,39 +1,86 @@
 # 拾信交接说明
 
-本文件用于在更换开发助手或开发环境时快速接续项目。它记录的是项目现状、已确定的决策和未完成事项，不包含聊天记录。
+本文件用于在更换开发助手或开发环境时快速接续项目。它记录项目现状、已确定的决策和未完成事项，不包含聊天记录或敏感凭据。
 
 ## 接手步骤
 
-1. 阅读 `README.md`，了解构建方式和工程结构。
-2. 确认本机环境：ARM64 Ubuntu 24.04、JDK 17、Rust 1.75、Gradle 9.6.0、Android SDK 37.1，工具链位于 `.tools/`（不入库）。
-3. 运行 `./check-mail.sh`，确认离线回归通过。
-4. 运行 `./build.sh` 和 `./verify.sh`，确认能产出与本机签名一致的 APK。
-5. 从 `main` 分支继续开发；发布版本使用 `vX.Y.Z-名称` 标签。
+1. 阅读 `README.md`，了解功能介绍、构建方式和工程结构。
+2. 确认本机环境：手机上的 ARM64 Linux 环境，当前使用 JDK 25、Rust 1.85、Gradle 9.6.0、Android Gradle Plugin 9.4.1、Kotlin Compose 2.4.20、Android SDK 37.1、Build Tools 37.0.0；工具链位于 `.tools/`（不入库，已被忽略）。
+3. 运行 `bash check-mail.sh`，确认离线回归通过。它不访问真实邮箱。
+4. 需要核对 Android 特有行为时运行 `app/src/check/` 中的 ART 冒烟测试。用 `javac --release 11` 编译，用 SDK 的 D8 以 `--min-api 31` 打成测试 jar，在 Android 应用私有目录中把测试 jar 和签名 APK 的测试副本设为只读，再以 `CLASSPATH="测试jar绝对路径:APK绝对路径" app_process /system/bin <测试类>` 运行。测试使用模拟邮件；至少保留 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`FolderSourceSmoke`、`ImapMoveSmoke`、`MoveSmoke` 的验证路径。桌面 JVM 测试不能替代 Android ICU 正则等行为验证。
+5. 当前开发交付统一使用**新签名 Release**，不再交付 Debug APK。构建步骤见下文。
+6. 从 `main` 分支继续开发；每次交付前递增 `versionCode` 和 `versionName`。Git 提交不要把密钥、工具链、APK 或真实邮箱数据加入版本库。
 
-如果新环境无法访问原工作区，需要重新准备 `.tools/` 下的 Gradle 和 Android SDK，并使用新的本机签名。签名不同的 APK 不能覆盖安装原版本。
+如果新环境无法访问原工作区，需要重新准备 `.tools/` 下的 Gradle 和 Android SDK，并使用新的本机签名。**签名不同或没有原签名密钥时，不能覆盖安装原版本**，也不能假称与原版签名一致。
 
-## 项目状态
+## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前已发布版本：v0.6.8-scroll，见 https://github.com/musiyun124/Shixin/releases/tag/v0.6.8-scroll
-- v0.6.9-icon：加入用户绘制的桌面图标，已发布到 https://github.com/musiyun124/Shixin/releases/tag/v0.6.9-icon 。
-- 目标平台：Android 12 及以上，ARM64，包名 `app.shixin.mail`。
+- 当前源码版本：`0.6.29-tab-polish`（versionCode 49），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.29 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `aad3d36b4479ec477a6c94529eb4c921d8e7d85d84898684005edf531b7fe347`；手机下载目录中的同名文件为交付副本。未确认用户是否已安装此确切版本。
+- Android OAuth 包名 `app.shixin.mail`，当前新证书：
+  - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
+  - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
+- 原签名密钥丢失；当前新密钥保存在本机被 Git 忽略的 `.signing/`：`shixin-release.jks`、`password.txt`、`apksigner-passwords.txt`。目录权限 700，文件权限 600。后续 Release 必须继续用它签名。用户尚未明确确认已将密钥另行离线备份；换环境前务必安全备份，禁止提交或粘贴密码。
+- Gmail 使用 `gmail.modify`；后续发送需要申请 `gmail.send`。Google OAuth 尚未投入正式生产发布。
+
+## Release 构建与签名
+
+当前环境实际可用的流程（Linux 终端）：
+
+```bash
+bash check-mail.sh
+.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 \
+  -PshixinDeviceApk=true :app:assembleRelease
+```
+
+产物为 `app/build/outputs/apk/release/app-release-unsigned.apk`。随后使用 `.tools/sdk/build-tools/37.0.0/lib/apksigner.jar` 与 `.signing/shixin-release.jks` 签名，密码通过 `.signing/apksigner-passwords.txt` 文件读取，避免在命令行明文传参；签名时关闭 v4 以避免本机环境阻塞。输出 `output/Shixin-release.apk` 后，用 `apksigner verify`、`zipalign -c` 和 `aapt2 dump badging` 核对签名证书、对齐、包名、versionName/versionCode 与 SHA-256。
+
+本机 `build.sh` 仍是旧的手机本地 Debug 构建脚本，输出 `output/Shixin-debug.apk`；`release.sh` 是旧归档流程，依赖 `.last-release` 并会调用 Debug 构建，不能当作当前新签名 Release 流程。不要启用 `SHIXIN_OFFLINE_DEVICE=1` 的跳 Lint 模式作为正式发布验证；只有缺失 Lint 工具时才用于开发测试。
+
+## 已验证范围
+
+- `bash check-mail.sh` 离线回归通过。
+- v0.6.29 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过。
+- Android ART 模拟测试 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke` 已通过；更早版本中 `FolderSourceSmoke`、`ImapMoveSmoke`、`MoveSmoke` 曾通过。
+- 实际邮件排版经过用户多轮真机确认；没有使用真实测试邮箱完成服务商端到端验证。因此不能宣称 QQ/163/Gmail 的真实移动、标记、发送、附件、OAuth 回调和多端同步都已验证通过。
+- 离线测试使用合成邮箱地址和模拟数据，不包含真实凭据或真实邮件内容。
 
 ## 已实现功能
 
-- QQ、网易 163、Gmail 多账户；统一收件箱和分账户查看；日期分组、本地搜索、未读与星标筛选。
-- 手动下拉刷新，默认每账户每页 50 封，点击加载更早邮件。没有推送、后台收信或定时任务。
-- HTML 与纯文本阅读，远程、内嵌、Base64 和 CSS 背景图片，正文高度自适应。
-- 写信、回复、转发、抄送、密送、附件和本地草稿；附件与草稿加密存储。
-- AI 翻译：OpenAI 兼容接口，支持拉取模型列表、译文与双语对照，缓存翻译结果。
-- COUI-Kit 界面：折叠顶栏、悬浮底栏、ChipTab、分组列表、滑动选择条、菜单、弹窗和输入框。
-- 桌面图标：方形、圆形、自适应和单色主题图标。
+### 收件箱与导航
+
+- QQ、网易 163、Gmail 多账户；全部邮箱或当前邮箱查看；按日期分组、本地搜索、未读与星标筛选。
+- 底部为收件箱、联系人、设置，写信按钮位于左侧。
+- 筛选栏左侧是范围入口「所有邮箱／当前邮箱 ⌄」以及「未读」「星标」，右侧「更多」固定顺序为已发送、草稿、回收站、垃圾箱，不再有顶部独立范围胶囊。未读/星标可再次取消；单账号时范围入口显示「全部」且无下拉；长邮箱首项显示保留域名并省略中间（`compactMailboxLabel`），菜单及无障碍使用完整地址；切换范围后回到收件箱。
+- 「更多」各分类按需只读加载：已发送、草稿、回收站、垃圾箱；支持分页与搜索已加载邮件头。本地草稿仍在草稿中，可继续编辑与删除。
+- 当前筛选栏是纯文字加短下划线，文字和下划线作为居中组，间距 4dp，未选中保留 3dp 高度，按压反馈为 11dp 圆角浅底；外层保持 48dp 触达高度，不要再使用 `list=true` 的矩形灰块或 ChipTab。
+- 收件箱长按进入多选；点击切换勾选，支持当前筛选内全选、按日期组选择、批量已读/未读/星标/取消星标/移入回收站。失败保留勾选并显示进度。
+- 只支持从右向左滑动露出星标和删除圆按钮；右滑只用于收起，带跟手、回弹、48dp 触达与删除前确认。不要加右滑展开。
+- 联系人从当前收件箱本地缓存提取近期发件人，自动去重并排除自己地址，按姓名/地址搜索；点联系人写信时再单选或多选发件账户，不申请系统通讯录权限。
+- 「我的邮箱」位于设置二级页，只负责添加、进入对应账号收件箱、更新授权、移除账户；空状态可跳转添加。添加邮箱页不显示旧提示「QQ 和网易 163 邮箱请使用 IMAP 授权码。」实际支持服务商仍仅 QQ、163、Gmail，不宣称通用 IMAP。
+
+### 邮件操作与同步
+
+- 阅读器改已读、星标分别写回服务器：IMAP `SEEN`/`FLAGGED`，Gmail `UNREAD`/`STARRED`；打开未读邮件可同步已读；刷新时按服务器返回状态校准。
+- 单封「更多」支持归档、移动到服务器文件夹或 Gmail 用户标签、移入回收站。IMAP 仅使用安全的 UID MOVE，无法确认时拒绝，不回退普通复制删除；核对 UIDVALIDITY、UID 和删除标记，移动后确认不再位于 INBOX。Gmail 使用 `messages.modify` 去 INBOX/加标签，回收站用 `messages.trash`；禁止永久删除。
+- 服务器操作确认成功后才删除对应本地缓存；失败保留本地记录并提示；部分本地写入失败需明确提示。批量失败不自动重放移动。
+- 缓存页、搜索已加载邮件头、不同分类源：`MailTab` / `FolderSource` 支持 Gmail 标签、IMAP 特殊目录及回退，模糊时不能猜测。当前未实现移回收件箱和服务器草稿续写。
+
+### 阅读、排版与设置
+
+- HTML/纯文本、附件、远程图片、CID/内嵌、CSS 背景图、响应式 `@media max-width`、宽表格固定布局、定位、长文本与列表间距修复；`artworkWidth` 识别固定宽度图文并用 `zoom` 整体缩放。
+- `MailBody` 保留定位与背景属性；`MailLayout` 使用 `sx5` 缓存，旧缓存可在展示时升级；`FlowMail` 修复内联 `nowrap`、圆点列/列表右侧间距和卡片留白。**历史踩坑：Android ICU 曾拒绝 CSS 正则中未转义的 `}` 导致打开闪退，v0.6.13 已修复为 `\\}`，不要改回，也不要仅用桌面 JVM 测试替代 Android 测试。**
+- 远程图片策略、自动缓存正文、显示摘要、打开时标为已读、单次收取数量等设置项使用当前中文命名；正文字号三档 `15sp/17sp/20sp`，使用中英文预览和固定高度测量，`previewMeasurePolicy` 根据字体缩放测量取最高，仅渲染当前项；旧 `textSize` 非标准值回退标准。
+- 写信、回复、转发、抄送、密送、附件与本地草稿，附件和草稿加密存储；AI 翻译保持 OpenAI 兼容接口、拉取模型、双语对照、结果缓存；支持本地 AI 网关，其他外部地址要求 HTTPS。
+- COUI-Kit 界面和用户绘制的方形、圆形、自适应、单色主题图标。
 
 ## 用户已确定的决定
 
-- 尽可能使用 COUI-Kit 官方组件和官方示例的布局方式，不要自行仿制或改成 Material 默认样式。
-- 功能优先，界面细节后续调整；但界面一旦调整，应对照官方示例主动检查相关页面。
-- 邮件显示以还原原始内容为先，不要为了防护而过度精简排版。
+- 尽可能使用 COUI-Kit 官方组件和官方示例布局，不自行仿制或改成 Material 默认样式。
+- 功能优先，界面细节后续调整；界面调整后要对照官方示例检查相关页面。
+- 邮件显示以还原原始内容为先，不因防护过度精简排版。
 - 外部图片默认自动加载，可在设置中调整。
 - 翻译只保留 AI 大模型方式，不做微软、Google 网页翻译入口，不使用本地离线模型。
 - 翻译不需要二次确认，点击即开始。
@@ -41,32 +88,45 @@
 - 下拉刷新进度环融入页面背景，不使用悬浮圆盘；刷新成功不提示，失败才提示。
 - 列表中不显示邮箱来源标识；收件箱保留三行式布局。
 - 每次成功构建后自动清理旧 APK 和临时文件，保留源码备份、签名密钥和邮箱数据。
-- 发布到 GitHub 时不上传签名密钥、邮箱数据、API Key、工具链或真实邮件。
+- 发布到 GitHub 时不上传签名密钥、邮箱数据、API Key、工具链、APK 或真实邮件。
 - 公开仓库目前没有指定开源许可证。
+- 后续所有真机交付使用新签名 Release，不再使用 Debug；每次交付前递增 versionCode 与 versionName。
+
+## 关键源码
+
+- 收件箱与筛选：`MainActivity.kt`、`MailTabsUi.kt`、`MailTabs.kt`、`AccountFlow.kt`、`InboxScopeUi.kt`、`FolderSource.kt`、`FolderView.kt`。
+- 多选、侧滑、批量：`InboxGestures.kt`、`InboxSelection.kt`、`BatchServer.kt`、`ServerFlags.kt`。
+- 服务器移动：`MovePlan.kt`、`MoveDialogs.kt`、`ServerMoves.kt`、`ImapMoves.kt`、`GoogleMail.kt`、`Qq.kt`。
+- 阅读与排版：`Reader.kt`、`MailBody.kt`、`MailLayout.kt`、`FlowMail.kt`、`MailImages.kt`、`Pictures.kt`、`Cache.kt`。
+- 账户、联系人、设置：`Accounts.kt`、`AccountUi.kt`、`MailContacts.kt`、`ContactsUi.kt`、`SettingsControls.kt`、`ComposeMail.kt`。
+- 测试：`check-mail.sh`、`app/src/check/*Check.kt`、`*Smoke.java`、`PreviewSmoke.kt`。
 
 ## 未完成事项
 
-- 邮件删除、归档、移动、垃圾箱和服务器文件夹同步。
-- 服务器端已读与星标状态同步。
-- 长按多选和批量操作。
+- 服务器任意自定义文件夹浏览、移回收件箱、服务器草稿续写、其他客户端移出邮件后的完整旧缓存校准。
+- 用测试邮箱逐项验证各服务商 IMAP/Gmail 的移动、已读/星标、发送、附件和授权流程及多端同步。
+- 继续真机检查长按/侧滑手感、不同字号下 COUI 工具栏布局、批量进度与失败反馈、设置/我的邮箱/添加邮箱逐级返回，以及联系人选取发件账户。
 - 验证码识别与一键复制。
-- 真实邮箱的发信、附件收发和在线翻译仍需更多真机验证。
-- 正式发布前的发布签名、隐私说明和许可选择。
+- 真实邮箱的发信、附件收发和在线翻译仍需更多端到端验证。
+- 正式发布前的发布签名管理、隐私说明、开源许可选择和生产 OAuth 配置。
+- 当前开发环境没有配置 Git HTTPS/SSH 推送凭据；如在新环境推送，先由用户在终端、凭据助手或 SSH 中完成授权，不要把 token 或密码写入仓库或聊天记录。
 
 ## 已知限制
 
-- 离线构建使用 `SHIXIN_OFFLINE_DEVICE=1` 时会跳过 Android Lint Vital 检查。
+- `SHIXIN_OFFLINE_DEVICE=1` 会跳过 Android Lint Vital，仅用于开发测试，不用于正式发布。
 - Google 官方授权受 OAuth 测试用户范围限制；其他用户可使用应用专用密码（如账号支持）。
-- 已读和星标主要保存在本地。
+- IMAP 需要服务器支持 MOVE，归档和回收站需唯一确定目标文件夹；Gmail OAuth 使用 `gmail.modify`；暂不支持永久删除。
 - 桌面启动器可能缓存旧图标，覆盖安装后如未刷新，重启启动器或设备。
+- `release.sh` 和 `.last-release` 不代表当前新签名 Release 归档流程。
 
 ## 提交与发布
 
 ```bash
 git add -A
+git diff --cached --name-status   # 确认没有密钥、APK、工具链或真实数据
+git diff --cached --check
 git commit -m "描述本次修改"
-git tag -a vX.Y.Z-名称 -m "版本说明"
-git push origin main --follow-tags
+git push origin main
 ```
 
-APK 通过 GitHub Releases 发布：手机本地编译后，用临时分支推送 APK 与工作流，由工作流校验并创建 Release，随后删除临时分支。具体流程见仓库的发布历史。
+发布 GitHub Release 前，先递增版本号并完成构建、签名、Lint、离线回归和必要的 Android ART 冒烟验证。不要提交 `.signing/`、`output/`、`.tools/`、`local.properties`、`app/src/main/jniLibs/`、APK 或真实邮箱数据。未经用户明确要求，不创建新标签、不发布 Release、不上传 APK。

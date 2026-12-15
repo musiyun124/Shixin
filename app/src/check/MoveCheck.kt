@@ -1,0 +1,38 @@
+package app.shixin.mail
+
+fun main() {
+    fun folder(path:String, vararg attrs:String) = FolderEntry(path,attrs.toList())
+    val mapped=imapTargets(listOf(folder("Inbox"),folder("Trash"),folder("[Gmail]/垃圾箱","\\Trash"),
+        folder("归档"),folder("已发送","\\Sent"),folder("垃圾邮件","\\Junk"),folder("Work/Trash"),
+        folder("不可用","\\Noselect"),folder("项目/文档"),folder("计划\n外"),folder("[Gmail]/所有邮件","\\All")))
+    check(mapped.single{it.kind==MoveKind.TRASH}.id=="[Gmail]/垃圾箱")
+    check(mapped.single{it.kind==MoveKind.ARCHIVE}.id=="归档")
+    check(mapped.filter{it.kind==MoveKind.FOLDER}.map{it.id}==listOf("Work/Trash","项目/文档"))
+    check(imapTargets(listOf(folder("已删除"))).single().kind==MoveKind.TRASH)
+    check(imapTargets(listOf(folder("邮件归档","\\Archive"),folder("Archive"))).single().id=="邮件归档")
+    val target=MoveTarget(MoveKind.FOLDER,"Label_5","项目/文档")
+    check(googleChange(target)==GoogleChange(false,listOf("Label_5"),listOf("INBOX")))
+    check(googleChange(archiveTarget)==GoogleChange(false,emptyList(),listOf("INBOX")))
+    check(googleChange(trashTarget)==GoogleChange(true,emptyList(),emptyList()))
+    check(googleMoveConfirmed(archiveTarget, emptySet()))
+    check(!googleMoveConfirmed(archiveTarget,setOf("TRASH")))
+    check(googleMoveConfirmed(target,setOf("Label_5","STARRED")))
+    check(!googleMoveConfirmed(target,setOf("INBOX","Label_5")))
+    check(!googleMoveConfirmed(target,setOf("STARRED")))
+    check(googleMoveConfirmed(trashTarget,setOf("TRASH","UNREAD")))
+    check(!googleMoveConfirmed(trashTarget,emptySet()))
+    check(runCatching { googleChange(target.copy(id="INBOX")) }.isFailure)
+    val message=Letter(7,"sender","subject",1,false,false,slot=2)
+    val account=Account(2,"test@example.org",false,0,listOf(message),true)
+    checkMoveOwner(account,message,2,account.address,true)
+    check(runCatching { checkMoveOwner(account,message,3,account.address,true) }.isFailure)
+    check(runCatching { checkMoveOwner(account,message,2,"other@example.org",true) }.isFailure)
+    check(runCatching { checkMoveOwner(account,message,2,account.address,false) }.isFailure)
+    check(runCatching { checkMoveOwner(account,message.copy(uid=0),2,account.address,true) }.isFailure)
+    val events=mutableListOf<String>()
+    check(runCatching { moveAndCommit({error("offline")},{events.add("bad")}) }.isFailure && events.isEmpty())
+    moveAndCommit({events.add("server")},{events.add("local")})
+    check(events==listOf("server","local"))
+    check(runCatching { moveAndCommit({},{error("cache")}) }.exceptionOrNull() is MoveProblem)
+    println("Move checks passed: IMAP special folders, Gmail labels, account isolation and commit order")
+}

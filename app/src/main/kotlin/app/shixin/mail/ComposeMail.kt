@@ -23,7 +23,7 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-@Composable internal fun DraftList(vault:LocalVault,accounts:List<Account>,enabled:Boolean,edit:(EditDraft)->Unit) {
+@Composable internal fun DraftList(vault:LocalVault,accounts:List<Account>,enabled:Boolean,query:String="",edit:(EditDraft)->Unit) {
     var drafts by remember { mutableStateOf(emptyList<EditDraft>()) }
     var remove by remember { mutableStateOf<EditDraft?>(null) }
     var error by remember { mutableStateOf("") }
@@ -32,9 +32,15 @@ import kotlinx.coroutines.sync.withLock
         try { drafts=withContext(Dispatchers.IO){accounts.flatMap { vault.drafts(it) }} }
         catch(e:Exception){error="部分草稿暂时无法读取，请勿清除数据"}
     }
-    T("本地草稿 · ${drafts.size}",16,true)
+    val matches=remember(drafts,query){
+        val q=query.trim()
+        if(q.isEmpty())drafts else drafts.filter{item->
+            with(item.draft){ listOf(to,cc,bcc,subject,body).any{it.contains(q,true)} }
+        }
+    }
+    T("本地草稿 · ${matches.size}",16,true)
     if(error.isNotBlank())T(error,14,lines=3)
-    drafts.forEach { item ->
+    matches.forEach { item ->
         val d=item.draft
         Item(onClick = { edit(item) }, enabled = enabled,
             contentPadding = PaddingValues(horizontal = 4.dp, vertical = 6.dp),

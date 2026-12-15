@@ -20,7 +20,7 @@ internal class Accounts(private val ctx:Context){
     val skipped=if(info.optBoolean("oauth")) GoogleMail.authorized(ctx,acc.address).sync(cache,acc.address,limit,older,full,id,mark) else receive(cache,acc.address,secret.ifEmpty{info.getString("key")},limit,older,full,id,mark)
     if(skipped>0)"$name：$skipped 封正文暂不支持" else ""
    }catch(e:CancellationException){throw e}
-   catch(e:NeedsConsent){"Gmail：请在账户页重新授权"}
+   catch(e:NeedsConsent){"Gmail：请在「设置 → 我的邮箱」中重新授权"}
    catch(e:javax.mail.AuthenticationFailedException){if(name.equals("gmail.com",true))"Gmail：请检查应用专用密码和账户权限" else "$name：请检查 IMAP 和授权码"}
    catch(e:Exception){if(acc.oauth)"Gmail：请检查网络或重新授权" else "$name：收信失败，请检查网络和 IMAP 设置"}
   }}.awaitAll()}.filter{it.isNotEmpty()}.joinToString("；")

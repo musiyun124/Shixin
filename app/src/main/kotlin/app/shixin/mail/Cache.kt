@@ -20,6 +20,29 @@ internal class Cache(ctx:Context,val slot:Int){
  private fun decode(id:Long,x:ByteArray):String{val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,key,GCMParameterSpec(128,x,0,12));c.updateAAD(id.toString().toByteArray());return String(c.doFinal(x,12,x.size-12),Charsets.UTF_8)}
  fun info()=db.rawQuery("SELECT data FROM entries WHERE id=0",null).use{if(it.moveToFirst())JSONObject(decode(0,it.getBlob(0))) else JSONObject()}
  fun wipe(){db.execSQL("DELETE FROM entries")}
+ fun matches(mail:Letter):Boolean {
+  if(mail.slot!=slot || mail.uid<=0)return false
+  return db.rawQuery("SELECT data FROM entries WHERE id=?",arrayOf(mail.uid.toString())).use { cur ->
+   if(!cur.moveToFirst())return@use false
+   val o=JSONObject(decode(mail.uid,cur.getBlob(0)))
+   o.optString("mid")==mail.messageId && o.getLong("d")==mail.time && o.getString("f")==mail.from && o.getString("t")==mail.title
+  }
+ }
+ fun removeMoved(mail:Letter,source:JSONObject){
+  db.beginTransaction()
+  try {
+   val current=info();val id=mail.uid.toString()
+   check(current.getString("user")==source.getString("user") && current.optBoolean("oauth")==source.optBoolean("oauth") && matches(mail))
+   if(current.optBoolean("oauth")){
+    val ids=current.getJSONObject("ids")
+    check(ids.getString(id)==source.getJSONObject("ids").getString(id))
+    ids.remove(id)
+    put(0,current.toString())
+   }else check(current.getLong("v")==source.getLong("v"))
+   check(db.delete("entries","id=?",arrayOf(id))==1)
+   db.setTransactionSuccessful()
+  }finally{db.endTransaction()}
+ }
  fun save(x:Letter){put(x.uid,JSONObject().put("f",x.from).put("t",x.title).put("d",x.time).put("u",x.unread).put("s",x.star).put("b",x.body).put("html",x.html).put("reply",x.replyTo).put("mid",x.messageId).toString())}
  fun commit(meta:JSONObject,rows:List<Letter>,reset:Boolean){db.beginTransaction();try{if(reset)wipe();put(0,meta.toString());rows.forEach{save(it)};db.setTransactionSuccessful()}finally{db.endTransaction()}}
  fun list()=db.rawQuery("SELECT id,data FROM entries WHERE id>0 ORDER BY id DESC",null).use{cur->buildList{while(cur.moveToNext()){val id=cur.getLong(0);val o=JSONObject(decode(id,cur.getBlob(1)));add(Letter(id,o.getString("f"),o.getString("t"),o.getLong("d"),o.getBoolean("u"),o.getBoolean("s"),if(o.has("b"))o.getString("b") else null,html=if(o.has("html"))o.getString("html") else null,replyTo=o.optString("reply"),messageId=o.optString("mid")))}}}

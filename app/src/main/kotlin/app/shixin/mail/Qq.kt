@@ -15,7 +15,14 @@ private fun text(p:Part,depth:Int=0,root:Part=p):MailBody?{
  val raw=p.content as? String?:return null
  return parseBody(raw,p.isMimeType("text/html")){cid->inlinePart(root,cid)}
 }
-internal fun <R> withReadInbox(user:String,key:String,action:(IMAPFolder)->R):R {
+internal fun <R> withReadInbox(user:String,key:String,action:(IMAPFolder)->R):R = withInbox(user,key,Folder.READ_ONLY,action)
+internal fun <R> withWriteInbox(user:String,key:String,action:(IMAPFolder)->R):R = withInbox(user,key,Folder.READ_WRITE,action)
+internal fun <R> withInbox(user:String,key:String,mode:Int,action:(IMAPFolder)->R):R = withMailStore(user,key) { store ->
+ val f=store.getFolder("INBOX") as IMAPFolder
+ f.open(mode)
+ try { action(f) } finally { runCatching { f.close(false) } }
+}
+internal fun <R> withMailStore(user:String,key:String,action:(IMAPSSLStore)->R):R {
  val host=when(user.substringAfterLast("@").lowercase()){"qq.com"->"imap.qq.com";"163.com"->"imap.163.com";"gmail.com"->"imap.gmail.com";else->error("unsupported")}
  val props=Properties().apply{
   setProperty("mail.imaps.ssl.checkserveridentity","true")
@@ -29,36 +36,55 @@ internal fun <R> withReadInbox(user:String,key:String,action:(IMAPFolder)->R):R 
  try{
   store.connect(host,993,user,key)
   if(host=="imap.163.com" && store.hasCapability("ID"))store.id(mapOf("name" to "Shixin","version" to "0.6.0","vendor" to "Shixin","os" to "Android"))
-  val f=store.getFolder("INBOX") as IMAPFolder
-  f.open(Folder.READ_ONLY)
-  try { return action(f) } finally { runCatching { f.close(false) } }
+  return action(store)
  }finally{runCatching { store.close() }}
 }
 internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eager:Boolean,one:Long=0,mark:Boolean=false):Int =
- withReadInbox(user,key) { f ->
+ withInbox(user,key,if(one>0&&mark) Folder.READ_WRITE else Folder.READ_ONLY) { f ->
    val meta=db.info();val validity=f.uidValidity;require(validity>0)
    val reset=meta.optLong("v")!=validity||meta.optString("user")!=user
    val old=if(reset)emptyMap() else db.list().associateBy{it.uid}
    if(one>0){
     val row=old.getValue(one);val msg=f.getMessageByUID(one)?:error("missing")
-    val content=text(msg)?:return@withReadInbox 1
-    db.save(row.copy(body=content.plain,html=content.html,unread=row.unread&&!mark));return@withReadInbox 0
+    val content=text(msg)?:return@withInbox 1
+    if(mark)msg.setFlag(Flags.Flag.SEEN,true)
+    db.save(row.copy(body=content.plain,html=content.html,unread=row.unread&&!mark));return@withInbox 0
    }
-   val end=if(older&&!reset&&old.isNotEmpty())(f.getMessageByUID(old.keys.minOrNull()!!)?.messageNumber?:error("missing"))-1 else f.messageCount
-   require(end>=0)
-   val start=maxOf(1,end-limit+1)
-   val messages=if(end==0) emptyArray<Message>() else f.getMessages(start,end)
-   if(messages.isNotEmpty())f.fetch(messages,FetchProfile().apply{add(FetchProfile.Item.ENVELOPE);add(FetchProfile.Item.FLAGS);add(UIDFolder.FetchProfileItem.UID)})
+   // With no cached rows left after a move, load the newest page and reset its paging state.
+   val anchor=if(older)old.keys.minOrNull() else null
+   val (messages,start)=f.envelopePage(anchor,limit)
    var skipped=0
    val rows=messages.map{m->
     val id=f.getUID(m);require(id>0);val prior=old[id]
     val body=prior?.cached()?:if(eager)runCatching{text(m)}.getOrNull().also{if(it==null)skipped++} else null
-    Letter(id,m.from?.firstOrNull()?.let{(it as? javax.mail.internet.InternetAddress)?.toUnicodeString()?:it.toString()}?:"未知发件人",m.subject?:"无主题",m.sentDate?.time?:0,prior?.unread?:(!m.isSet(Flags.Flag.SEEN)),prior?.star?:m.isSet(Flags.Flag.FLAGGED),body?.plain,html=body?.html,replyTo=runCatching{(m.replyTo?.singleOrNull() as? javax.mail.internet.InternetAddress)?.address}.getOrNull().orEmpty(),messageId=(m as? com.sun.mail.imap.IMAPMessage)?.messageID.orEmpty())
+    Letter(id,m.from?.firstOrNull()?.let{(it as? javax.mail.internet.InternetAddress)?.toUnicodeString()?:it.toString()}?:"未知发件人",m.subject?:"无主题",m.sentDate?.time?:0,!m.isSet(Flags.Flag.SEEN),m.isSet(Flags.Flag.FLAGGED),body?.plain,html=body?.html,replyTo=runCatching{(m.replyTo?.singleOrNull() as? javax.mail.internet.InternetAddress)?.address}.getOrNull().orEmpty(),messageId=(m as? com.sun.mail.imap.IMAPMessage)?.messageID.orEmpty())
    }
    meta.put("user",user).put("key",key).put("v",validity)
-   if(!older||reset)meta.put("last",System.currentTimeMillis())
+   if(anchor==null)meta.put("last",System.currentTimeMillis())
    if(older||reset||old.isEmpty())meta.put("more",start>1)
    db.commit(meta,rows,reset);skipped
+}
+internal fun imapFolderBody(message:Message):MailBody? = text(message)
+internal fun IMAPFolder.envelopePage(anchor:Long?,limit:Int):Pair<Array<Message>,Int> {
+ val end=if(anchor==null)messageCount else beforeUid(anchor)
+ require(end>=0)
+ val start=maxOf(1,end-limit+1)
+ val messages=if(end==0) emptyArray<Message>() else getMessages(start,end)
+ if(messages.isNotEmpty())fetch(messages,FetchProfile().apply{add(FetchProfile.Item.ENVELOPE);add(FetchProfile.Item.FLAGS);add(UIDFolder.FetchProfileItem.UID)})
+ return messages to start
+}
+private fun IMAPFolder.beforeUid(anchor: Long): Int {
+    getMessageByUID(anchor)?.let { return it.messageNumber - 1 }
+    // The anchor may have been moved on another client. UIDs increase in message order.
+    var low = 0
+    var high = messageCount
+    while (low < high) {
+        val mid = low + (high - low + 1) / 2
+        val uid = getUID(getMessage(mid))
+        require(uid > 0)
+        if (uid < anchor) low = mid else high = mid - 1
+    }
+    return low
 }
 private fun inlinePart(part:Part,cid:String,level:Int=0):String?{
  if(level>8||cid.isBlank())return null

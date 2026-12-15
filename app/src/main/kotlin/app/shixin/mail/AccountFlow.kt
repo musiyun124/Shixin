@@ -1,5 +1,46 @@
 package app.shixin.mail
 
+internal enum class SettingsPage(val title:String?) { ROOT(null), MAILBOXES("我的邮箱"), TRANSLATION("邮件翻译") }
+
+internal const val ALL_MAILBOXES = "所有邮箱"
+internal fun mailboxScopeName(accounts: List<Account>, slot: Int): String =
+    if (slot < 0) ALL_MAILBOXES else accounts.firstOrNull { it.slot == slot }?.address ?: ALL_MAILBOXES
+
+// The pill keeps the domain recognizable without stretching the header. Menus
+// and accessibility descriptions still use the complete address.
+internal fun compactMailboxLabel(address: String, limit: Int = 18): String {
+    require(limit >= 8)
+    val value = address.trim()
+    if (value.length <= limit) return value
+    val at = value.lastIndexOf('@')
+    if (at <= 0) return value.take(limit - 1) + "…"
+    val domain = value.substring(at)
+    val local = limit - domain.length - 1
+    return if (local >= 3) value.take(local) + "…" + domain else value.take(limit - 1) + "…"
+}
+
+internal fun mailboxScopeLabel(accounts: List<Account>, slot: Int): String =
+    if (slot < 0) ALL_MAILBOXES else accounts.firstOrNull { it.slot == slot }?.let {
+        compactMailboxLabel(it.address, 16)
+    } ?: ALL_MAILBOXES
+
+// With a single mailbox there is nothing to switch. With several, the first
+// filter slot identifies the current scope and opens the mailbox menu.
+internal fun scopeTabLabel(accounts: List<Account>, slot: Int): String =
+    if (accounts.size < 2) "全部" else mailboxScopeLabel(accounts, slot)
+
+internal fun validMailboxScope(accounts: List<Account>, slot: Int): Int =
+    if (slot < 0 || accounts.any { it.slot == slot }) slot else -1
+
+// "-1" is all mailboxes. A single account needs no switch. Keep the current
+// scope visible directly below the all-mailboxes entry so switching is simple.
+internal fun mailboxScopeChoices(accounts: List<Account>, selectedSlot: Int): List<Int> {
+    if (accounts.size < 2) return emptyList()
+    val active = validMailboxScope(accounts, selectedSlot)
+    val slots = accounts.map { it.slot }.filter { it != active }
+    return if (active < 0) listOf(-1) + slots else listOf(-1, active) + slots
+}
+
 internal val Account.updateLabel: String get() = when {
     oauth -> "重新授权"
     address.endsWith("@gmail.com", true) -> "更新应用密码"

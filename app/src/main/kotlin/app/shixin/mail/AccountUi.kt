@@ -59,16 +59,6 @@ private enum class MailboxAction { Update, Remove }
     var removing by remember { mutableStateOf<Account?>(null) }
     if (accounts.isNotEmpty()) {
         Group {
-            Item(modifier = Modifier.semantics { selected = selectedSlot < 0 }, enabled = enabled,
-                onClick = { openInbox(-1) }, trailing = {
-                    Text(text = "${accounts.size} 个邮箱", kind = CouiTextKind.ItemValue, color = palette.summary)
-                    PreferenceArrow()
-                }) {
-                Text(text = "统一收件箱", kind = CouiTextKind.ItemTitle,
-                    color = if (selectedSlot < 0) colors.accentOnSurface else palette.title)
-            }
-        }
-        Group(title = "我的邮箱") {
             accounts.forEachIndexed { index, account ->
                 key(account.slot, account.address) {
                     if (index > 0) Divider()
@@ -95,7 +85,7 @@ private enum class MailboxAction { Update, Remove }
             }
         }
     }
-    Group(footer = if (accounts.isEmpty()) "支持 QQ 邮箱、网易 163 和 Gmail。" else null) {
+    Group {
         Item(enabled = enabled, onClick = add, icon = {
             Icon(Modifier.size(24.dp), imageVector = remember { composeIcon() },
                 contentDescription = null, tint = palette.title)
@@ -133,11 +123,7 @@ private enum class MailboxAction { Update, Remove }
         }
     }
     MailForm(title = if (target.isNew) "使用授权码或应用密码" else null,
-        footer = when {
-            gmail -> "请使用 Google 的 16 位应用专用密码。"
-            target.isNew -> "QQ 和网易 163 邮箱请使用 IMAP 授权码。"
-            else -> null
-        }) {
+        footer = if (gmail) "请使用 Google 的 16 位应用专用密码。" else null) {
         if (target.isNew) {
             Field("邮箱地址", address, !busy, keyboard = KeyboardType.Email) { address = it; code = "" }
         } else {

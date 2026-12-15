@@ -12,7 +12,7 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
 internal fun googleRequest(address:String?=null,send:Boolean=false):AuthorizationRequest {
- val scopes=mutableListOf(Scope("https://www.googleapis.com/auth/gmail.readonly"))
+ val scopes=mutableListOf(Scope("https://www.googleapis.com/auth/gmail.modify"))
  if(send)scopes.add(Scope("https://www.googleapis.com/auth/gmail.send"))
  val builder=AuthorizationRequest.builder().setRequestedScopes(scopes)
  if(address!=null)builder.setAccount(android.accounts.Account(address,"com.google"))
@@ -27,16 +27,24 @@ internal class GoogleMail(private val bearer:String){
    return GoogleMail(result.accessToken?:throw NeedsConsent())
   }
  }
- private fun get(path:String, maxBytes:Int = 4 * 1024 * 1024):JSONObject{
+ private fun get(path:String, maxBytes:Int = 4 * 1024 * 1024) = request(path,maxBytes,null)
+ private fun request(path:String,maxBytes:Int,postBody:ByteArray?):JSONObject{
   val c=URL("https://gmail.googleapis.com/gmail/v1/users/me/$path").openConnection() as HttpsURLConnection
   try{
    c.instanceFollowRedirects=false;c.useCaches=false;c.connectTimeout=12000;c.readTimeout=20000
    c.setRequestProperty("Authorization","Bearer $bearer")
-   if(c.responseCode in listOf(401,403))throw NeedsConsent()
-   check(c.responseCode==200)
+   if(postBody!=null){
+    c.requestMethod="POST";c.doOutput=true
+    c.setFixedLengthStreamingMode(postBody.size)
+    if(postBody.isNotEmpty())c.setRequestProperty("Content-Type","application/json; charset=utf-8")
+    c.outputStream.use{it.write(postBody)}
+   }
+   val status=c.responseCode
+   if(status==401 || status==403)throw NeedsConsent()
+   check(status==200)
    if (c.contentLengthLong > maxBytes) throw FileLimit()
    val json=c.inputStream.use { it.readCapped(maxBytes) }
-   return JSONObject(String(json, Charsets.UTF_8))
+   return JSONObject(String(json, Charsets.UTF_8)).also{check(!it.has("error"))}
   }finally{c.disconnect()}
  }
  fun address()=get("profile").getString("emailAddress").also{require(it.contains('@'))}
@@ -74,11 +82,112 @@ internal class GoogleMail(private val bearer:String){
   }
   return decodeGoogleFile(data,file.size,max)
  }
+ fun destinations():List<MoveTarget> {
+  val labels=get("labels?fields=labels(id,name,type)").getJSONArray("labels")
+  return buildList {
+   for(i in 0 until labels.length()){
+    val label=labels.getJSONObject(i)
+    if(label.opt("type")!="user")continue
+    val id=label.opt("id") as? String ?: continue
+    val name=label.opt("name") as? String ?: continue
+    if(id.isNotBlank() && name.isNotBlank())add(MoveTarget(MoveKind.FOLDER,id,name))
+   }
+  }
+ }
+ private fun messagePath(gid:String):String {
+  require(gid.isNotBlank() && gid!="." && gid!="..")
+  return "messages/${Uri.encode(gid)}"
+ }
+ private fun messageLabels(msg:JSONObject,gid:String):Set<String>? {
+  check(msg.opt("id")==gid)
+  if(!msg.has("labelIds"))return null
+  val ids=msg.getJSONArray("labelIds")
+  return buildSet {
+   for(i in 0 until ids.length()){
+    val id=ids.get(i)
+    check(id is String && id.isNotBlank())
+    add(id)
+   }
+  }
+ }
+ private fun inFolder(flags:Set<String>,label:String) = label in flags &&
+  (label=="TRASH" || label=="SPAM" || ("TRASH" !in flags && "SPAM" !in flags))
+
+ fun folderHeaders(label:String,slot:Int,limit:Int,token:String?):Pair<List<Pair<String,Letter>>,String?> {
+  val include=if(label=="TRASH" || label=="SPAM")"&includeSpamTrash=true" else ""
+  val pageToken=token?.let{"&pageToken=${Uri.encode(it)}"}.orEmpty()
+  val page=get("messages?labelIds=${Uri.encode(label)}&maxResults=$limit$include$pageToken")
+  val refs=page.optJSONArray("messages")?:org.json.JSONArray()
+  val outgoing=label=="SENT" || label=="DRAFT"
+  val addresses=if(outgoing)listOf("To","Cc","Bcc") else listOf("From")
+  val fields=(addresses+listOf("Subject","Message-ID")).joinToString(""){"&metadataHeaders=$it"}
+  val rows=(0 until refs.length()).mapNotNull { i ->
+   val gid=refs.getJSONObject(i).getString("id")
+   val msg=get("${messagePath(gid)}?format=metadata$fields&fields=id,labelIds,internalDate,payload(headers)")
+   val flags=messageLabels(msg,gid).orEmpty()
+   if(!inFolder(flags,label))return@mapNotNull null
+   val headers=msg.optJSONObject("payload")?.optJSONArray("headers")?:org.json.JSONArray()
+   val h=(0 until headers.length()).map{headers.getJSONObject(it)}.associate{it.optString("name").lowercase() to it.optString("value")}
+   val display=addresses.firstNotNullOfOrNull{h[it.lowercase()]?.takeIf(String::isNotBlank)}
+   // The server ID lives in FolderMessage.ref. Never allocate an INBOX mapping for a label view.
+   gid to Letter(0L,display?.let(::decodedHeader)?:if(outgoing)"未填写收件人" else "未知发件人",
+    h["subject"]?.let(::decodedHeader)?.ifBlank{null}?:"无主题",msg.optLong("internalDate"),
+    "UNREAD" in flags,"STARRED" in flags,slot=slot,messageId=h["message-id"].orEmpty())
+  }
+  return rows to page.optString("nextPageToken").takeIf{it.isNotBlank() && it!=token}
+ }
+
+ fun folderBody(gid:String,label:String):MailBody? {
+  val msg=try { get("${messagePath(gid)}?format=full&fields=id,labelIds,payload") } catch (_:FileLimit){return null}
+  if(!inFolder(messageLabels(msg,gid).orEmpty(),label))throw MoveProblem("邮件已不在此文件夹，请刷新后重试")
+  return body(msg.getJSONObject("payload"),gid)
+ }
+ private fun currentLabels(gid:String):Set<String> {
+  val msg=get("${messagePath(gid)}?format=minimal",256*1024)
+  messageLabels(msg,gid)?.let{return it}
+  // Gmail may omit an empty label list after archiving the last label.
+  check(!(msg.opt("threadId") as? String).isNullOrBlank())
+  return emptySet()
+ }
+ private fun changeLabels(gid:String,change:GoogleChange):Set<String> {
+  val path=messagePath(gid)
+  val action=if(change.trash)"trash" else "modify"
+  val body=if(change.trash)ByteArray(0) else JSONObject()
+   .put("addLabelIds",org.json.JSONArray(change.add))
+   .put("removeLabelIds",org.json.JSONArray(change.remove))
+   .toString().toByteArray(Charsets.UTF_8)
+  val msg=request("$path/$action?fields=id,labelIds",256*1024,body)
+  return messageLabels(msg,gid) ?: currentLabels(gid)
+ }
+ fun move(gid:String,target:MoveTarget) {
+  if(target.kind==MoveKind.FOLDER && target !in destinations())
+   throw MoveProblem("Gmail 标签已更改或不存在，请重新选择")
+  val change=googleChange(target)
+  val before=currentLabels(gid)
+  if("INBOX" !in before || "TRASH" in before || "SPAM" in before)
+   throw MoveProblem("邮件已不在收件箱，请刷新后重试")
+  if(!googleMoveConfirmed(target,changeLabels(gid,change)))
+   throw MoveProblem("未能确认 Gmail 移动结果，请刷新收件箱核对")
+ }
+ fun setFlags(gid:String,unread:Boolean?,star:Boolean?) {
+  if(unread==null && star==null)return
+  val add=mutableListOf<String>();val remove=mutableListOf<String>()
+  if(unread!=null)(if(unread)add else remove).add("UNREAD")
+  if(star!=null)(if(star)add else remove).add("STARRED")
+  val labels=changeLabels(gid,GoogleChange(false,add,remove))
+  check(labels.containsAll(add) && remove.none{it in labels})
+ }
  fun sync(cache:Cache,addr:String,limit:Int,older:Boolean,eager:Boolean,one:Long,mark:Boolean):Int{
   if(!address().equals(addr,true))throw NeedsConsent()
   val meta=cache.info();require(meta.optString("user",addr)==addr && !meta.has("key"))
   val ids=meta.optJSONObject("ids")?:JSONObject();val old=cache.list().associateBy{it.uid}
-  if(one>0){val x=old.getValue(one);val s=read(ids.getString(one.toString()))?:return 1;cache.save(x.copy(body=s.plain,html=s.html,unread=x.unread&&!mark));return 0}
+  if(one>0){
+   val x=old.getValue(one);val gid=ids.getString(one.toString())
+   val s=read(gid)?:return 1
+   if(mark)setFlags(gid,unread=false,star=null)
+   cache.save(x.copy(body=s.plain,html=s.html,unread=x.unread&&!mark))
+   return 0
+  }
   val next=if(older)"&pageToken="+Uri.encode(meta.getString("next")) else ""
   val page=get("messages?labelIds=INBOX&maxResults=$limit$next")
   val refs=page.optJSONArray("messages")?:org.json.JSONArray()
@@ -90,9 +199,9 @@ internal class GoogleMail(private val bearer:String){
    val prior=old[uid];val msg=get("messages/${Uri.encode(gid)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Reply-To&metadataHeaders=Message-ID")
    val headers=msg.optJSONObject("payload")?.optJSONArray("headers")?:org.json.JSONArray()
    val h=(0 until headers.length()).map{headers.getJSONObject(it)}.associate{it.optString("name").lowercase() to it.optString("value")}
-   val labels=msg.optJSONArray("labelIds")?:org.json.JSONArray();val flags=(0 until labels.length()).map{labels.getString(it)}
+   val flags=messageLabels(msg,gid).orEmpty()
    val text=prior?.cached()?:if(eager)read(gid).also{if(it==null)skipped++} else null
-   Letter(uid,h["from"]?:"未知发件人",h["subject"]?:"无主题",msg.optLong("internalDate"),prior?.unread?:("UNREAD" in flags),prior?.star?:("STARRED" in flags),text?.plain,html=text?.html,replyTo=h["reply-to"].orEmpty(),messageId=h["message-id"].orEmpty())
+   Letter(uid,h["from"]?:"未知发件人",h["subject"]?:"无主题",msg.optLong("internalDate"),"UNREAD" in flags,"STARRED" in flags,text?.plain,html=text?.html,replyTo=h["reply-to"].orEmpty(),messageId=h["message-id"].orEmpty())
   }
   if(!older)meta.put("last",System.currentTimeMillis())
   if(older||!meta.has("next")||!meta.optBoolean("paged"))meta.put("next",page.optString("nextPageToken")).put("more",page.has("nextPageToken"))

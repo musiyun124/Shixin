@@ -26,12 +26,18 @@ cp="$cp:$libs/gson-2.13.1.jar"
 sed '/^internal fun respond(/,$d' "$d/Delivery.kt" > "$tmp/LocalDraft.kt"
 rustc --crate-type lib -C panic=abort -O --emit=obj core/src/lib.rs -o "$tmp/core.o"
 ld.lld -shared -z defs -z max-page-size=16384 -soname libshixin.so "$tmp/core.o" -o "$tmp/libshixin.so"
-sources=("$d/InboxText.kt" "$d/InboxRows.kt" app/src/check/InboxRowsCheck.kt
+sources=("$d/MailContacts.kt" app/src/check/ContactsCheck.kt "$d/MailTabs.kt" app/src/check/MailTabsCheck.kt "$d/InboxSelection.kt" app/src/check/SelectionCheck.kt "$d/MovePlan.kt" app/src/check/MoveCheck.kt "$d/FlowMail.kt" "$d/MailLayout.kt" "$d/MailImages.kt" "$d/MailBody.kt" app/src/check/MailLayoutCheck.kt
+         "$d/InboxText.kt" "$d/InboxRows.kt" app/src/check/InboxRowsCheck.kt
          "$d/AccountFlow.kt" app/src/check/AccountFlowCheck.kt "$d/Outbox.kt" "$d/AttachmentData.kt" "$d/GoogleFileData.kt"
          "$tmp/Models.kt" "$tmp/DraftParts.kt" "$tmp/LocalDraft.kt"
          app/src/check/{TestVault,JsonAdapter,FileFlowCheck,OutboxCheck,AttachmentCheck}.kt)
 if [[ -e app/src/check/TranslationCheck.kt ]]; then sources+=("$d/TextPlan.kt" app/src/check/TranslationCheck.kt); fi
 java -Xmx420m -cp "$libs/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -classpath "$cp" -d "$tmp/test.jar" "${sources[@]}"
+java -cp "$tmp/test.jar:$cp" app.shixin.mail.ContactsCheckKt
+java -cp "$tmp/test.jar:$cp" app.shixin.mail.MailTabsCheckKt
+java -cp "$tmp/test.jar:$cp" app.shixin.mail.SelectionCheckKt
+java -cp "$tmp/test.jar:$cp" app.shixin.mail.MoveCheckKt
+java -cp "$tmp/test.jar:$cp" app.shixin.mail.MailLayoutCheckKt
 java -cp "$tmp/test.jar:$cp" app.shixin.mail.InboxRowsCheckKt
 java -cp "$tmp/test.jar:$cp" app.shixin.mail.AccountFlowCheckKt
 java -cp "$tmp/test.jar:$cp" app.shixin.mail.OutboxCheckKt

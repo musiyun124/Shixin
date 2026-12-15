@@ -15,17 +15,21 @@ import androidx.compose.ui.unit.dp
  val policy=remember(html){app.getSharedPreferences("sample",0).getInt("remoteImages",2)}
  var remote by remember(html){mutableStateOf(policy==2 || (policy==1 && runCatching{val cm=requireNotNull(app.getSystemService(android.net.ConnectivityManager::class.java));cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true}.getOrDefault(false)))}
  var loading by remember(html){mutableStateOf(true)}
- val result by key(html){produceState<Pair<String,Int>?>(null,html,remote){
+ val result by key(html){produceState<RenderedMail?>(null,html,remote){
   loading=true
   try{
    value=pictures(html,false)
-   if(remote && (value?.second?:0)>0)value=pictures(html,true)
+   if(remote && (value?.missing?:0)>0)value=pictures(html,true)
   }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){if(value==null)fallback()}finally{loading=false}
  }}
  if(policy!=3 && html.contains("data-sx=\"https",true) && !remote)Action("加载本封图片"){remote=true}
  if(loading && result==null)T("正在排版…",13)
- val content=result?.first?:return
- key(content,size){
+ val rendered=result?:return
+ val content=rendered.content
+ BoxWithConstraints(Modifier.fillMaxWidth()) {
+ val layout=artworkStyle(rendered.designWidth,maxWidth.value)
+ val container=if(layout.isEmpty())"sx-flow" else "sx-art"
+ key(content,size,layout){
  val context = LocalContext.current
  var pendingLink by remember { mutableStateOf<Uri?>(null) }
  pendingLink?.let { link ->
@@ -58,10 +62,11 @@ import androidx.compose.ui.unit.dp
      };return true
     }
    }
-   val page="""<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src data:;style-src 'unsafe-inline';base-uri 'none';form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${mobileStyle(size)}</style><body>${content}</body>"""
+   val page="""<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src data:;style-src 'unsafe-inline';base-uri 'none';form-action 'none'"><meta name="viewport" content="width=device-width,initial-scale=1"><style>${mobileStyle(size)}</style><body><div id="$container" style="position:relative;isolation:isolate;${layout}">${content}</div></body>"""
    loadDataWithBaseURL("https://mail.invalid/",page,"text/html","UTF-8",null)
   }
  },onRelease={it.destroy()},update={})}
+ }
 }
 
 private fun mobileStyle(size:Int)="""
@@ -73,5 +78,5 @@ h1,h2,h3{line-height:1.35;text-wrap:balance}
 a{color:#0868cb}
 a[style*='padding' i],a[style*='background' i],a[style*='border-radius' i],a:has(>span[style*='padding' i]){display:inline-block!important;vertical-align:middle;white-space:normal}
 a>span[style*='padding' i]{display:inline-block!important}
+$FLOW_STYLE
 """
-

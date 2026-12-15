@@ -1,9 +1,13 @@
 package app.shixin.mail
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -52,8 +56,49 @@ import kotlin.math.roundToInt
     ) { Text(text = title, kind = CouiTextKind.ItemTitle, color = palette.title) }
 }
 
+internal enum class BodySize(val label: String, val sp: Int) {
+    SMALL("较小", 15), STANDARD("标准", 17), LARGE("较大", 20);
+
+    companion object {
+        fun fromSp(value: Int) = entries.firstOrNull { it.sp == value } ?: STANDARD
+    }
+}
+
+internal const val BODY_SAMPLE = "见字如面，展信安好。\nHope this email finds you well."
+
+// Account for wrapping at the actual width and system font scale. Only place the active text.
+internal fun previewMeasurePolicy(current: BodySize) = MeasurePolicy { texts, constraints ->
+    val samples = texts.map { it.measure(constraints) }
+    val height = samples.maxOf { it.height }
+    val active = samples[current.ordinal]
+    layout(samples.maxOf { it.width }, height) {
+        active.placeRelative(0, (height - active.height) / 2)
+    }
+}
+
+@Composable internal fun BodySizePreference(size: Int, change: (Int) -> Unit) {
+    val current = BodySize.fromSp(size)
+    val labels = remember { BodySize.entries.map { it.label } }
+    val tint = colors.accentOnSurface.copy(alpha = if (CouiTheme.isDark) .13f else .065f)
+    Group(title = "正文字号") {
+        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Layout(
+                modifier = Modifier.fillMaxWidth().background(tint, RoundedCornerShape(14.dp))
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                content = {
+                    BodySize.entries.forEach { option ->
+                        T(BODY_SAMPLE, option.sp, m = Modifier.fillMaxWidth(), lines = Int.MAX_VALUE)
+                    }
+                },
+                measurePolicy = remember(current) { previewMeasurePolicy(current) }
+            )
+            MailSegments(labels, current.ordinal) { index -> change(BodySize.entries[index].sp) }
+        }
+    }
+}
+
 @Composable internal fun PageLimit(limit: Int, enabled: Boolean, commit: (Int) -> Unit) {
-    val title = "每个账户每页收取"
+    val title = "每个账户单次收取数量"
     var position by remember(limit) { mutableFloatStateOf(limit.toFloat()) }
     val palette = CouiPageDefaults.themeColors()
     Column(Modifier.fillMaxWidth()) {
@@ -81,6 +126,43 @@ private fun outline(name: String, path: String, width: Float = 24f, stroke: Floa
         strokeLineWidth = stroke, strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round
     ).build()
 private val backIcon = outline("back", "M22 12H2 M10 4L2 12L10 20")
+internal val detailChevron = outline("details", "M5 9L12 16L19 9", stroke = 2.4f)
+
+@Composable internal fun ReaderDetailsToggle(expanded: Boolean, onClick: () -> Unit) {
+    val accent = colors.accentOnSurface
+    val source = remember { MutableInteractionSource() }
+    Box(Modifier.padding(start = 6.dp).heightIn(min = 48.dp)
+        .clickable(source, null, true, role = Role.Button, onClick = onClick),
+        contentAlignment = Alignment.Center) {
+        Row(Modifier.background(accent.copy(alpha = .09f), androidx.compose.foundation.shape.RoundedCornerShape(50))
+            .couiButtonFeedback(CouiTheme.isDark, source, true, list = true)
+            .padding(horizontal = 11.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+            T(if (expanded) "收起" else "详情", 13, true, accent)
+            Icon(imageVector = detailChevron, contentDescription = null, tint = accent,
+                modifier = Modifier.size(14.dp).graphicsLayer { rotationZ = if (expanded) 180f else 0f })
+        }
+    }
+}
+
+@Composable internal fun ReaderAddresses(from: String, account: String) {
+    val sender = remember(from) {
+        runCatching { javax.mail.internet.InternetAddress.parse(from, true).single().address }
+            .getOrNull()?.takeIf { it.contains('@') } ?: from
+    }
+    Column(Modifier.fillMaxWidth().background(colors.card, androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
+        .padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        for ((label, value) in listOf("发件人" to sender, "收件账户" to account)) {
+            Row(Modifier.fillMaxWidth()) {
+                T(label, 13, c = colors.onSurfaceVariant, m = Modifier.widthIn(min = 72.dp), lines = 2)
+                androidx.compose.foundation.text.selection.SelectionContainer(Modifier.weight(1f)) {
+                    T(value, 13, lines = Int.MAX_VALUE)
+                }
+            }
+        }
+    }
+}
+
 private val nextIcon = outline("next", "M5 6L11 12L5 18", 12f)
 private val popupIcon = outline("options", "M3 10L7.5 5.5L12 10 M3 14L7.5 18.5L12 14", 14f, 1.3f)
 
@@ -106,7 +188,7 @@ private val popupIcon = outline("options", "M3 10L7.5 5.5L12 10 M3 14L7.5 18.5L1
                     modifier = Modifier.widthIn(max = 162.dp).padding(start = 16.dp), maxLines = 2,
                     overflow = TextOverflow.Ellipsis)
                 PreferenceArrow(popup = true)
-            }) { Text(text = "远程图片", kind = CouiTextKind.ItemTitle, color = palette.title) }
+            }) { Text(text = "加载远程图片", kind = CouiTextKind.ItemTitle, color = palette.title, maxLines = 2) }
         Menu(expanded = expanded, anchor = anchor, onDismissRequest = { expanded = false },
             items = remember(selection) { options.mapIndexed { i, label ->
                 CouiMenuItem(i, label, selected = i == selection)

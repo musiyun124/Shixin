@@ -7,6 +7,7 @@ import com.itos.coui.navigation.CouiNavigationBarAction
 import com.itos.coui.navigation.CouiNavigationBarDefaults
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.ensureActive
 import androidx.compose.ui.graphics.vector.*
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -31,11 +32,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import com.itos.coui.theme.CouiTheme
-import com.itos.coui.backdrop.couiBackdrop
-import com.itos.coui.backdrop.rememberCouiBackdrop
-import com.itos.coui.chip.ChipTabRow
-import com.itos.coui.chip.CouiChipTabItem
-
 internal val colors @Composable get()=CouiTheme.colorScheme
 @Composable internal fun T(s:String,n:Int=15,b:Boolean=false,c:Color=colors.onSurface,m:Modifier=Modifier,lines:Int=1){
  BasicText(s,m,style=TextStyle(color=c,fontSize=n.sp,lineHeight=(n*1.42).sp,fontWeight=if(b) FontWeight.SemiBold else FontWeight.Normal),maxLines=lines,overflow=TextOverflow.Ellipsis)
@@ -56,29 +52,33 @@ class MainActivity: ComponentActivity(){
   setContent { MailWindow {
    val a=colors.accentOnSurface;val muted=colors.onSurfaceVariant
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-   var page by remember{mutableIntStateOf(0)};var filter by remember{mutableIntStateOf(0)}
+   var page by remember{mutableIntStateOf(0)};var filter by remember{mutableStateOf(MailTab.ALL)}
+   var settings by remember{mutableStateOf(SettingsPage.ROOT)}
+   var contactQuery by remember(page){mutableStateOf("")}
+   val contactList=androidx.compose.foundation.lazy.rememberLazyListState()
    var open by remember{mutableLongStateOf(0L)}
    var snapshot by remember { mutableStateOf(InboxSnapshot(emptyList())) }
    val accounts = snapshot.accounts
    var selected by remember{mutableIntStateOf(-1)}
+   val scopeSlot=remember(snapshot, selected) { validMailboxScope(accounts, selected) }
    var accountForm by remember { mutableStateOf<AccountFormTarget?>(null) }
-   val visible = remember(snapshot, selected) { accounts.filter { selected < 0 || it.slot == selected } }
-   val inboxRows = remember(snapshot, selected) { snapshot.rowsFor(selected) }
-   val rows = remember(snapshot, selected) { inboxRows.map { it.mail } }
-   val unreadCount = remember(snapshot, selected) { rows.count { it.unread } }
+   val visible = remember(snapshot, scopeSlot) { accounts.filter { scopeSlot < 0 || it.slot == scopeSlot } }
+   val inboxRows = remember(snapshot, scopeSlot) { snapshot.rowsFor(scopeSlot) }
+   val rows = remember(snapshot, scopeSlot) { inboxRows.map { it.mail } }
+   val unreadCount = remember(snapshot, scopeSlot) { rows.count { it.unread } }
    val user=visible.firstOrNull()?.address.orEmpty()
    val more=visible.any{it.more};val last=visible.minOfOrNull{it.last}?:0L
-   fun choose(slot:Int){selected=slot;page=0;filter=0;accountForm=null}
+   fun choose(slot:Int){selected=slot;page=0;settings=SettingsPage.ROOT;filter=MailTab.ALL;accountForm=null}
    var busy by remember{mutableStateOf(true)};var note by remember{mutableStateOf("读取本地缓存…")}
    var eager by remember{mutableStateOf(prefs.getBoolean("eager",false))}
    var count by remember { mutableIntStateOf(pageSize(prefs.getInt("count", 50))) }
    var preview by remember{mutableStateOf(prefs.getBoolean("preview",true))}
    var auto by remember{mutableStateOf(prefs.getBoolean("autoRead",true))}
-   var size by remember{mutableIntStateOf(prefs.getInt("textSize",17))}
+   var size by remember{mutableIntStateOf(BodySize.fromSp(prefs.getInt("textSize",BodySize.STANDARD.sp)).sp)}
    var search by remember{mutableStateOf("")}
    val scope=rememberCoroutineScope();val list=androidx.compose.foundation.lazy.rememberLazyListState()
-   val pages=listOf("收件箱","文件夹","账户","设置")
-   val active = remember(snapshot, selected, open) {
+   val pages=listOf("收件箱","联系人","设置")
+   val active = remember(snapshot, scopeSlot, open) {
        if (open == 0L) null else rows.firstOrNull { it.identity == open }
    }
    fun job(message:String,done:(String)->Unit={},action:suspend ()->String){
@@ -91,7 +91,10 @@ class MainActivity: ComponentActivity(){
      snapshot = result.second
      note = result.first
      done(result.first)
-    }catch(e:javax.mail.AuthenticationFailedException){note="登录失败，请在账户页更新授权码"}
+    }catch(e:kotlinx.coroutines.CancellationException){throw e}
+    catch(e:MoveProblem){note=e.hint}
+    catch(e:NeedsConsent){note="Gmail 写入权限不足，请在「设置 → 我的邮箱」中重新授权"}
+    catch(e:javax.mail.AuthenticationFailedException){note="登录失败，请在「设置 → 我的邮箱」中更新授权码"}
     catch(e:Exception){note="操作失败，请检查网络、授权码或缓存后重试"}finally{busy=false}}
    }
    LaunchedEffect(Unit){busy=false;job("读取缓存…"){""}}
@@ -110,7 +113,7 @@ class MainActivity: ComponentActivity(){
        val slot=existing?.slot?:(0..all.size).first{i->all.none{it.slot==i}}
        api.sync(stores.db(slot),addr,limit,false,full,0,false);""
       }
-     }catch(e:NeedsConsent){"请确认 Gmail 只读授权及测试用户"}catch(e:Exception){"Gmail 读取失败，请检查网络和授权"}
+     }catch(e:NeedsConsent){"请确认 Gmail 读写授权及测试用户"}catch(e:Exception){"Gmail 读取失败，请检查网络和授权"}
     }
    }
    val google=remember{com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(this@MainActivity)}
@@ -139,7 +142,7 @@ class MainActivity: ComponentActivity(){
     }
     val target = visit.resolve(accounts,address)
     if (target == null) {
-        note=if(visit.isNew) "邮箱已添加，请从账户右侧的菜单更新授权" else "账户已变化，请返回重新选择"
+        note=if(visit.isNew) "邮箱已添加，请从「我的邮箱」中更新授权" else "账户已变化，请返回重新选择"
         return
     }
     if (gmail && secret.length != 16) { note="请使用 Google 的 16 位应用专用密码";return }
@@ -147,7 +150,7 @@ class MainActivity: ComponentActivity(){
     job("正在验证邮箱…", done = { result ->
         if(accountForm === visit && (result.isEmpty() || result.startsWith("已保存邮箱，"))) {
             accountForm=null
-            if(visit.isNew){choose(-1);search=""}
+            if(visit.isNew){selected=-1;search=""}
         }
     }) {
         val current=stores.load()
@@ -169,9 +172,14 @@ class MainActivity: ComponentActivity(){
     loadingOlder=older
     job(if(id>0)"下载正文…" else "正在收信…"){stores.fetch(targets,"",limit,older,full,id,mark)}
    }
-   fun update(x:Letter){job("保存中…"){stores.db(x.slot).save(x);""}}
+   fun update(x:Letter){job("同步邮件状态…"){
+    val account=accounts.firstOrNull{it.slot==x.slot}?:error("账户不存在")
+    val original=account.messages.single { it.uid==x.uid }
+    setServerFlags(applicationContext,stores.db(x.slot),account,original,x.unread,x.star)
+    stores.db(x.slot).save(x);""
+   }}
    var editor by remember { mutableStateOf<EditDraft?>(null) }
-   var chooseSender by remember { mutableStateOf(false) }
+   var pendingRecipient by remember { mutableStateOf<String?>(null) }
    val draft=editor
    if(draft!=null){
        Box(Modifier.fillMaxSize().background(colors.background)){
@@ -179,52 +187,136 @@ class MainActivity: ComponentActivity(){
        }
        return@MailWindow
    }
-   MailChoices(chooseSender, "选择发件邮箱", accounts.map { it.address }, null, { chooseSender=false }) { index ->
-       if(!busy) accounts.getOrNull(index)?.let { editor=EditDraft(it,Draft()) }
+   val recipient=pendingRecipient
+   MailChoices(recipient!=null, "选择发件邮箱", accounts.map { it.address }, null, { pendingRecipient=null }) { index ->
+       if(!busy && recipient!=null) accounts.getOrNull(index)?.let { editor=EditDraft(it,Draft(to=recipient)) }
    }
+   val feed=rememberFolderFeed(stores,visible,filter,count,page==0 && !busy)
+   val folderItem=feed.current
+   val folderResults=remember(feed.pages,search){folderResults(feed.pages.values,search)}
+   BackHandler(folderItem!=null){feed.current=null}
    BackHandler(open!=0L||page!=0){if(open!=0L)open=0 else page=0}
-   LaunchedEffect(filter,search,selected){if(page==0 && active==null) list.scrollToItem(0)}
-   val inbox=page==0 && active==null
+   LaunchedEffect(filter,search,scopeSlot){if(page==0 && active==null) list.scrollToItem(0)}
+   val inbox=page==0 && active==null && folderItem==null
    val header=com.itos.coui.topappbar.rememberCouiCollapsingAppBarState(list)
    val density=androidx.compose.ui.platform.LocalDensity.current
    var searching by remember{mutableStateOf(false)}
    val state=com.itos.coui.search.rememberCouiSearchBarState(searching)
    BackHandler(inbox && (searching||search.isNotEmpty())){searching=false;search=""}
+   val groups = remember(inboxRows, filter, search) { filter.inboxFilter?.let { inboxGroups(inboxRows,it,search) }.orEmpty() }
+   var selection by remember(inbox,scopeSlot,filter,search){mutableStateOf<Set<Long>?>(null)}
+   val selecting=selection!=null
+   val chosen=remember(groups,selection){selectedMail(groups,selection.orEmpty())}
+   val groupIds=remember(groups,selecting){
+    if(selecting)groups.mapValues{(_,items)->items.mapTo(linkedSetOf()){it.mail.identity}} else emptyMap()
+   }
+   val allIds=remember(groupIds){groupIds.values.flatten().toSet()}
+   var tray by remember(inbox,scopeSlot,filter,search,busy,selecting){mutableStateOf<RevealedMail?>(null)}
+   var toTrash by remember(inbox,scopeSlot,filter,search){mutableStateOf<List<Letter>>(emptyList())}
+   var processed by remember{mutableIntStateOf(0)}
+   LaunchedEffect(list){snapshotFlow{list.isScrollInProgress}.collect{if(it)tray=null}}
+   BackHandler(inbox && (selecting || tray!=null)){
+    if(!busy){tray=null;selection=null;note=""}
+   }
+   fun batch(mails:List<Letter>,action:BatchAction){
+    if(busy || mails.isEmpty())return
+    tray=null;processed=0;loadingOlder=false
+    val multi=selecting
+    var failed=emptySet<Long>()
+    job("正在同步邮件…",done={if(multi)selection=failed.takeIf{it.isNotEmpty()}}){
+     val context=kotlin.coroutines.coroutineContext
+     val result=runMailBatch(applicationContext,stores,accounts,mails,action){n->
+      context.ensureActive()
+      processed=n
+     }
+     failed=result.failed
+     when {
+      failed.isNotEmpty()->"${failed.size} 封未完成。${result.reason}"
+      action==BatchAction.TRASH->"已将 ${mails.size} 封邮件移入回收站"
+      else->""
+     }
+    }
+   }
+   if(toTrash.isNotEmpty()){
+    val targets=toTrash
+    val owners=accounts.filter{account->targets.any{it.slot==account.slot}}
+    val ownerText=if(owners.size==1)owners.first().address else "涉及 ${owners.size} 个邮箱账户"
+    val subject=if(targets.size==1)oneLine(targets.first().title).take(80)+"\n" else ""
+    Confirm("将 ${targets.size} 封邮件移入回收站？", "$ownerText\n${subject}邮件将按邮箱服务商的保留期限自动清理。", "移入回收站",{toTrash=emptyList()}){
+     toTrash=emptyList();batch(targets,BatchAction.TRASH)
+    }
+   }
    var translating by remember(open){mutableStateOf(false)}
    var moreActions by remember(open){mutableStateOf(false)}
+   var moveOptions by remember(open){mutableStateOf<List<MoveTarget>>(emptyList())}
+   var pendingMove by remember(open){mutableStateOf<MoveTarget?>(null)}
    var showFiles by remember(open){mutableStateOf(false)}
    var rich by remember(open){mutableStateOf(true)}
-   fun write(){if(user.isEmpty()){page=2;accountForm=AccountFormTarget();note=""} else if(accounts.size==1)editor=EditDraft(accounts.first(),Draft()) else chooseSender=true}
-   var aiPage by remember(page){mutableStateOf(false)}
+   fun manageMailboxes(){
+       page=2;settings=SettingsPage.MAILBOXES;accountForm=null
+       if(!busy)note=""
+   }
+   fun write(to:String=""){
+       if(busy)return
+       when {
+           accounts.isEmpty()->{manageMailboxes();accountForm=AccountFormTarget()}
+           accounts.size==1->editor=EditDraft(accounts.first(),Draft(to=to))
+           else->pendingRecipient=to
+       }
+   }
    val visit=accountForm
-   val detail=aiPage || visit!=null
-   fun closeDetail(){aiPage=false;accountForm=null;if(visit!=null && !busy)note=""}
+   val detail=page==2 && (settings!=SettingsPage.ROOT || visit!=null)
+   fun closeDetail(){
+       if(visit!=null)accountForm=null else settings=SettingsPage.ROOT
+       if(!busy)note=""
+   }
    BackHandler(detail){closeDetail()}
-   val parentScroll = key(page) { rememberScrollState() }
-   val parentBehavior = key(page) { com.itos.coui.topappbar.CouiTopAppBarDefaults.exitUntilCollapsedScrollBehavior(parentScroll) }
-   val sectionScroll = if (detail) rememberScrollState() else parentScroll
-   val behavior = if (detail) com.itos.coui.topappbar.CouiTopAppBarDefaults.exitUntilCollapsedScrollBehavior(sectionScroll) else parentBehavior
-   val ime = if (page == 2 || aiPage) Modifier.windowInsetsPadding(rememberCouiImeInsets()) else Modifier.imePadding()
-   com.itos.coui.layout.Scaffold(modifier=if(!inbox && active==null)Modifier.nestedScroll(behavior.nestedScrollConnection) else Modifier,
-    topBar={if(inbox){
+   val rootScroll = key(page) { rememberScrollState() }
+   val mailboxScroll = rememberScrollState()
+   val sectionScroll = when {
+       visit!=null -> key(visit){rememberScrollState()}
+       settings==SettingsPage.MAILBOXES -> mailboxScroll
+       settings==SettingsPage.TRANSLATION -> rememberScrollState()
+       else -> rootScroll
+   }
+   val behavior = key(page,settings,visit) {
+       com.itos.coui.topappbar.CouiTopAppBarDefaults.exitUntilCollapsedScrollBehavior(
+           if(page==1)contactList else sectionScroll)
+   }
+   val ime = if (page == 1 || detail) Modifier.windowInsetsPadding(rememberCouiImeInsets()) else Modifier.imePadding()
+   com.itos.coui.layout.Scaffold(modifier=if(page!=0)Modifier.nestedScroll(behavior.nestedScrollConnection) else Modifier,
+    topBar={if(inbox && selecting){
+     SelectionBar(chosen.size,allIds.isNotEmpty() && chosen.size==allIds.size,busy,
+        close={selection=null;note=""},toggleAll={selection=if(chosen.size==allIds.size)emptySet() else allIds})
+    }else if(inbox){
      // Match the COUI 17.0.1 demo's default Compose progressive blur backend.
      com.itos.coui.topappbar.CollapsingTopAppBar(state=header,searchState=state,title="收件箱"){
-      com.itos.coui.search.SearchBar(state=state,query=search,onQueryChange={search=it},onExpandedChange={searching=it;if(!it)search=""},placeholder="搜索本地邮件",cancelText="取消",clearDescription="清空",shadowProgress=header.collapsedFraction)
+      com.itos.coui.search.SearchBar(state=state,query=search,onQueryChange={search=it},onExpandedChange={searching=it;if(!it)search=""},placeholder=if(filter.remote)"搜索已加载的邮件" else "搜索本地邮件",cancelText="取消",clearDescription="清空",shadowProgress=header.collapsedFraction)
      }
+    }else if(folderItem!=null){
+     com.itos.coui.topappbar.TopAppBar(title={T(filter.heading,17,true)},navigationIcon={RoundBack{feed.current=null}})
     }else if(active!=null){
      com.itos.coui.topappbar.TopAppBar(title={},navigationIcon={RoundBack{open=0}})
     }else{
      com.itos.coui.topappbar.LargeTopAppBar(
-      title = { BasicText(if (aiPage) "邮件翻译" else visit?.title ?: pages[page],
+      title = { BasicText(visit?.title ?: settings.title ?: pages[page],
        style = com.itos.coui.theme.LocalCouiTextStyle.current, maxLines = 1, overflow = TextOverflow.Ellipsis) },
       scrollBehavior = behavior,
       navigationIcon = { if (detail) RoundBack { closeDetail() } }
      )
-    }},bottomBar={if(detail){ }else if(active==null){
+    }},bottomBar={if(inbox && selecting){
+     BatchBar(chosen,busy,if(busy)"正在处理 $processed / ${chosen.size}" else note){act->
+      if(act==BatchAction.TRASH)toTrash=chosen else batch(chosen,act)
+     }
+    }else if(detail || folderItem!=null){ }else if(active==null){
      if(android.os.Build.VERSION.SDK_INT>=34){
       val items=remember{pages.mapIndexed{i,name->com.itos.coui.navigation.CouiNavigationItem(name,navIcon(i))}}
-      com.itos.coui.navigation.NavigationBar(items=items,selectedIndex=page,selectedColor=a,onSelection={page=it},rightAction=CouiNavigationBarAction(icon=remember{composeIcon()},contentDescription=if(user.isEmpty())"添加邮箱" else "写信",visible=inbox && !searching && !busy,onClick={if(!busy && inbox)write()},style=CouiNavigationBarDefaults.coloredActionStyle()))
-     }else Row(Modifier.fillMaxWidth().background(colors.card).navigationBarsPadding(),horizontalArrangement=Arrangement.SpaceEvenly){pages.forEachIndexed{i,s->T(s,14,page==i,if(page==i)a else muted,Modifier.clickable{page=i}.padding(14.dp))}}
+      com.itos.coui.navigation.NavigationBar(items=items,selectedIndex=page,selectedColor=a,onSelection={page=it},leftAction=CouiNavigationBarAction(icon=remember{composeIcon()},contentDescription=if(user.isEmpty())"添加邮箱" else "写信",visible=inbox && !searching && !busy,onClick={if(!busy && inbox)write()},style=CouiNavigationBarDefaults.coloredActionStyle()))
+     }else Row(Modifier.fillMaxWidth().background(colors.card).navigationBarsPadding(),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically){
+      if(inbox && !searching && !busy)Box(Modifier.size(46.dp).pill(a).clickable{write()},contentAlignment=Alignment.Center){
+       com.itos.coui.icon.Icon(Modifier.size(24.dp),imageVector=remember{composeIcon()},contentDescription=if(user.isEmpty())"添加邮箱" else "写信",tint=colors.background)
+      }
+      pages.forEachIndexed{i,s->T(s,14,page==i,if(page==i)a else muted,Modifier.clickable{page=i}.padding(14.dp))}}
    }else{
     val acc=accounts.first{it.slot==active.slot}
     val labels=listOf("回复",if(active.star)"取消星标" else "加星标",if(translating)"原文" else "翻译","更多")
@@ -243,43 +335,80 @@ class MainActivity: ComponentActivity(){
     val inset=remember(header,pad,density){header.contentPadding(pad,density)}
     Column(Modifier.fillMaxSize().consumeWindowInsets(pad).then(ime)){
      when{
+      folderItem!=null->key(folderItem.key){
+       val owner=visible.single{it.slot==folderItem.mail.slot}
+       FolderDetail(stores,owner,filter,folderItem,size,pad)
+      }
       active!=null->Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(pad).padding(horizontal=12.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
        val acc=accounts.first{it.slot==active.slot}
        var details by remember(open){mutableStateOf(false)}
        T(active.title,22,true,lines=10)
-       Row(verticalAlignment=Alignment.CenterVertically){T(senderLabel(active.from),16,true,a,Modifier.weight(1f));T(stamp(active.time),12,c=muted);Action(if(details)"收起" else "详情"){details=!details}}
-       if(details){T(active.from,14,c=muted,lines=6);T("收件账户：${acc.address}",14,c=muted,lines=3)}
+       Row(verticalAlignment=Alignment.CenterVertically){
+        T(senderLabel(active.from),16,true,a,Modifier.weight(1f))
+        T(stamp(active.time),12,c=muted)
+        ReaderDetailsToggle(details) { details=!details }
+       }
+       if(details) ReaderAddresses(active.from,acc.address)
        if(note.isNotEmpty())T(note,14,c=muted,lines=3)
        val markup=active.html
-       MailChoices(moreActions,"邮件操作",listOf(if(active.unread)"标为已读" else "标为未读","转发",if(showFiles)"隐藏附件入口" else "查看附件",if(rich)"纯文本" else "排版","重新获取图文"),null,{moreActions=false}){i->
+       MailChoices(moreActions,"邮件操作",listOf(if(active.unread)"标为已读" else "标为未读","转发",if(showFiles)"隐藏附件入口" else "查看附件",if(rich)"纯文本" else "排版","重新获取图文","归档","移动到…","移入回收站"),null,{moreActions=false}){i->
         when(i){
          0->update(active.copy(unread=!active.unread))
          1->if(active.body!=null)editor=EditDraft(acc,respond(active,true)) else note="请先下载正文"
          2->showFiles=!showFiles
          3->{translating=false;rich=!rich}
          4->{translating=false;rich=true;sync(id=active.uid)}
+         5->pendingMove=archiveTarget
+         6->{
+          var options=emptyList<MoveTarget>()
+          job(if(acc.oauth)"读取 Gmail 标签…" else "读取服务器文件夹…",done={
+           if(open==active.identity)moveOptions=options
+          }){
+           options=listMoveTargets(applicationContext,stores.db(acc.slot),acc,active)
+           if(options.isEmpty())"暂无可移动的自定义文件夹或标签" else ""
+          }
+         }
+         7->pendingMove=trashTarget
         }
        }
+       MoveDialogs(acc,active,moveOptions,pendingMove,
+        dismiss={moveOptions=emptyList();pendingMove=null},
+        select={pendingMove=it},
+        confirm={target->
+         pendingMove=null
+         if(open==active.identity && !busy)job("正在移动邮件…",done={if(open==active.identity)open=0L}){
+          try { moveFromInbox(applicationContext,stores.db(acc.slot),acc,active,target) }
+          catch(e:kotlinx.coroutines.CancellationException){throw e}
+          catch(e:NeedsConsent){throw e}
+          catch(e:MoveProblem){throw e}
+          catch(e:javax.mail.AuthenticationFailedException){throw e}
+          catch(_:Exception){throw MoveProblem("未能确认移动结果，请先在服务器核对，避免重复操作")}
+         }
+        })
        if(showFiles)IncomingFiles(acc,active,stores,!busy)
        if(active.body==null)Action("下载正文",!busy){sync(id=active.uid)} else if(translating)TranslationPanel(vault,acc,active.body,markup,size,"简体中文") else {
-        if(markup==null||markup.isNotBlank()&&!markup.startsWith("<!--sx3-->"))Action("重新获取图文",!busy){sync(id=active.uid)}
+        if(needsMailLayout(markup))Action("重新获取图文",!busy){sync(id=active.uid)}
         if(rich&&!markup.isNullOrBlank())HtmlReader(markup,size,{rich=false}) else androidx.compose.foundation.text.selection.SelectionContainer{T(active.body,size,lines=Int.MAX_VALUE)}
        }
       }
       page==0->{
-       val groups = remember(inboxRows, filter, search) { inboxGroups(inboxRows, filter, search) }
-       val mailboxInfo = remember(selected, user, unreadCount, last) {
-           val label = if (selected < 0) "全部账户" else user.substringBefore('@')
-           val updated = if (last > 0L) "上次刷新 ${stamp(last)}" else "仅手动收信"
-           "$label · $unreadCount 封未读 · $updated"
+       val mailboxInfo = remember(scopeSlot, visible, unreadCount, last) {
+           if (visible.isEmpty()) "" else {
+               val updated = if (last > 0L) "上次刷新 ${stamp(last)}" else "仅手动收信"
+               "$unreadCount 封未读 · $updated"
+           }
        }
-       val headline = if (note.isNotEmpty() && (!busy || loadingOlder)) note else mailboxInfo
-       val pulling=busy && note=="正在收信…" && !loadingOlder
+       val headline = when {
+           note.isNotEmpty() && (!busy || loadingOlder) -> note
+           filter.remote -> if(visible.isEmpty()) "" else if(feed.loading) "正在读取${filter.heading}…" else "已加载 ${folderResults.size} 封"
+           else -> mailboxInfo
+       }
+       val pulling=if(filter.remote)feed.loading && !feed.older && feed.request>0 else busy && note=="正在收信…" && !loadingOlder
        val pullState=androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
        // Post-scroll: list -> COUI title expansion -> guard -> pull-to-refresh.
        // Read live offsets here, not a snapshot taken before this drag delta.
-       val canPull=remember(list,header,busy,searching,user){
-        { !busy && !searching && user.isNotEmpty() && !list.canScrollBackward &&
+       val canPull=remember(list,header,busy,searching,user,selecting,feed){
+        { !selecting && !busy && !feed.loading && !searching && user.isNotEmpty() && !list.canScrollBackward &&
           list.firstVisibleItemIndex==0 && list.firstVisibleItemScrollOffset==0 &&
           header.collapsedFraction==0f && kotlin.math.abs(header.contentTranslationY)<0.5f }
        }
@@ -295,31 +424,47 @@ class MainActivity: ComponentActivity(){
        }
        androidx.compose.material3.pulltorefresh.PullToRefreshBox(
         state=pullState,indicator={},isRefreshing=pulling,
-        onRefresh={if(canPull())sync()},modifier=Modifier.fillMaxSize()
+        onRefresh={if(canPull()){if(filter.remote)feed.reload() else sync()}},modifier=Modifier.fillMaxSize()
        ){
         androidx.compose.foundation.lazy.LazyColumn(
             state = list,
-            modifier = Modifier.nestedScroll(refreshGate).nestedScroll(header.nestedScrollConnection)
+            modifier = Modifier.nestedScroll(refreshGate).then(if(selecting)Modifier else Modifier.nestedScroll(header.nestedScrollConnection))
                 .fillMaxSize().padding(horizontal = 16.dp),
-            contentPadding = inset
+            contentPadding = if(selecting)pad else inset
         ) {
             item(key = "inbox-header", contentType = "header") {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    T(headline, 13, c = muted, m = Modifier.weight(1f).padding(8.dp))
-                    if (android.os.Build.VERSION.SDK_INT < 34) {
-                        Action(if (user.isEmpty()) "添加邮箱" else "写信", !busy, primary = true) { write() }
+                if(selecting){
+                    T("当前结果共 ${allIds.size} 封 · 仅含已加载邮件",13,c=muted,m=Modifier.padding(8.dp))
+                }else{
+                if(headline.isNotEmpty())T(headline,13,c=muted,m=Modifier.fillMaxWidth().padding(8.dp),lines=2)
+                MailTabStrip(accounts,scopeSlot,filter,!busy,onScope={ target ->
+                    if(!busy){
+                        selected=target;filter=MailTab.ALL;tray=null
+                        if(!searching)note=""
                     }
+                }){ next ->
+                    if(next!=filter && !busy){filter=next;tray=null;note=""}
                 }
-                InboxFilters(selected = filter, onSelect = { filter = it })
                 InboxRefresh(pullState, pulling, canPull)
+                }
             }
+            if(filter.remote){
+                folderItems(feed,folderResults,filter,search,visible,vault,!busy){editor=it}
+            }else{
             if (groups.isEmpty()) item(key = "inbox-empty", contentType = "empty") {
-                T(if (user.isEmpty()) "支持 QQ、网易 163 和 Gmail。" else "暂无匹配的本地邮件",
+                T(if (user.isEmpty()) "请到「设置 → 我的邮箱」添加邮箱。" else "暂无匹配的本地邮件",
                     15, c = muted, m = Modifier.padding(18.dp))
             }
             groups.forEach { (title, itemsInDay) ->
                 item(key = "day:$title", contentType = "day") {
-                    T(title, 14, true, muted, Modifier.padding(10.dp))
+                    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                        T(title,14,true,muted,Modifier.weight(1f).padding(10.dp))
+                        if(selecting){
+                            val ids=groupIds.getValue(title)
+                            T(if(selection.orEmpty().containsAll(ids))"取消本组" else "全选本组",13,c=a,
+                                m=Modifier.clickable(enabled=!busy){selection=selection.orEmpty().toggleGroup(ids)}.padding(12.dp))
+                        }
+                    }
                 }
                 items(count = itemsInDay.size, key = { itemsInDay[it].mail.identity }, contentType = { "mail" }) { i ->
                     val row = itemsInDay[i]
@@ -331,38 +476,45 @@ class MainActivity: ComponentActivity(){
                         else -> Modifier
                     }
                     if (i > 0) Divider(modifier = Modifier.background(colors.card), startIndent = 16.dp, endIndent = 16.dp)
-                    Item(modifier = surface.background(colors.card), enabled = !busy, contentPadding = InboxPadding, onClick = {
+                    SwipeMailRow(surface,x,!busy,selecting,x.identity in selection.orEmpty(),tray,
+                        reveal={tray=it},toggle={
+                            if(!busy){
+                                tray=null;note=""
+                                selection=selection.orEmpty().toggleMail(x.identity)
+                            }
+                        },star={tray=null;batch(listOf(x),if(x.star)BatchAction.UNSTAR else BatchAction.STAR)},
+                        trash={tray=null;toTrash=listOf(x)},open={
+                        note = ""
                         open = x.identity
                         val mark = auto && x.unread
-                        val oldImages = x.html?.let { it.isNotBlank() && !it.startsWith("<!--sx3-->") } ?: true
+                        val oldImages = needsMailLayout(x.html)
                         if (x.body == null || (oldImages && prefs.getInt("remoteImages", 2) == 2)) {
                             sync(id = x.uid, mark = mark)
                         } else if (mark) update(x.copy(unread = false))
-                    }) { Column { InboxSummary(row, title == "更早", preview) } }
+                    }) { InboxSummary(row, title == "更早", preview) }
                 }
             }
-            if (more) item(key = "inbox-more", contentType = "more") {
+            if (more && !selecting) item(key = "inbox-more", contentType = "more") {
                 Action("加载更早邮件", !busy) { sync(older = true) }
+            }
             }
             item(key = "inbox-end", contentType = "spacer") { Spacer(Modifier.height(16.dp)) }
         }
        }
       }
-      else->key(page,aiPage,visit){val sectionPad=remember(behavior.state,pad,density){behavior.state.contentPadding(pad,density)}
+      page==1->{
+       val contactPad=remember(behavior.state,pad,density){behavior.state.contentPadding(pad,density)}
+       ContactsPage(accounts,scopeSlot,!busy,contactList,contactPad,contactQuery,{contactQuery=it},
+           manageMailboxes={manageMailboxes()},compose={address->write(address)})
+      }
+      else->key(page,settings,visit){val sectionPad=remember(behavior.state,pad,density){behavior.state.contentPadding(pad,density)}
        Column(Modifier.fillMaxSize().couiVerticalScroll(sectionScroll).padding(sectionPad).padding(bottom = CouiPageDefaults.groupSpacing)){
-       if(note.isNotEmpty() && !detail)T(note,14,c=muted,m=Modifier.padding(horizontal=24.dp,vertical=8.dp),lines=3)
-       when(page){
-        1->{
-         Group { listOf("收件箱","未读","星标").forEachIndexed{i,s->
-          if(i>0)Divider()
-          Item(onClick={filter=i;search="";page=0},trailing={Text(text=listOf(rows.size,rows.count{it.unread},rows.count{it.star})[i].toString(),kind=CouiTextKind.ItemValue,color=muted)}){Text(text=s,kind=CouiTextKind.ItemTitle)}
-         }}
-         MailGroup{ DraftList(vault,accounts,!busy){editor=it} }
-        }
-        2->if(visit!=null){
+       if(note.isNotEmpty() && visit==null && settings!=SettingsPage.TRANSLATION)T(note,14,c=muted,m=Modifier.padding(horizontal=24.dp,vertical=8.dp),lines=3)
+       when(settings){
+        SettingsPage.MAILBOXES->if(visit!=null){
             AccountSetup(visit,busy,note,google={authorize()},submit={addr,secret->submitAccount(visit,addr,secret)})
         } else {
-            AccountList(accounts,selected,!busy,
+            AccountList(accounts,scopeSlot,!busy,
                 openInbox={slot->if(!busy){choose(slot);search=""}},
                 add={if(!busy){note="";accountForm=AccountFormTarget()}},
                 update={acc->
@@ -373,37 +525,41 @@ class MainActivity: ComponentActivity(){
                 },
                 remove={acc->
                     if(!busy && accounts.matchingAccount(acc)!=null){
-                        job("移除中…",done={if(it.isEmpty() && selected==acc.slot){selected=-1;search=""}}){
+                        job("移除中…",done={if(it.isEmpty() && scopeSlot==acc.slot){selected=-1;search=""}}){
                             check(stores.load().matchingAccount(acc)!=null)
                             vault.removeAccount(acc.owner);stores.db(acc.slot).wipe();""
                         }
                     }
                 })
         }
-        3->if(aiPage){TranslationSettings(vault)}else{
+        SettingsPage.TRANSLATION->TranslationSettings(vault)
+        SettingsPage.ROOT->{
+         Group {
+          Item(onClick={manageMailboxes()},trailing={
+           if(accounts.isNotEmpty())Text(text="${accounts.size} 个邮箱",kind=CouiTextKind.ItemValue,color=muted)
+           PreferenceArrow()
+          }){Text(text="我的邮箱",kind=CouiTextKind.ItemTitle)}
+         }
          Group(title="收信与缓存"){
           PageLimit(count, !busy) { value ->
               count = value
               prefs.edit().putInt("count", value).apply()
           }
           Divider()
-         Setting("收信时同时缓存正文",eager,"关闭后，点开邮件时再下载正文"){eager=it;prefs.edit().putBoolean("eager",it).apply()}
-         Divider()
-         Setting("显示已缓存摘要",preview){preview=it;prefs.edit().putBoolean("preview",it).apply()}
-         Divider()
-         Setting("打开时本地标为已读",auto){auto=it;prefs.edit().putBoolean("autoRead",it).apply()}
+          Setting("自动缓存邮件正文",eager,"关闭后，点开邮件时再下载正文"){eager=it;prefs.edit().putBoolean("eager",it).apply()}
+          Divider()
+          var imageMode by remember{mutableIntStateOf(prefs.getInt("remoteImages",2))}
+          ImagePreference(imageMode){imageMode=it;prefs.edit().putInt("remoteImages",it).apply()}
+          Divider()
+          Setting("显示邮件摘要",preview){preview=it;prefs.edit().putBoolean("preview",it).apply()}
+          Divider()
+          Setting("打开邮件时标为已读",auto){auto=it;prefs.edit().putBoolean("autoRead",it).apply()}
          }
-         Group(title="正文显示"){
-         val sizes = remember { listOf(15,17,20) }
-         Box(Modifier.fillMaxWidth().padding(16.dp)){MailSegments(sizes.map { "${it}号" }, sizes.indexOf(size).takeIf { it >= 0 } ?: 1) { index ->
-             size = sizes[index]; prefs.edit().putInt("textSize",size).apply()
-         }}
-         T("正文大小预览",size,m=Modifier.padding(start=16.dp,bottom=16.dp))
-         Divider()
-         var imageMode by remember{mutableIntStateOf(prefs.getInt("remoteImages",2))}
-         ImagePreference(imageMode){imageMode=it;prefs.edit().putInt("remoteImages",it).apply()}
+         BodySizePreference(size) { value ->
+             size = value
+             prefs.edit().putInt("textSize", value).apply()
          }
-         Group(title="翻译"){Item(onClick={aiPage=true},trailing={PreferenceArrow()}){Text(text="邮件翻译",kind=CouiTextKind.ItemTitle)}}
+         Group(title="翻译"){Item(onClick={settings=SettingsPage.TRANSLATION},trailing={PreferenceArrow()}){Text(text="邮件翻译",kind=CouiTextKind.ItemTitle)}}
         }
        }
       }}
@@ -417,9 +573,8 @@ internal fun stamp(t:Long)=if(t==0L)"时间未知" else java.text.SimpleDateForm
 private val InboxSingle = RoundedCornerShape(22.dp)
 private val InboxFirst = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
 private val InboxLast = RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)
-private val InboxPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp)
-private fun navIcon(i:Int):ImageVector {
- val d=listOf("M3 5H21V19H3Z M3 6L12 13L21 6","M2 6V4H9L12 7H22V20H2Z M2 10H22","M8 7A4 4 0 1 1 16 7A4 4 0 1 1 8 7 M4 21C4 12 20 12 20 21Z","M3 7H7M13 7H21 M7 7A3 3 0 1 1 13 7A3 3 0 1 1 7 7 M3 17H11M17 17H21 M11 17A3 3 0 1 1 17 17A3 3 0 1 1 11 17")[i]
+internal fun navIcon(i:Int):ImageVector {
+ val d=listOf("M3 5H21V19H3Z M3 6L12 13L21 6","M8 7A4 4 0 1 1 16 7A4 4 0 1 1 8 7 M4 21C4 12 20 12 20 21Z","M3 7H7M13 7H21 M7 7A3 3 0 1 1 13 7A3 3 0 1 1 7 7 M3 17H11M17 17H21 M11 17A3 3 0 1 1 17 17A3 3 0 1 1 11 17")[i]
  return ImageVector.Builder("nav$i",24.dp,24.dp,24f,24f).addPath(pathData=androidx.compose.ui.graphics.vector.PathParser().parsePathString(d).toNodes(),stroke=SolidColor(Color.Black),strokeLineWidth=1.9f,strokeLineCap=StrokeCap.Round,strokeLineJoin=StrokeJoin.Round).build()
 }
 // As in the Demo root: popups sample the window, bars sample Scaffold content.
@@ -431,7 +586,7 @@ private fun navIcon(i:Int):ImageVector {
     }
 }
 @Composable
-private fun InboxSummary(row: InboxRow, older: Boolean, preview: Boolean) {
+internal fun InboxSummary(row: InboxRow, older: Boolean, preview: Boolean) {
     val mail = row.mail
     val subject = row.subject
     val sender = row.sender
@@ -454,30 +609,6 @@ private fun InboxSummary(row: InboxRow, older: Boolean, preview: Boolean) {
     }
 }
 
-@Composable
-private fun InboxFilters(selected: Int, onSelect: (Int) -> Unit) {
-    val labels = remember { listOf("全部", "未读", "星标") }
-    if (android.os.Build.VERSION.SDK_INT < 34) {
-        MailSegments(labels, selected, onSelect)
-        return
-    }
-    val tabs = remember(labels) { labels.mapIndexed { index, label -> CouiChipTabItem(index, label) } }
-    val backdrop = rememberCouiBackdrop()
-    val accent = colors.accentOnSurface
-    Box(Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp)) {
-        // Keep the chip row outside its own sampling layer inside Scaffold content.
-        Box(Modifier.matchParentSize().couiBackdrop(backdrop).background(colors.background))
-        ChipTabRow(
-            modifier = Modifier.fillMaxWidth(),
-            items = tabs,
-            selectedKey = selected,
-            onSelectedKeyChange = { key -> onSelect(key as Int) },
-            backdrop = backdrop,
-            selectedColor = accent.copy(alpha = .14f),
-            selectedContentColor = accent,
-        )
-    }
-}
 internal fun readerIcon(i:Int,star:Boolean):ImageVector{
  val path=listOf("M10 5L3 11L10 17V13Q18 13 21 20Q21 9 10 9Z","M12 2L15 9L22 10L17 15L18 22L12 18L6 22L7 15L2 10L9 9Z","M2 6H14M8 3V6M12 6Q10 14 3 17M5 9L11 15M12 21L17 9L22 21M14 17H20","M5 12H5.5M12 12H12.5M19 12H19.5")[i]
  return ImageVector.Builder("action$i",24.dp,24.dp,24f,24f).addPath(pathData=androidx.compose.ui.graphics.vector.PathParser().parsePathString(path).toNodes(),fill=if(i==1&&star)SolidColor(Color.Black) else null,stroke=SolidColor(Color.Black),strokeLineWidth=if(i==3)3f else 1.8f,strokeLineCap=StrokeCap.Round,strokeLineJoin=StrokeJoin.Round).build()
