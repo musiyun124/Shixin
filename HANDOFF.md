@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.30-code-copy`（versionCode 50），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
-- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.30 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `40a21aaa8f72e17ad0c0c4e0a03d7134e7f688f6bef6c475379257b74a705fd6`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前源码版本：`0.6.31-contacts-polish`（versionCode 51），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.31 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `beb953eee30517682bd583a3eaaf0d55387cb3407266141144a501534d717f72`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -42,7 +42,8 @@ bash check-mail.sh
 ## 已验证范围
 
 - `bash check-mail.sh` 离线回归通过。
-- v0.6.30 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
+- v0.6.31 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
+- v0.6.31 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke` 在新 APK 上全部通过。
 - v0.6.30 的 ART 冒烟 `VerifyCodeSmoke` 通过（Android ICU 下的验证码关键词、分隔符、全角数字与电话／订单／金额排除）。
 - Android ART 模拟测试 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke` 已通过；更早版本中 `FolderSourceSmoke`、`ImapMoveSmoke`、`MoveSmoke` 曾通过。
 - 实际邮件排版经过用户多轮真机确认；没有使用真实测试邮箱完成服务商端到端验证。因此不能宣称 QQ/163/Gmail 的真实移动、标记、发送、附件、OAuth 回调和多端同步都已验证通过。
@@ -60,6 +61,10 @@ bash check-mail.sh
 - 收件箱长按进入多选；点击切换勾选，支持当前筛选内全选、按日期组选择、批量已读/未读/星标/取消星标/移入回收站。失败保留勾选并显示进度。
 - 只支持从右向左滑动露出星标和删除圆按钮；右滑只用于收起，带跟手、回弹、48dp 触达与删除前确认。不要加右滑展开。
 - 联系人从当前收件箱本地缓存提取近期发件人，自动去重并排除自己地址，按姓名/地址搜索；点联系人写信时再单选或多选发件账户，不申请系统通讯录权限。
+- 联系人页搜索框为 COUI 无边框 `TextField`（`CouiTextFieldDefaults.minHeight` 52dp）套官方 `CouiCapsuleShape` 背景，前导放大镜、有内容时圆形清空按钮；固定在列表上方（`Column { ContactSearch; LazyColumn }`），不在 `LazyColumn` 的 item 中，因此不随列表滚走。不要再退回 `MailForm` + `UnderlinedTextField`（会变成表单卡片加一根 `–` 占位符）。
+- 联系人行是单张分组卡片：`ContactSingle/ContactFirst/ContactLast` 圆角常量为文件级，行间用 `Divider(startIndent=16.dp,endIndent=16.dp)`，与收件箱 `InboxSingle/First/Last` 一致；不要再为每行新建 `RoundedCornerShape`。
+- 联系人页顶栏是不折叠的静态 `TopAppBar`：该页列表短，`LargeTopAppBar` 的折叠大标题与每帧背景模糊/采样在滚动时是纯开销。`behavior` 只服务设置页，`Scaffold` 的 `nestedScroll` 仅在 `page==2` 接入；`ContactsPage` 直接用 `Scaffold` 的 `pad`。若要恢复大标题，需同时恢复 `behavior(contactList)` 与 `nestedScroll` 并重新评估掉帧。
+- 联系人重算用 `contactSignature(accounts, slot)`（`slot:messages.size:last` 串联）作 key，刷新返回新 `InboxSnapshot` 而数据未变时不再重算整表；`MailContact.key` 预存小写地址，列表 key 不再每帧 `lowercase()`。
 - 「我的邮箱」位于设置二级页，只负责添加、进入对应账号收件箱、更新授权、移除账户；空状态可跳转添加。添加邮箱页不显示旧提示「QQ 和网易 163 邮箱请使用 IMAP 授权码。」实际支持服务商仍仅 QQ、163、Gmail，不宣称通用 IMAP。
 
 ### 邮件操作与同步
@@ -109,6 +114,7 @@ bash check-mail.sh
 - 服务器任意自定义文件夹浏览、移回收件箱、服务器草稿续写、其他客户端移出邮件后的完整旧缓存校准。
 - 用测试邮箱逐项验证各服务商 IMAP/Gmail 的移动、已读/星标、发送、附件和授权流程及多端同步。
 - 继续真机检查长按/侧滑手感、不同字号下 COUI 工具栏布局、批量进度与失败反馈、设置/我的邮箱/添加邮箱逐级返回，以及联系人选取发件账户。
+- 联系人页、收件箱和设置页的滚动帧率需在真机复核：本机 `dumpsys gfxinfo` 不可用，v0.6.31 的掉帧结论来自代码路径推导，尚未实测。
 - 真实邮箱的发信、附件收发和在线翻译仍需更多端到端验证。
 - 正式发布前的发布签名管理、隐私说明、开源许可选择和生产 OAuth 配置。
 - 当前开发环境没有配置 Git HTTPS/SSH 推送凭据；如在新环境推送，先由用户在终端、凭据助手或 SSH 中完成授权，不要把 token 或密码写入仓库或聊天记录。

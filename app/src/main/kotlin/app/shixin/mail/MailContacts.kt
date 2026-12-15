@@ -1,6 +1,18 @@
 package app.shixin.mail
 
-internal data class MailContact(val name: String, val address: String)
+internal data class MailContact(val name: String, val address: String) {
+    // List keys stay stable without lowercasing on every scroll frame.
+    val key = address.lowercase()
+}
+
+// A cheap identity for "this contact set is unchanged". The inbox snapshot is a new
+// object on every refresh; keying the derivation on this string keeps an idle refresh
+// from replacing the whole list while the user is scrolling.
+internal fun contactSignature(accounts: List<Account>, slot: Int): String =
+    accounts.asSequence()
+        .filter { slot < 0 || it.slot == slot }
+        .sortedBy { it.slot }
+        .joinToString("|") { "${it.slot}:${it.messages.size}:${it.last}" }
 
 // Local headers only. Keep the address shown in the list and the compose recipient identical.
 internal fun recentContacts(accounts: List<Account>, slot: Int): List<MailContact> {

@@ -279,12 +279,13 @@ class MainActivity: ComponentActivity(){
        settings==SettingsPage.TRANSLATION -> rememberScrollState()
        else -> rootScroll
    }
+   // The contacts page keeps a static bar: its list is short, so the collapsing
+   // title plus the per-frame backdrop blur was pure overhead while scrolling.
    val behavior = key(page,settings,visit) {
-       com.itos.coui.topappbar.CouiTopAppBarDefaults.exitUntilCollapsedScrollBehavior(
-           if(page==1)contactList else sectionScroll)
+       com.itos.coui.topappbar.CouiTopAppBarDefaults.exitUntilCollapsedScrollBehavior(sectionScroll)
    }
    val ime = if (page == 1 || detail) Modifier.windowInsetsPadding(rememberCouiImeInsets()) else Modifier.imePadding()
-   com.itos.coui.layout.Scaffold(modifier=if(page!=0)Modifier.nestedScroll(behavior.nestedScrollConnection) else Modifier,
+   com.itos.coui.layout.Scaffold(modifier=if(page==2)Modifier.nestedScroll(behavior.nestedScrollConnection) else Modifier,
     topBar={if(inbox && selecting){
      SelectionBar(chosen.size,allIds.isNotEmpty() && chosen.size==allIds.size,busy,
         close={selection=null;note=""},toggleAll={selection=if(chosen.size==allIds.size)emptySet() else allIds})
@@ -297,6 +298,8 @@ class MainActivity: ComponentActivity(){
      com.itos.coui.topappbar.TopAppBar(title={T(filter.heading,17,true)},navigationIcon={RoundBack{feed.current=null}})
     }else if(active!=null){
      com.itos.coui.topappbar.TopAppBar(title={},navigationIcon={RoundBack{open=0}})
+    }else if(page==1){
+     com.itos.coui.topappbar.TopAppBar(title={T(pages[1],17,true)})
     }else{
      com.itos.coui.topappbar.LargeTopAppBar(
       title = { BasicText(visit?.title ?: settings.title ?: pages[page],
@@ -507,8 +510,7 @@ class MainActivity: ComponentActivity(){
        }
       }
       page==1->{
-       val contactPad=remember(behavior.state,pad,density){behavior.state.contentPadding(pad,density)}
-       ContactsPage(accounts,scopeSlot,!busy,contactList,contactPad,contactQuery,{contactQuery=it},
+       ContactsPage(accounts,scopeSlot,!busy,contactList,pad,contactQuery,{contactQuery=it},
            manageMailboxes={manageMailboxes()},compose={address->write(address)})
       }
       else->key(page,settings,visit){val sectionPad=remember(behavior.state,pad,density){behavior.state.contentPadding(pad,density)}
