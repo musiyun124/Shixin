@@ -1,13 +1,40 @@
 package app.shixin.mail
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.itos.coui.button.CouiButtonStyle
+import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.Dialog
+import com.itos.coui.effect.couiButtonFeedback
+import com.itos.coui.icon.Icon
+import com.itos.coui.layout.CouiPageDefaults
+import com.itos.coui.layout.Item
+import com.itos.coui.menu.CouiMenuItem
+import com.itos.coui.menu.Menu
+import com.itos.coui.menu.couiMenuAnchor
+import com.itos.coui.menu.rememberCouiMenuAnchor
+import com.itos.coui.text.CouiTextKind
+import com.itos.coui.text.Text
+import com.itos.coui.theme.CouiTheme
 import kotlinx.coroutines.*
-
 @Composable internal fun TranslationSettings(vault:LocalVault, onOpenProvider:(Engine?)->Unit){
     val scope=rememberCoroutineScope()
     var configs by remember { mutableStateOf(emptyList<Engine>()) }
@@ -67,15 +94,28 @@ import kotlinx.coroutines.*
     var modelsUrl by remember { mutableStateOf(initial?.modelsUrl.orEmpty()) }
     var models by remember { mutableStateOf(initial?.models ?: emptyList()) }
     var model by remember { mutableStateOf(initial?.model.orEmpty()) }
-    var headersText by remember { mutableStateOf(initial?.headers?.joinToString("\n"){"${it.first}: ${it.second}"}.orEmpty()) }
+    var headers by remember { mutableStateOf(initial?.headers ?: emptyList()) }
+    var headersOpen by remember { mutableStateOf(false) }
+    var keyDialog by remember { mutableStateOf(false) }
+    var keyInput by remember { mutableStateOf("") }
+    var keyVisible by remember { mutableStateOf(false) }
     var addOpen by remember { mutableStateOf(false) }
     var newModel by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     val effectiveKey=key.trim().takeIf{it.isNotEmpty()} ?: current?.key.orEmpty()
+    fun currentHeaders():List<Pair<String,String>>{
+        val hdr=headers.filter{it.first.isNotBlank()||it.second.isNotBlank()}.map{it.first.trim() to it.second.trim()}
+        if(hdr.any{it.first.isEmpty()})throw IllegalArgumentException("请填写请求头名称")
+        hdr.forEach{(n,v)->
+            if(!validAiHeaderName(n))throw IllegalArgumentException("自定义请求头名称不合法：$n")
+            if(!validAiHeaderValue(v))throw IllegalArgumentException("自定义请求头内容不合法：$n")
+        }
+        return hdr
+    }
     fun buildEngine():Engine{
-        val hdr=parseAiHeaders(headersText).map{it.name to it.value}
+        val hdr=currentHeaders()
         return Engine.create(name.trim(),base.trim(),model.trim(),effectiveKey.trim(),
             preset=preset,protocol=protocol,modelsUrl=modelsUrl.trim(),models=models,headers=hdr,
             id=current?.id ?: java.util.UUID.randomUUID().toString())
@@ -105,7 +145,7 @@ import kotlinx.coroutines.*
         val b=base.trim();val k=effectiveKey.trim()
         if(b.isEmpty()){error="请填写基础 URL";return}
         if(k.isEmpty()){error="请填写 API Key";return}
-        val hdr=try{parseAiHeaders(headersText).map{it.name to it.value}}
+        val hdr=try{currentHeaders()}
             catch(e:IllegalArgumentException){error=e.message?:"自定义请求头格式错误";return}
         busy=true
         scope.launch {
@@ -140,7 +180,7 @@ import kotlinx.coroutines.*
         val b=base.trim();val k=effectiveKey.trim()
         if(b.isEmpty()){error="请填写基础 URL";return}
         if(k.isEmpty()){error="请填写 API Key";return}
-        val hdr=try{parseAiHeaders(headersText).map{it.name to it.value}}
+        val hdr=try{currentHeaders()}
             catch(e:IllegalArgumentException){error=e.message?:"自定义请求头格式错误";return}
         busy=true
         scope.launch {
@@ -163,10 +203,10 @@ import kotlinx.coroutines.*
                 com.itos.coui.text.Text(text="文字翻译",kind=com.itos.coui.text.CouiTextKind.ItemValue,color=colors.onSurfaceVariant)
             }){com.itos.coui.text.Text(text="服务类型",kind=com.itos.coui.text.CouiTextKind.ItemTitle)}
             Field("供应商名称",name,!busy,limit=60){name=it}
-            ChoiceRow("协议",AI_PROTOCOLS.map{it.second},AI_PROTOCOLS.indexOfFirst{it.first==protocol}.coerceAtLeast(0),!busy){ idx->
+            AnchorMenuRow("协议",AI_PROTOCOLS.map{it.second},AI_PROTOCOLS.indexOfFirst{it.first==protocol}.coerceAtLeast(0),!busy){ idx->
                 protocol=AI_PROTOCOLS[idx].first;status="";error=""
             }
-            ChoiceRow("供应商预设",AI_PRESETS.map{it.label},AI_PRESETS.indexOfFirst{it.id==preset}.let{if(it<0)0 else it},!busy){ idx->
+            AnchorMenuRow("供应商预设",AI_PRESETS.map{it.label},AI_PRESETS.indexOfFirst{it.id==preset}.let{if(it<0)0 else it},!busy){ idx->
                 val p=AI_PRESETS[idx];preset=p.id
                 if(p.id!="custom"){
                     protocol=p.protocol;base=p.base;modelsUrl=p.modelsUrl
@@ -175,9 +215,10 @@ import kotlinx.coroutines.*
                 status="";error=""
             }
             Field("基础 URL",base,!busy,limit=500,keyboard=androidx.compose.ui.text.input.KeyboardType.Uri){base=it;status="";error=""}
-            Field("API Key",key,!busy,password=true){key=it;status="";error=""}
-            T(if(current!=null)"保存在本地。留空会保留已保存的密钥。" else "保存在本地，不会写入译文缓存或导出。",13,
-                c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=16.dp,vertical=2.dp),lines=2)
+            Item(enabled=!busy,onClick={keyInput="";keyVisible=false;keyDialog=true},
+                summary={Text(text=if(current!=null)"保存在本地。留空会保留已保存的密钥。" else "保存在本地，不会写入译文缓存或导出。",
+                    kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
+                trailing={PreferenceArrow()}){Text(text="API Key",kind=CouiTextKind.ItemTitle)}
             com.itos.coui.layout.Divider()
             com.itos.coui.layout.Item(enabled=!busy,onClick={test()},trailing={PreferenceArrow()}){
                 com.itos.coui.text.Text(text="测试连接",kind=com.itos.coui.text.CouiTextKind.ItemTitle)
@@ -217,9 +258,57 @@ import kotlinx.coroutines.*
             Field("模型列表 URL",modelsUrl,!busy,limit=500,keyboard=androidx.compose.ui.text.input.KeyboardType.Uri){modelsUrl=it;status="";error=""}
             T("可选。留空时使用该协议默认的模型列表端点。"+(defaultModelUrl?.let{"\n默认：$it"}.orEmpty()),13,
                 c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=16.dp,vertical=2.dp),lines=3)
-            Field("自定义请求头",headersText,!busy,multiline=true,limit=4096){headersText=it}
-            T("可选。每行一个 Name: value，随每次请求发送；同名时覆盖内置请求头（含 Authorization）。",13,
-                c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=16.dp,vertical=2.dp),lines=4)
+        }
+        MailForm("自定义请求头") {
+            Item(enabled=!busy,onClick={headersOpen=!headersOpen},
+                summary={Text(text=if(headers.isEmpty())"未设置" else "已设置 ${headers.size} 项",
+                    kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
+                trailing={PreferenceArrow(popup=true)}){Text(text="自定义请求头",kind=CouiTextKind.ItemTitle)}
+            if(headersOpen){
+                headers.forEachIndexed { idx, entry ->
+                    Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                            Box(Modifier.weight(1f)){Field("名称",entry.first,!busy,limit=64){ v->headers=headers.toMutableList().also{it[idx]=v to entry.second} }}
+                            Box(Modifier.size(44.dp).clickable(enabled=!busy,role=Role.Button){headers=headers.toMutableList().also{it.removeAt(idx)}},contentAlignment=Alignment.Center){
+                                Icon(Modifier.size(22.dp),trashHeaderIcon,contentDescription="删除请求头",tint=colors.onSurfaceVariant)
+                            }
+                        }
+                        var showValue by remember(idx,headers.size){mutableStateOf(false)}
+                        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+                            Box(Modifier.weight(1f)){Field("值",entry.second,!busy,password=!showValue,limit=2048){ v->headers=headers.toMutableList().also{it[idx]=entry.first to v} }}
+                            Box(Modifier.size(44.dp).clickable(enabled=!busy,role=Role.Button){showValue=!showValue},contentAlignment=Alignment.Center){
+                                Icon(Modifier.size(22.dp),if(showValue)eyeOffIcon else eyeIcon,contentDescription=if(showValue)"隐藏值" else "显示值",tint=colors.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+                Item(enabled=!busy,onClick={headers=headers+("" to "")}){
+                    Text(text="＋ 添加请求头",kind=CouiTextKind.ItemTitle,color=colors.accentOnSurface)
+                }
+                T("可覆盖 User-Agent 等请求头；同名时覆盖内置请求头（含 Authorization）。",13,
+                    c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=3)
+            }
+        }
+        if(keyDialog){
+            Dialog(title="API Key",onDismissRequest={keyDialog=false},
+                confirmAction=CouiDialogAction("确认",{
+                    val value=keyInput.trim()
+                    if(value.isNotEmpty()){key=value;status="";error=""}
+                    keyDialog=false;keyInput=""
+                }),
+                dismissAction=CouiDialogAction("取消",{keyDialog=false;keyInput=""})){
+                Box(Modifier.fillMaxWidth().padding(horizontal=4.dp).background(colors.card,RoundedCornerShape(14.dp)).padding(horizontal=8.dp,vertical=2.dp)){
+                    com.itos.coui.textfield.TextField(modifier=Modifier.fillMaxWidth(),value=keyInput,onValueChange={keyInput=it},
+                        enabled=!busy,minLines=1,maxLines=1,contentPadding=PaddingValues(horizontal=4.dp,vertical=12.dp),
+                        placeholder="API Key",
+                        visualTransformation=if(keyVisible)VisualTransformation.None else PasswordVisualTransformation(),
+                        trailing={
+                            Box(Modifier.size(40.dp).clickable(enabled=!busy,role=Role.Button){keyVisible=!keyVisible},contentAlignment=Alignment.Center){
+                                Icon(Modifier.size(20.dp),if(keyVisible)eyeOffIcon else eyeIcon,contentDescription=if(keyVisible)"隐藏密钥" else "显示密钥",tint=colors.onSurfaceVariant)
+                            }
+                        })
+                }
+            }
         }
         if(status.isNotBlank())T(status,14,c=colors.accentOnSurface,m=Modifier.padding(horizontal=24.dp,vertical=4.dp),lines=4)
         if(error.isNotBlank())T(error,14,c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=24.dp,vertical=4.dp),lines=5)
@@ -286,5 +375,38 @@ import kotlinx.coroutines.*
     }
     if(replace)Confirm("替换草稿正文？","只替换正文，不会发送邮件。","替换",{replace=false}){
         replace=false;output?.let{applyDraft?.invoke(it.text)}
+    }
+}
+
+private fun uiStroke(name:String,path:String,width:Float=1.8f)=ImageVector.Builder(name,24.dp,24.dp,24f,24f).addPath(
+    pathData=PathParser().parsePathString(path).toNodes(),stroke=SolidColor(Color.Black),strokeLineWidth=width,
+    strokeLineCap=StrokeCap.Round,strokeLineJoin=StrokeJoin.Round).build()
+private val eyeIcon by lazy{uiStroke("Eye","M2 12Q12 4 22 12Q12 20 2 12Z M12 9A3 3 0 1 1 12 15A3 3 0 1 1 12 9Z")}
+private val eyeOffIcon by lazy{uiStroke("EyeOff","M3 3L21 21 M2 12Q7 6.5 12 6.5Q17 6.5 22 12 M7 16.2Q9.4 17.5 12 17.5Q14.6 17.5 17 16.2")}
+private val trashHeaderIcon by lazy{uiStroke("TrashHeader","M3 6H21 M9 6V3H15V6 M5 6L6 20Q6 21 8 21H16Q18 21 18 20L19 6 M10 10V17 M14 10V17")}
+
+// Right-anchored COUI menu row: current value stays visible, popup opens beside the row.
+@Composable private fun AnchorMenuRow(
+    title:String, labels:List<String>, selected:Int, enabled:Boolean, onSelect:(Int)->Unit
+){
+    if(labels.isEmpty())return
+    val safe=selected.coerceIn(labels.indices)
+    val anchor=rememberCouiMenuAnchor()
+    val source=remember{MutableInteractionSource()}
+    val palette=CouiPageDefaults.themeColors()
+    var expanded by remember{mutableStateOf(false)}
+    Box(Modifier.fillMaxWidth()){
+        Item(modifier=Modifier.couiMenuAnchor(anchor)
+            .couiButtonFeedback(CouiTheme.isDark,source,true,list=true,hoverLocked=expanded)
+            .clickable(enabled=enabled,interactionSource=source,indication=null,role=Role.Button){ if(enabled)anchor.open{expanded=true} },
+            trailing={
+                Text(text=labels[safe],kind=CouiTextKind.ItemValue,
+                    color=if(expanded)colors.accentOnSurface else palette.summary,
+                    modifier=Modifier.widthIn(max=176.dp).padding(start=16.dp),maxLines=2,overflow=TextOverflow.Ellipsis)
+                PreferenceArrow(popup=true)
+            }){Text(text=title,kind=CouiTextKind.ItemTitle,color=palette.title,maxLines=2)}
+        Menu(expanded=enabled && expanded,anchor=anchor,onDismissRequest={expanded=false},
+            items=labels.mapIndexed{i,label->CouiMenuItem(i,label,selected=i==safe)},
+            onItemClick={ item-> expanded=false; onSelect(item.value) })
     }
 }

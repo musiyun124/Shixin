@@ -116,14 +116,26 @@ private fun makePreview(data:Download):Preview {
         else -> "无法获取附件，请检查网络及邮箱状态。"
     }
     var attempt by remember(mail.identity) { mutableIntStateOf(0) }
-    // Attachments load automatically with the message; there is no separate toggle.
+    val vault=remember{LocalVault.get(context)}
+    val fileRef=remember(mail.identity,account.owner){fingerprint("sx-files-v1",account.owner,mail.slot.toString(),mail.uid.toString(),mail.messageId,mail.time.toString())}
+    // Metadata is cached locally, so reopening a message shows its attachments immediately
+    // without a network request and without flashing a loading line.
     LaunchedEffect(mail.identity, enabled, attempt) {
         if (!enabled || files != null) return@LaunchedEffect
-        progress="正在获取附件列表…"; error=""
-        try { files=withContext(Dispatchers.IO){source().list()} }
+        val cached=runCatching{vault.read(account.owner,LocalVault.FILES,fileRef)}.getOrNull()
+        if(cached!=null){
+            runCatching{decodeRemoteFiles(cached)}.onSuccess{ files=it; return@LaunchedEffect }
+        }
+        error=""
+        val ticker=launch{ delay(400); if(files==null) progress="正在获取附件列表…" }
+        try {
+            val listed=withContext(Dispatchers.IO){source().list()}
+            files=listed
+            runCatching{vault.write(account.owner,LocalVault.FILES,fileRef,encodeRemoteFiles(listed))}
+        }
         catch (e:CancellationException) { throw e }
         catch (e:Exception) { error=trouble(e) }
-        finally { progress="" }
+        finally { ticker.cancel(); progress="" }
     }
     val save=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val file = pendingSave
@@ -185,7 +197,11 @@ private fun makePreview(data:Download):Preview {
         if(progress.isNotEmpty()) Text(text=progress,kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)
         if(error.isNotEmpty()) {
             Text(text=error,kind=CouiTextKind.ItemSummary)
-            Action("重试",ready){ error=""; files=null; attempt++ }
+            Action("重试",ready){
+                error=""; files=null
+                runCatching{vault.delete(account.owner,LocalVault.FILES,fileRef)}
+                attempt++
+            }
         }
         if(list!=null && list.isNotEmpty()) {
             Text(text="附件 ${list.size} 个 · 单个文件最多 12 MiB。另存的副本由所选位置管理。",
@@ -222,6 +238,28 @@ private fun makePreview(data:Download):Preview {
                     Text(text=current.content,kind=CouiTextKind.ItemSummary,modifier=Modifier.padding(horizontal=18.dp))
                 }
             }
+        }
+    }
+}
+
+private fun encodeRemoteFiles(files:List<RemoteFile>):String{
+    val array=org.json.JSONArray()
+    for(f in files){
+        array.put(org.json.JSONObject().put("p",org.json.JSONArray(f.path)).put("n",f.name).put("m",f.mime)
+            .put("s",f.size).put("src",f.source).put("id",f.partId))
+    }
+    return array.toString()
+}
+private fun decodeRemoteFiles(raw:String):List<RemoteFile>{
+    val array=org.json.JSONArray(raw)
+    return buildList{
+        for(i in 0 until array.length()){
+            val o=array.getJSONObject(i)
+            val path=o.optJSONArray("p")?:continue
+            val parts=List(path.length()){path.getInt(it)}
+            val name=o.getString("n");val mime=o.getString("m");val source=o.getString("src")
+            if(name.isBlank()||mime.isBlank()||source.isBlank())continue
+            add(RemoteFile(parts,name,mime,o.optLong("s",-1L),source,o.optString("id","")))
         }
     }
 }

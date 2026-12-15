@@ -14,6 +14,8 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.*
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.ui.input.pointer.pointerInput
@@ -534,98 +536,82 @@ class MainActivity: ComponentActivity(){
        ){pad->FolderDetail(stores,owner,filter,item,size,pad)}
       }
       "reader" -> {
-       val mail=if(open==0L)null else rows.firstOrNull{it.identity==open}
-       val acc=if(mail==null)null else accounts.firstOrNull{it.slot==mail.slot}
-       if(mail==null||acc==null){LaunchedEffect(Unit){backFrom("reader")}}
+       val allMail=remember(snapshot){snapshot.rowsFor(-1).map{it.mail}}
+       val mailList=remember{mutableStateOf(allMail)}
+       mailList.value=allMail
+       val startIndex=allMail.indexOfFirst{it.identity==open}
+       if(open==0L || startIndex<0){LaunchedEffect(Unit){backFrom("reader")}}
        else {
-        var translating by remember(open){mutableStateOf(false)}
-        // Swipe switches within all received inbox mail, newest first; never loops.
-        val allMail=remember(snapshot){snapshot.rowsFor(-1).map{it.mail}}
-        val index=allMail.indexOfFirst{it.identity==mail.identity}
-        val prev=if(index>0)allMail[index-1] else null
-        val next=if(index in 0 until allMail.lastIndex)allMail[index+1] else null
-        fun switchTo(target:Letter){
-            if(busy)return
-            note=""
-            open=target.identity
-            val mark=auto && target.unread
-            val oldImages=needsMailLayout(target.html)
-            if(target.body==null || oldImages)sync(id=target.uid,mark=mark)
-            else if(mark)update(target.copy(unread=false))
-        }
-        val threshold=with(density){80.dp.toPx()}
-        val swipeModifier=Modifier.pointerInput(open,prev?.identity,next?.identity){
-            awaitEachGesture{
-                val down=awaitFirstDown(requireUnconsumed=false,pass=PointerEventPass.Initial)
-                var totalX=0f;var totalY=0f;var decided=false;var horizontal=false
-                while(true){
-                    val event=awaitPointerEvent(PointerEventPass.Initial)
-                    val change=event.changes.firstOrNull{it.id==down.id}?:break
-                    if(!change.pressed)break
-                    val delta=change.positionChange();totalX+=delta.x;totalY+=delta.y
-                    if(!decided){
-                        val slop=viewConfiguration.touchSlop
-                        if(kotlin.math.abs(totalX)>slop || kotlin.math.abs(totalY)>slop){
-                            decided=true;horizontal=kotlin.math.abs(totalX)>kotlin.math.abs(totalY)
-                            if(!horizontal)break
-                        }
-                    }
-                    if(decided && horizontal)change.consume()
-                }
-                if(decided && horizontal){
-                    if(totalX>threshold && prev!=null)switchTo(prev)
-                    else if(totalX<-threshold && next!=null)switchTo(next)
-                }
+        val pagerState=rememberPagerState(initialPage=startIndex,pageCount={mailList.value.size})
+        val translatingIds=remember{mutableStateListOf<Long>()}
+        LaunchedEffect(pagerState){
+            snapshotFlow{pagerState.settledPage}.collect{ page->
+                val target=mailList.value.getOrNull(page) ?: return@collect
+                if(open!=target.identity)open=target.identity
+                val old=needsMailLayout(target.html)
+                if(target.body==null || old){ if(!busy)sync(id=target.uid,mark=auto && target.unread) }
+                else if(auto && target.unread)update(target.copy(unread=false))
             }
         }
-        val labels=listOf("转发",if(mail.star)"取消收藏" else "收藏","删除",if(translating)"原文" else "翻译")
-        val icons=remember(mail.star,translating){listOf(readerForwardIcon,readerIcon(1,mail.star),readerTrashIcon,readerIcon(2,false))}
-        val runAction:(Int)->Unit={i->when(i){
-         0->if(mail.body!=null){editor=EditDraft(acc,respond(mail,true));push("editor")} else note="请先下载正文"
-         1->update(mail.copy(star=!mail.star))
-         2->if(!busy)toTrash=listOf(mail)
-         3->translating=!translating
-        }}
-        val readerScroll=key(open){rememberScrollState()}
-        com.itos.coui.layout.Scaffold(
-         topBar={com.itos.coui.topappbar.TopAppBar(title={},navigationIcon={RoundBack{backFrom("reader")}},
-          actions={TopIconAction(readerPencilIcon,"回复",!busy && mail.body!=null){editor=EditDraft(acc,respond(mail,false));push("editor")}})},
-         bottomBar={
-          Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(10.dp),horizontalArrangement=Arrangement.Center){
-           if(android.os.Build.VERSION.SDK_INT>=34){
-            com.itos.coui.floatingtoolbar.FloatingToolbar(items=labels.mapIndexed{i,s->com.itos.coui.floatingtoolbar.CouiFloatingToolbarItem(i,s,icons[i],!busy && (mail.body!=null||i==1||i==2))},onItemClick=runAction)
-           }else labels.forEachIndexed{i,s->Action(s,!busy && (mail.body!=null||i==1||i==2)){runAction(i)}}
+        val current=mailList.value.getOrNull(pagerState.currentPage) ?: allMail.getOrNull(startIndex) ?: allMail.first()
+        val acc=accounts.firstOrNull{it.slot==current.slot}
+        if(acc==null){LaunchedEffect(Unit){backFrom("reader")}}
+        else {
+         val translating=current.identity in translatingIds
+         val labels=listOf("转发",if(current.star)"取消收藏" else "收藏","删除",if(translating)"原文" else "翻译")
+         val icons=remember(current.star,translating){listOf(readerForwardIcon,readerIcon(1,current.star),readerTrashIcon,readerIcon(2,false))}
+         val runAction:(Int)->Unit={i->when(i){
+          0->if(current.body!=null){editor=EditDraft(acc,respond(current,true));push("editor")} else note="请先下载正文"
+          1->update(current.copy(star=!current.star))
+          2->if(!busy)toTrash=listOf(current)
+          3->if(current.identity in translatingIds)translatingIds.remove(current.identity) else translatingIds.add(current.identity)
+         }}
+         com.itos.coui.layout.Scaffold(
+          topBar={com.itos.coui.topappbar.TopAppBar(title={},navigationIcon={RoundBack{backFrom("reader")}},
+           actions={TopIconAction(readerPencilIcon,"回复",!busy && current.body!=null){editor=EditDraft(acc,respond(current,false));push("editor")}})},
+          bottomBar={
+           Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(10.dp),horizontalArrangement=Arrangement.Center){
+            if(android.os.Build.VERSION.SDK_INT>=34){
+             com.itos.coui.floatingtoolbar.FloatingToolbar(items=labels.mapIndexed{i,s->com.itos.coui.floatingtoolbar.CouiFloatingToolbarItem(i,s,icons[i],!busy && (current.body!=null||i==1||i==2))},onItemClick=runAction)
+            }else labels.forEachIndexed{i,s->Action(s,!busy && (current.body!=null||i==1||i==2)){runAction(i)}}
+           }
           }
-         }
-        ){pad->
-         Box(Modifier.fillMaxSize().then(swipeModifier)){
-          Column(Modifier.fillMaxSize().verticalScroll(readerScroll).padding(pad).padding(horizontal=12.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-           var details by remember(open){mutableStateOf(false)}
-           T(mail.title,22,true,lines=10)
-           Row(verticalAlignment=Alignment.CenterVertically){
-            T(senderLabel(mail.from),16,true,a,Modifier.weight(1f))
-            T(stamp(mail.time),12,c=muted)
-            ReaderDetailsToggle(details) { details=!details }
+         ){pad->
+          HorizontalPager(state=pagerState,modifier=Modifier.fillMaxSize().padding(pad),pageSpacing=12.dp,beyondViewportPageCount=0){ page->
+           val mail=mailList.value.getOrNull(page)
+           val pageAcc=if(mail==null)null else accounts.firstOrNull{it.slot==mail.slot}
+           if(mail!=null && pageAcc!=null){
+            val readerScroll=key(mail.identity){rememberScrollState()}
+            var details by remember(mail.identity){mutableStateOf(false)}
+            val pageTranslating=mail.identity in translatingIds
+            Column(Modifier.fillMaxSize().verticalScroll(readerScroll).padding(horizontal=12.dp,vertical=12.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+             T(mail.title,22,true,lines=10)
+             Row(verticalAlignment=Alignment.CenterVertically){
+              T(senderLabel(mail.from),16,true,a,Modifier.weight(1f))
+              T(stamp(mail.time),12,c=muted)
+              ReaderDetailsToggle(details) { details=!details }
+             }
+             if(details) ReaderAddresses(mail.from,pageAcc.address)
+             val code=remember(mail.identity,mail.title,mail.body){verificationCode(mail.title,mail.body)}
+             if(code!=null)VerifyCodeCard(code,!busy){
+              note=if(copyVerifyCode(this@MainActivity,code))"验证码已复制" else "复制失败，请长按正文手动选择"
+             }
+             if(note.isNotEmpty())T(note,14,c=muted,lines=3)
+             val markup=mail.html
+             val downloading=busy && note=="下载正文…"
+             if(mail.body==null){
+              if(downloading)T("正在下载正文…",14,c=muted) else Action("下载正文",!busy){sync(id=mail.uid)}
+             }else if(needsMailLayout(markup) && downloading){
+              T("正在更新排版…",14,c=muted)
+             }else if(pageTranslating){
+              TranslationPanel(vault,pageAcc,mail.body,markup,size,"简体中文")
+             }else{
+              if(!markup.isNullOrBlank())HtmlReader(markup,size,pageAcc.owner,vault){ }
+              else androidx.compose.foundation.text.selection.SelectionContainer{T(mail.body,size,lines=Int.MAX_VALUE)}
+             }
+             IncomingFiles(pageAcc,mail,stores,!busy)
+            }
            }
-           if(details) ReaderAddresses(mail.from,acc.address)
-           val code=remember(mail.identity,mail.title,mail.body){verificationCode(mail.title,mail.body)}
-           if(code!=null)VerifyCodeCard(code,!busy){
-            note=if(copyVerifyCode(this@MainActivity,code))"验证码已复制" else "复制失败，请长按正文手动选择"
-           }
-           if(note.isNotEmpty())T(note,14,c=muted,lines=3)
-           val markup=mail.html
-           val downloading=busy && note=="下载正文…"
-           if(mail.body==null){
-            if(downloading)T("正在下载正文…",14,c=muted) else Action("下载正文",!busy){sync(id=mail.uid)}
-           }else if(needsMailLayout(markup) && downloading){
-            T("正在更新排版…",14,c=muted)
-           }else if(translating){
-            TranslationPanel(vault,acc,mail.body,markup,size,"简体中文")
-           }else{
-            if(!markup.isNullOrBlank())HtmlReader(markup,size,acc.owner,vault){ }
-            else androidx.compose.foundation.text.selection.SelectionContainer{T(mail.body,size,lines=Int.MAX_VALUE)}
-           }
-           IncomingFiles(acc,mail,stores,!busy)
           }
          }
         }

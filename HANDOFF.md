@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.43-reader-cache`（versionCode 63），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
-- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.43 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `d9f58a5db542da9a2480193cbc872a68b6914a2b7799a6cc510d343911e3cf56`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前源码版本：`0.6.44-reader-pager`（versionCode 64），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.44 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `6c4d04fa8e4151a413fc2787e6c05e6530f1ee5c50162995e8c4297671394ea0`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -44,6 +44,8 @@ bash check-mail.sh
 ## 已验证范围
 
 - `bash check-mail.sh` 离线回归通过。
+- v0.6.44 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
+- v0.6.44 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
 - v0.6.43 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
 - v0.6.43 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
 - v0.6.42 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
@@ -110,6 +112,7 @@ bash check-mail.sh
 - **历史踩坑**：Android ICU 曾拒绝 CSS 正则中未转义的 `}` 导致打开闪退；v0.6.42 起 CSS 不再由正则解析（只保留简单的 `@media max-width` 与 `width: Npx` 检测），不要再把 CSS 交给复杂正则。
 - 远程图片下载（`Pictures.kt`）与 AI 翻译/模型列表请求（`Translate.kt`）统一使用移动端 Chrome UA `MOBILE_UA`（定义在 `TextPlan.kt`，通用 Android 13 标识，不含真实机型），图片下载额外带 `Accept` 与 `Accept-Language`。
 - **v0.6.43 阅读器布局与缓存（重要）**：阅读器顶栏左侧返回、右上角铅笔 `readerPencilIcon` 回复（`TopIconAction`）；底栏 FloatingToolbar 固定 4 项：转发 `readerForwardIcon`、收藏（`readerIcon(1, star)`）、删除 `readerTrashIcon`（走 `toTrash` 确认后批量 TRASH）、翻译（最右，`readerIcon(2)`，切换 TranslationPanel/原文）；无「更多」菜单，原菜单项（标为已读、查看附件开关、纯文本/排版、重新获取图文、归档、移动到…、移入回收站）均已移除；`MoveDialogs`/`listMoveTargets`/`moveFromInbox` 不再被阅读器调用（相关类和测试保留）。附件 `IncomingFiles` 改为进入邮件自动加载列表（`LaunchedEffect(mail.identity, enabled, attempt)`，去掉「查看附件/收起附件」开关，空列表不显示，出错可重试）。阅读器左右滑切邮件：`pointerInput` + `awaitEachGesture` 在 Initial pass 累积位移，超过 `viewConfiguration.touchSlop` 判定水平并 `consume()`，松手超过 80dp 触发；范围 `snapshot.rowsFor(-1)` 全部已接收邮件（时间倒序），`index-1` 为上一封（右滑）、`index+1` 为下一封（左滑），不循环；`switchTo` 设置 `open` 并按需 `sync`/标已读；`readerScroll=key(open){rememberScrollState()}` 保证切邮件回顶部。渲染缓存：`HtmlReader(html,size,owner,vault,fallback)` 用 `renderCacheKey=fingerprint("sx-render-v1",html,"remote"/"local")` 读写 `LocalVault.RENDER`（JSON `{c,m,w}`，≤3.5M 字符才写，`LocalVault.write` 增加 `max` 参数允许 4MB），只调用一次 `pictures(html,remote)`，不再先发布无图内容再替换。`openMail`/`switchTo` 对 `needsMailLayout(x.html)`（sx5 及更早）总是触发 `sync(id=uid)` 一次重新下载原始 HTML，阅读器在 `busy && note=="下载正文…"` 时显示「正在下载正文…/正在更新排版…」占位，避免先闪旧版再刷新。
+- **v0.6.44 阅读器分页与供应商表单**：阅读器正文改 `HorizontalPager`（`rememberPagerState(initialPage=startIndex, pageCount={mailList.value.size})`，`mailList` 用 `mutableStateOf` 包裹以让 pageCount/页面内容始终读到最新 snapshot 列表；`pageSpacing=12.dp`、`beyondViewportPageCount=0`）；`snapshotFlow{pagerState.settledPage}` 同步 `open` 并触发未下载/旧排版的 `sync` 与标已读；翻译状态用 `translatingIds` 列表按邮件 identity 记录；删除仍走 `toTrash` 确认。附件缓存：`LocalVault.FILES`、`fileRef=fingerprint("sx-files-v1",owner,slot,uid,messageId,time)`，`IncomingFiles` 先读缓存，缺失才 `source().list()` 并写回，400ms 后才显示拉取提示，重试会删除缓存。`TranslationUi.ProviderEditor`：`AnchorMenuRow`（`rememberCouiMenuAnchor` + `couiMenuAnchor` + `Menu(anchor=...)`）用于协议/预设；API Key 行打开 `Dialog` 内白色圆角 `TextField` + 眼睛切换 + 取消/确认（留空保留旧 Key）；请求头状态由文本改为 `List<Pair<String,String>>`，折叠卡片「未设置/已设置 N 项」，逐项名称/值（可切换明文、删除）+「＋ 添加请求头」，校验走 `validAiHeaderName/validAiHeaderValue`，仍允许覆盖 Authorization。注意 TranslationUi.kt 曾因替换 import 丢失 `package` 行导致编译失败，改动文件头时保留 package。
 - 远程图片策略、自动缓存正文、显示摘要、打开时标为已读、单次收取数量等设置项使用当前中文命名；正文字号三档 `15sp/17sp/20sp`，使用中英文预览和固定高度测量，`previewMeasurePolicy` 根据字体缩放测量取最高，仅渲染当前项；旧 `textSize` 非标准值回退标准。
 - 验证码识别与一键复制：`VerifyCode.kt` 从主题与正文中按关键词（验证码、校验码、动态码、安全码、verification／security／login code、one-time password、OTP、passcode 等）在关键词后 48 字符窗口内取候选，支持全角数字和 `483 920`／`483-920` 写法；电话、订单号、快递单号、金额、日期、版本号与同位重复数字会被排除，未命中提示语时不显示。`VerifyCodeUi.kt` 在阅读器（含「更多」分类里的只读详情）标题区显示「邮件中的验证码 + 复制」，只把验证码本身写入剪贴板，不复制上下文；识别完全在本机进行，不写入缓存、不发送给翻译服务。
 - 写信、回复、转发、抄送、密送、附件与本地草稿，附件和草稿加密存储。
