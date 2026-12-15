@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.33-google-picker`（versionCode 53），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
-- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.33 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `8f2d9d5e1c36c57c6e1557aa6b42dee0dd7430d25ea1952eaaa6adeef742ee7d`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前源码版本：`0.6.34-contacts-scroll`（versionCode 54），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.34 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `4ad70ee2b804690b5f44e0791e33296fa36d83cc55837a58e01bda49b0a6d45e`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -44,6 +44,8 @@ bash check-mail.sh
 ## 已验证范围
 
 - `bash check-mail.sh` 离线回归通过。
+- v0.6.34 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
+- v0.6.34 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke` 在新 APK 上全部通过。
 - v0.6.33 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
 - v0.6.33 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke` 在新 APK 上全部通过；ART 上核对过 `AuthorizationRequest$Prompt.SELECT_ACCOUNT=2` 与 `Builder.setPrompt(int)` 存在。
 - v0.6.32 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
@@ -67,7 +69,8 @@ bash check-mail.sh
 - 只支持从右向左滑动露出星标和删除圆按钮；右滑只用于收起，带跟手、回弹、48dp 触达与删除前确认。不要加右滑展开。
 - 联系人从当前收件箱本地缓存提取近期发件人，自动去重并排除自己地址，按姓名/地址搜索；点联系人写信时再单选或多选发件账户，不申请系统通讯录权限。
 - 联系人页搜索是 COUI 官方常驻搜索 `SearchBar`（悬浮胶囊，API 34+ 模糊材质，展开分裂取消按钮），放在 `TopAppBarSurface` 顶栏里：`Column(statusBarsPadding) { Row(64dp 标题「联系人」); SearchBar(padding vertical 6dp) }`，`fadeHeight = 标题+搜索+12dp + bottomExtension`。不要再退回自绘胶囊 + `Column` 内 `TextField`（v0.6.31 的做法：不悬浮、列表被挤到搜索栏下方）。搜索状态为 `contactSearching`/`contactState=rememberCouiSearchBarState(contactSearching)`，`onExpandedChange` 收起时清空 `contactQuery`，`BackHandler(page==1 && (contactSearching||contactQuery.isNotEmpty()))` 只关搜索不返回上一页；离开联系人页时 `remember(page)` 自动复位。
-- 联系人页列表必须铺满正文视口并让内容从悬浮栏下方滚过：`LazyColumn(Modifier.fillMaxSize().padding(horizontal=16.dp), contentPadding = pad 上+4dp/下+12dp)`，不要再套 `Modifier.padding(pad)`（那会把列表限制在顶栏和底栏之间）。v0.6.31 的「不打字就不能滚动」根因是列表只有 8 条、视口被 `padding(pad)` 缩小后内容恰好装得下；现在 `contentPadding` 让内容高于视口，无键盘也能滚。
+- 联系人页列表必须铺满正文视口并让内容从悬浮栏下方滚过：`LazyColumn(Modifier.fillMaxSize().padding(horizontal=16.dp), contentPadding = pad 上+8dp/下+12dp)`，不要再套 `Modifier.padding(pad)`（那会把列表限制在顶栏和底栏之间）。
+- v0.6.34 联系人「卡住」根因：联系人只有 8 条，加上 `contentPadding` 后总高仍小于视口；键盘打开、列表被滚过之后收起键盘，视口恢复原高度而 LazyList 保留旧滚动偏移，顶部联系人半藏在悬浮搜索栏模糊区下、底部留白，且因内容装得下无法再滚动。修复：`LaunchedEffect(list)` 用 `snapshotFlow` 观察「最后一项下方留白 > 8px」，先用 `list.scrollBy(-blank)` 收回（长列表停在底部也能保持底部），下一帧仍留白则 `list.scrollToItem(0)` 兜底。不要再删除这段回正逻辑，否则问题复发。注意联系人数量不足以填满屏幕时本来就没有可滚动内容属正常。
 - 联系人页不再显示「所有邮箱 · 近期发件人」灰字分组标题；`ContactsPage` 不再接收 `changeQuery`，`MailTabStrip` 之类的范围文案只出现在收件箱。
 - 联系人行是单张分组卡片：`ContactSingle/ContactFirst/ContactLast` 圆角常量为文件级，行间用 `Divider(startIndent=16.dp,endIndent=16.dp)`，与收件箱 `InboxSingle/First/Last` 一致；不要再为每行新建 `RoundedCornerShape`。
 - 联系人页顶栏不是 `LargeTopAppBar` 折叠大标题；`behavior` 只服务设置页，`Scaffold` 的 `nestedScroll` 仅在 `page==2` 接入。搜索栏的模糊材质由 `TopAppBarSurface` 的 backdrop 提供（Scaffold topBar 槽自动注入），属于官方组件行为，不算折叠动画。

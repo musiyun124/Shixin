@@ -15,7 +15,10 @@ import com.itos.coui.layout.Divider
 import com.itos.coui.layout.Item
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
+import androidx.compose.foundation.gestures.scrollBy
+import androidx.compose.runtime.withFrameNanos
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.withContext
 
 // One grouped card, not one card per row: shapes and divider mirror the inbox.
@@ -36,6 +39,29 @@ private val ContactLast = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18
     }
     val results = remember(contacts, query) { filterContacts(contacts.orEmpty(), query) }
     LaunchedEffect(query, slot) { list.scrollToItem(0) }
+    // Closing the keyboard grows the viewport; a short list can be left anchored at a
+    // stale offset with blank space below the last item, where it looks stuck with the
+    // first row hidden under the floating bar. Pull it back by the leftover blank.
+    LaunchedEffect(list) {
+        fun blankBelow(): Int {
+            val info = list.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()
+            return if (last != null && last.index == info.totalItemsCount - 1) {
+                info.viewportSize.height - (last.offset + last.size + info.afterContentPadding)
+            } else 0
+        }
+        snapshotFlow { blankBelow() > 8 }.distinctUntilChanged().collect { hasBlank ->
+            if (hasBlank) {
+                val blank = blankBelow()
+                if (blank > 8) {
+                    list.scrollBy(-blank.toFloat())
+                    withFrameNanos { }
+                    // A content-shorter-than-viewport list cannot scrollBy; snap it home.
+                    if (blankBelow() > 8) list.scrollToItem(0)
+                }
+            }
+        }
+    }
     val direction = LocalLayoutDirection.current
     // Full-viewport list: the floating search bar sits above it, and items scroll
     // under the bar instead of being pushed below a fixed header.
@@ -43,7 +69,7 @@ private val ContactLast = RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18
         PaddingValues(
             start = pad.calculateStartPadding(direction),
             end = pad.calculateEndPadding(direction),
-            top = pad.calculateTopPadding() + 4.dp,
+            top = pad.calculateTopPadding() + 8.dp,
             bottom = pad.calculateBottomPadding() + 12.dp
         )
     }
