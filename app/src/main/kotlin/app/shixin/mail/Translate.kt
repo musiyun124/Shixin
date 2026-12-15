@@ -155,6 +155,12 @@ private fun request(engine:Engine,language:String,batch:List<String>):List<Strin
         return batch.indices.map { result.get(it) as String }
     } finally {c.disconnect()}
 }
+// Built-in probe used by 测试连接: translate a fixed phrase without reading or writing cache.
+internal fun translateProbe(engine:Engine):String{
+    val out=request(engine,"简体中文",listOf("hello, world")).singleOrNull()?.trim().orEmpty()
+    require(out.isNotEmpty()){"模型未返回译文"}
+    return out
+}
 internal data class Translated(val text:String,val both:String,val html:String?,val dualHtml:String?)
 internal suspend fun translate(vault:LocalVault,owner:String,engine:Engine,language:String,source:String,
                               html:String?,cacheOnly:Boolean):Translated?=withContext(Dispatchers.IO){

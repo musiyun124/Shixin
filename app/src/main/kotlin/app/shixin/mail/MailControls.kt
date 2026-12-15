@@ -53,7 +53,7 @@ import com.itos.coui.textfield.UnderlinedTextField
     password: Boolean = false, limit: Int = 4096, keyboard: KeyboardType = KeyboardType.Text,
     change: (String) -> Unit
 ) {
-    UnderlinedTextField(title=label,placeholder="–",
+    UnderlinedTextField(title=label,placeholder="",
         modifier = Modifier.fillMaxWidth().semantics { contentDescription = label },
         value = value,
         onValueChange = { next -> if (next.length <= limit || next.length < value.length) change(next) },

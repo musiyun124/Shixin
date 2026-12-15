@@ -1,5 +1,14 @@
 package app.shixin.mail
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -14,6 +23,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.semantics.Role
@@ -23,6 +34,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.CouiDialogActionStyle
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.icon.Icon
@@ -106,8 +118,6 @@ import kotlinx.coroutines.*
     var keyDialog by remember { mutableStateOf(false) }
     var keyInput by remember { mutableStateOf("") }
     var keyVisible by remember { mutableStateOf(false) }
-    var addOpen by remember { mutableStateOf(false) }
-    var newModel by remember { mutableStateOf("") }
     var status by remember { mutableStateOf("") }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -184,20 +194,18 @@ import kotlinx.coroutines.*
     fun test(){
         if(busy)return
         error="";status=""
-        val b=base.trim();val k=effectiveKey.trim()
-        if(b.isEmpty()){error="请填写基础 URL";return}
-        if(k.isEmpty()){error="请填写 API Key";return}
-        val hdr=try{currentHeaders()}
-            catch(e:IllegalArgumentException){error=e.message?:"自定义请求头格式错误";return}
+        val engine=try{buildEngine()}catch(e:IllegalArgumentException){
+            error=e.message?.takeIf{it.isNotBlank()}?:"请先补全配置，再测试连接";return
+        }
         busy=true
         scope.launch {
             try{
-                val fetched=withContext(Dispatchers.IO){fetchModels(b,k,protocol,modelsUrl.trim(),hdr)}
-                status="连接成功 · 返回 ${fetched.size} 个模型"
-            }catch(e:TranslationHttp){error="测试失败（HTTP ${e.status}），请检查地址、协议、Key 与模型列表端点"}
+                val translated=withContext(Dispatchers.IO){translateProbe(engine)}
+                status="连接成功 · 译文：$translated"
+            }catch(e:TranslationHttp){error="测试失败（HTTP ${e.status}），请检查地址、协议、Key 与默认模型"}
             catch(e:java.net.ConnectException){error="连接失败，请检查网络或服务地址"}
             catch(e:java.net.SocketTimeoutException){error="连接超时，请检查网络"}
-            catch(e:org.json.JSONException){error="连接成功但响应格式不兼容，需要 data 数组"}
+            catch(e:org.json.JSONException){error="服务返回格式不兼容，无法解析翻译结果"}
             catch(e:IllegalArgumentException){error=e.message?.takeIf{it.isNotBlank()}?:"请检查地址、协议和 API Key"}
             catch(e:Exception){error="测试连接失败，请检查网络或服务配置"}
             finally{busy=false}
@@ -238,44 +246,27 @@ import kotlinx.coroutines.*
                     kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
                 trailing={PreferenceArrow()}){Text(text="API Key",kind=CouiTextKind.ItemTitle)}
             com.itos.coui.layout.Divider()
+            Item(enabled=!busy,onClick={fetch(true)},
+                summary={Text(text="获取模型列表并写入当前配置",kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
+                trailing={PreferenceArrow()}){Text(text="获取并保存模型列表",kind=CouiTextKind.ItemTitle)}
+            com.itos.coui.layout.Divider()
             com.itos.coui.layout.Item(enabled=!busy,onClick={test()},trailing={PreferenceArrow()}){
                 com.itos.coui.text.Text(text="测试连接",kind=com.itos.coui.text.CouiTextKind.ItemTitle)
             }
         }
         MailForm("供应商模型") {
-            com.itos.coui.layout.Item(enabled=!busy,onClick={addOpen=!addOpen},trailing={PreferenceArrow()}){
-                com.itos.coui.text.Text(text="手动添加模型",kind=com.itos.coui.text.CouiTextKind.ItemTitle)
-            }
-            if(addOpen){
-                Field("模型 ID",newModel,!busy,limit=240){newModel=it}
-                Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-                    Action("取消",!busy,modifier=Modifier.weight(1f)){addOpen=false;newModel=""}
-                    Action("添加模型",!busy && newModel.isNotBlank(),primary=true,modifier=Modifier.weight(1f)){
-                        val add=newModel.trim()
-                        if(add.isNotEmpty()){
-                            models=cleanAiModels(models+add)
-                            if(model.isBlank())model=add
-                            newModel="";addOpen=false;status="已添加模型 $add";error=""
-                        }
-                    }
-                }
-            }
-            com.itos.coui.layout.Divider()
-            com.itos.coui.layout.Item(enabled=!busy,onClick={fetch(true)},
-                summary={com.itos.coui.text.Text(text="获取模型列表并写入当前配置",kind=com.itos.coui.text.CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
-                trailing={PreferenceArrow()}){
-                com.itos.coui.text.Text(text="获取并保存模型列表",kind=com.itos.coui.text.CouiTextKind.ItemTitle)
-            }
             if(models.isNotEmpty()){
-                ChoiceRow("默认模型",models,models.indexOf(model).coerceAtLeast(0),!busy){model=models[it];status="";error=""}
+                AnchorMenuRow("默认模型",models,models.indexOf(model).coerceAtLeast(0),!busy){ model=models[it];status="";error="" }
                 T("配置中共有 ${models.size} 个模型，翻译时使用默认模型。",13,c=colors.onSurfaceVariant,
-                    m=Modifier.padding(horizontal=16.dp,vertical=2.dp),lines=2)
+                    m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=2)
+            }else{
+                T("请先在「供应商」中获取并保存模型列表。",13,c=colors.onSurfaceVariant,
+                    m=Modifier.padding(horizontal=16.dp,vertical=10.dp),lines=2)
             }
         }
         MailForm("高级") {
             FoldRow("模型列表 URL","可选。留空时使用该协议默认的模型列表端点。",modelsUrlOpen,!busy,onToggle={ if(!modelsUrlOpen){modelsUrlEdit=modelsUrl;modelsUrlOpen=true}else{modelsUrlOpen=false;modelsUrlEdit=modelsUrl};status="";error="" }){
                 Field("编辑",modelsUrlEdit,!busy,limit=500,keyboard=androidx.compose.ui.text.input.KeyboardType.Uri){modelsUrlEdit=it}
-                T("默认："+(defaultModelUrl?:""),13,c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=16.dp,vertical=2.dp),lines=3)
                 Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
                     Action("默认",!busy,modifier=Modifier.weight(1f)){modelsUrlEdit="";status="";error=""}
                     Action("确认",!busy,primary=true,modifier=Modifier.weight(1f)){
@@ -292,9 +283,8 @@ import kotlinx.coroutines.*
                     kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
                 trailing={PreferenceArrow()}){Text(text="自定义请求头",kind=CouiTextKind.ItemTitle)}
         }
-        if(headersDialog){
-            Dialog(title="自定义请求头",onDismissRequest={headersDialog=false},
-                confirmAction=CouiDialogAction("确认",{
+        Dialog(visible=headersDialog,title="自定义请求头",onDismissRequest={headersDialog=false},
+                confirmAction=CouiDialogAction("确认",style=CouiDialogActionStyle.Primary,onClick={
                     val list=headersDraft.filter{it.first.isNotBlank()||it.second.isNotBlank()}.map{it.first.trim() to it.second.trim()}
                     val err=when{
                         list.any{it.first.isEmpty()}->"请填写请求头名称"
@@ -319,21 +309,20 @@ import kotlinx.coroutines.*
                         }
                     }
                     if(headersError.isNotBlank())T(headersError,13,c=colors.onSurfaceVariant,lines=3)
-                    Box(Modifier.fillMaxWidth().clickable(enabled=!busy,role=Role.Button){headersDraft=headersDraft+("" to "");headersError=""}.padding(horizontal=8.dp,vertical=10.dp)){
-                        Text(text="＋ 添加请求头",kind=CouiTextKind.ItemTitle,color=colors.accentOnSurface)
+                    Box(Modifier.fillMaxWidth().clickable(enabled=!busy,role=Role.Button){headersDraft=headersDraft+("" to "");headersError=""},contentAlignment=Alignment.Center){
+                        Text(text="＋ 添加请求头",kind=CouiTextKind.ItemTitle,color=colors.accentOnSurface,modifier=Modifier.padding(vertical=10.dp))
                     }
                 }
-            }
         }
-        if(keyDialog){
-            Dialog(title="API Key",onDismissRequest={keyDialog=false},
-                confirmAction=CouiDialogAction("确认",{
+        Dialog(visible=keyDialog,title="API Key",onDismissRequest={keyDialog=false},
+                confirmAction=CouiDialogAction("确认",style=CouiDialogActionStyle.Primary,onClick={
                     val value=keyInput.trim()
                     if(value.isNotEmpty()){key=value;status="";error=""}
                     keyDialog=false;keyInput=""
                 }),
                 dismissAction=CouiDialogAction("取消",{keyDialog=false;keyInput=""})){
-                Box(Modifier.fillMaxWidth().padding(horizontal=4.dp).background(colors.card,RoundedCornerShape(14.dp)).padding(horizontal=8.dp,vertical=2.dp)){
+                val keyShape=RoundedCornerShape(14.dp)
+                Box(Modifier.fillMaxWidth().padding(horizontal=4.dp).background(colors.card,keyShape).border(1.dp,colors.outlineVariant,keyShape).padding(horizontal=8.dp,vertical=2.dp)){
                     com.itos.coui.textfield.TextField(modifier=Modifier.fillMaxWidth(),value=keyInput,onValueChange={keyInput=it},
                         enabled=!busy,minLines=1,maxLines=1,contentPadding=PaddingValues(horizontal=4.dp,vertical=12.dp),
                         placeholder="API Key",
@@ -345,7 +334,6 @@ import kotlinx.coroutines.*
                         })
                 }
             }
-        }
         if(status.isNotBlank())T(status,14,c=colors.accentOnSurface,m=Modifier.padding(horizontal=24.dp,vertical=4.dp),lines=4)
         if(error.isNotBlank())T(error,14,c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=24.dp,vertical=4.dp),lines=5)
         FormActions {
@@ -417,17 +405,30 @@ import kotlinx.coroutines.*
 
 
 @Composable private fun FoldRow(title:String,subtitle:String?,open:Boolean,enabled:Boolean,onToggle:()->Unit,content:@Composable ()->Unit){
+    val rotation by animateFloatAsState(if(open)180f else 0f,label="FoldRow arrow")
     Item(enabled=enabled,onClick=onToggle,
         summary=subtitle?.let{ hint->{ Text(text=hint,kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant) } },
         trailing={
-            Icon(Modifier.size(16.dp).graphicsLayer{rotationZ=if(open)180f else 0f},detailChevron,
+            Icon(Modifier.size(16.dp).graphicsLayer{rotationZ=rotation},detailChevron,
                 contentDescription=null,tint=if(open)colors.accentOnSurface else colors.onSurfaceVariant)
         }){Text(text=title,kind=CouiTextKind.ItemTitle)}
-    if(open)content()
+    AnimatedVisibility(visible=open,
+        enter=expandVertically(animationSpec=tween(240,easing=FastOutSlowInEasing))+fadeIn(tween(240)),
+        exit=shrinkVertically(animationSpec=tween(220,easing=FastOutSlowInEasing))+fadeOut(tween(180))){
+        val requester=remember{BringIntoViewRequester()}
+        LaunchedEffect(open){
+            if(open){
+                delay(180);runCatching{requester.bringIntoView()}
+                delay(300);runCatching{requester.bringIntoView()}
+            }
+        }
+        Box(Modifier.fillMaxWidth().bringIntoViewRequester(requester)){content()}
+    }
 }
 
 @Composable private fun RoundedField(value:String,placeholder:String,enabled:Boolean,onChange:(String)->Unit){
-    Box(Modifier.fillMaxWidth().background(colors.card,RoundedCornerShape(12.dp))){
+    val shape=RoundedCornerShape(12.dp)
+    Box(Modifier.fillMaxWidth().background(colors.card,shape).border(1.dp,colors.outlineVariant,shape)){
         com.itos.coui.textfield.TextField(modifier=Modifier.fillMaxWidth(),value=value,onValueChange=onChange,
             enabled=enabled,minLines=1,maxLines=1,
             contentPadding=PaddingValues(horizontal=12.dp,vertical=10.dp),placeholder=placeholder)
