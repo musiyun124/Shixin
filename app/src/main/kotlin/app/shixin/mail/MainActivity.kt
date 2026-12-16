@@ -100,6 +100,7 @@ class MainActivity: ComponentActivity(){
    var autoHideBar by remember{mutableStateOf(prefs.getBoolean("autoHideBar",false))}
    var barVisible by remember{mutableStateOf(true)}
    var predictiveBack by remember{mutableStateOf(prefs.getBoolean("predictiveBack",true))}
+   var backPreset by remember{mutableStateOf(prefs.getString("backPreset","chatgpt") ?: "chatgpt")}
    val size=17
    var search by remember{mutableStateOf("")}
    val scope=rememberCoroutineScope();val list=androidx.compose.foundation.lazy.rememberLazyListState()
@@ -680,7 +681,8 @@ class MainActivity: ComponentActivity(){
       }
       "appearance" -> {
        DetailPage("外观", onBack={backFrom("appearance")}) {
-        AppearancePage(predictiveBack){ value-> predictiveBack=value;prefs.edit().putBoolean("predictiveBack",value).apply() }
+        AppearancePage(predictiveBack,backPreset,{ value-> predictiveBack=value;prefs.edit().putBoolean("predictiveBack",value).apply() },
+            { value-> backPreset=value;prefs.edit().putString("backPreset",value).apply() })
        }
       }
       "translation" -> {
@@ -823,7 +825,7 @@ class MainActivity: ComponentActivity(){
    )
    com.itos.coui.navigation3.PredictiveBackNavDisplay(
        entries=navEntries,
-       preset=com.itos.coui.navigation3.CouiBackPreset.AOSP,
+       preset=if(backPreset=="aosp") com.itos.coui.navigation3.CouiBackPreset.AOSP else com.itos.coui.navigation3.CouiBackPreset.CHATGPT,
        usePredictiveTransition={ _, _ -> predictiveBack },
        onBack={backFrom(stack.lastOrNull()?:"home")}
    )

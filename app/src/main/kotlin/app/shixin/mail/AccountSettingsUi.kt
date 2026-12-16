@@ -72,10 +72,16 @@ import com.itos.coui.theme.CouiTheme
     }
 }
 
-@Composable internal fun AppearancePage(predictiveBack:Boolean,onChange:(Boolean)->Unit){
+@Composable internal fun AppearancePage(predictiveBack:Boolean,preset:String,onChange:(Boolean)->Unit,onPreset:(String)->Unit){
     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
         Group(title="返回手势"){
             Setting("预测性返回手势",predictiveBack,"开启后返回手势可预览上一页，关闭后使用普通返回动画"){ onChange(it) }
+            if(predictiveBack){
+                Divider()
+                AnchorMenuRow("返回效果",listOf("跟手平移","系统默认"),if(preset=="aosp") 1 else 0,true){ idx->
+                    onPreset(if(idx==1) "aosp" else "chatgpt")
+                }
+            }
         }
     }
 }
