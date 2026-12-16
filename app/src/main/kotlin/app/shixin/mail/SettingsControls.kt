@@ -155,19 +155,22 @@ private val popupIcon = outline("options", "M3 10L7.5 5.5L12 10 M3 14L7.5 18.5L1
     val options = remember { listOf("每封手动加载", "仅 WLAN 自动加载", "始终自动加载", "不加载") }
     val selection = mode.takeIf { it in options.indices } ?: 2
     val anchor = rememberCouiMenuAnchor()
+    val handler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     val source = remember { MutableInteractionSource() }
     val palette = CouiPageDefaults.themeColors()
     var expanded by remember { mutableStateOf(false) }
     Box(Modifier.fillMaxWidth()) {
         Item(modifier = Modifier.fillMaxWidth()
             .couiButtonFeedback(CouiTheme.isDark, source, true, list = true, hoverLocked = expanded)
-            .clickable(source, null, true, role = Role.Button) { anchor.open { expanded = true } },
+            .clickable(source, null, true, role = Role.Button) { handler.post { anchor.open { expanded = true } } },
             trailing = {
-                Row(Modifier.couiMenuAnchor(anchor), verticalAlignment = Alignment.CenterVertically) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(text = options[selection], kind = CouiTextKind.ItemValue, color = palette.summary,
                         modifier = Modifier.widthIn(max = 162.dp).padding(start = 16.dp), maxLines = 2,
                         overflow = TextOverflow.Ellipsis)
-                    PreferenceArrow(popup = true)
+                    Box(Modifier.size(24.dp).couiMenuAnchor(anchor), contentAlignment = Alignment.Center) {
+                        PreferenceArrow(popup = true)
+                    }
                 }
             }) { Text(text = "加载远程图片", kind = CouiTextKind.ItemTitle, color = palette.title, maxLines = 2) }
         Menu(expanded = expanded, anchor = anchor, onDismissRequest = { expanded = false },

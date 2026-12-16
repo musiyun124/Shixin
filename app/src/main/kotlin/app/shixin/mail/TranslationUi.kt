@@ -675,19 +675,24 @@ private val trashHeaderIcon by lazy{uiStroke("TrashHeader","M3 6H21 M9 6V3H15V6 
     if(labels.isEmpty())return
     val safe=selected.coerceIn(labels.indices)
     val anchor=rememberCouiMenuAnchor()
+    val handler=remember{android.os.Handler(android.os.Looper.getMainLooper())}
     val source=remember{MutableInteractionSource()}
     val palette=CouiPageDefaults.themeColors()
     var expanded by remember{mutableStateOf(false)}
     Box(Modifier.fillMaxWidth()){
         Item(modifier=Modifier.fillMaxWidth()
             .couiButtonFeedback(CouiTheme.isDark,source,true,list=true,hoverLocked=expanded)
-            .clickable(enabled=enabled,interactionSource=source,indication=null,role=Role.Button){ if(enabled)anchor.open{expanded=true} },
+            .clickable(enabled=enabled,interactionSource=source,indication=null,role=Role.Button){
+                if(enabled)handler.post{ anchor.open{expanded=true} }
+            },
             trailing={
-                Row(Modifier.couiMenuAnchor(anchor),verticalAlignment=Alignment.CenterVertically){
+                Row(verticalAlignment=Alignment.CenterVertically){
                     Text(text=labels[safe],kind=CouiTextKind.ItemValue,
                         color=if(expanded)colors.accentOnSurface else palette.summary,
                         modifier=Modifier.widthIn(max=176.dp).padding(start=16.dp),maxLines=2,overflow=TextOverflow.Ellipsis)
-                    PreferenceArrow(popup=true)
+                    Box(Modifier.size(24.dp).couiMenuAnchor(anchor),contentAlignment=Alignment.Center){
+                        PreferenceArrow(popup=true)
+                    }
                 }
             }){Text(text=title,kind=CouiTextKind.ItemTitle,color=palette.title,maxLines=2)}
         Menu(expanded=enabled && expanded,anchor=anchor,onDismissRequest={expanded=false},
