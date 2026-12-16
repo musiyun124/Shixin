@@ -99,6 +99,7 @@ class MainActivity: ComponentActivity(){
    var auto by remember{mutableStateOf(prefs.getBoolean("autoRead",true))}
    var autoHideBar by remember{mutableStateOf(prefs.getBoolean("autoHideBar",false))}
    var barVisible by remember{mutableStateOf(true)}
+   var predictiveBack by remember{mutableStateOf(prefs.getBoolean("predictiveBack",true))}
    val size=17
    var search by remember{mutableStateOf("")}
    val scope=rememberCoroutineScope();val list=androidx.compose.foundation.lazy.rememberLazyListState()
@@ -168,13 +169,13 @@ class MainActivity: ComponentActivity(){
      }catch(e:Exception){busy=false;note="授权失败，请检查 Play 服务及测试账号"}
     }
    }
-   fun submitAccount(visit:AccountFormTarget, entered:String, password:String) {
+   fun submitAccount(visit:AccountFormTarget, entered:String, password:String, cfg:AccountSettings?=null) {
     if (busy || accountForm !== visit) return
     val address = visit.fixedAddress ?: entered.trim()
     val gmail = address.endsWith("@gmail.com",true)
     val secret = if (gmail) password.filterNot { it.isWhitespace() } else password.trim()
-    if (!Regex("[a-zA-Z0-9._-]+@(qq|163|gmail)[.]com",RegexOption.IGNORE_CASE).matches(address) || secret.isEmpty()) {
-        note="请填写 QQ、163 或 Gmail 地址及对应授权信息";return
+    if (!Regex("[^\\s@]+@[^\\s@]+\\.[^\\s@]+").matches(address) || secret.isEmpty()) {
+        note="请填写有效的邮箱地址及密码或授权码";return
     }
     val target = visit.resolve(accounts,address)
     if (target == null) {
@@ -194,7 +195,14 @@ class MainActivity: ComponentActivity(){
         val checked=visit.resolve(current,address)
         if(checked==null || checked.slot!=target.slot) "账户已变化，请返回重新选择"
         else {
-            val skipped=receive(stores.db(checked.slot),checked.address,secret,limit,false,full)
+            val db=stores.db(checked.slot)
+            val resolved=cfg ?: AccountSettings.defaults(checked.address)
+            val meta=db.info()
+            meta.put("user",checked.address).put("key",secret).put("oauth",false)
+            db.putMeta(meta)
+            db.saveAccountSettings(checked.address,resolved,false)
+            val auto=resolved.autoCache
+            val skipped=receive(db,checked.address,secret,limit,false,auto)
             if(skipped>0) "已保存邮箱，${skipped} 封正文暂不支持" else ""
         }
     }
@@ -241,7 +249,6 @@ class MainActivity: ComponentActivity(){
        }
        if(!busy)note=""
        pop()
-       if(top=="account-settings")accountSlot=null
    }
    BackHandler(page!=0 && stack.size==1){page=0}
    LaunchedEffect(filter,search,scopeSlot){if(page==0 && open==0L) list.scrollToItem(0)}
@@ -606,6 +613,7 @@ class MainActivity: ComponentActivity(){
              Setting("自动隐藏底栏",autoHideBar,"上滑浏览时隐藏底栏，下滑时重新显示"){autoHideBar=it;prefs.edit().putBoolean("autoHideBar",it).apply();if(!it)barVisible=true}
             }
             Group(title="翻译"){Item(onClick={push("translation")},trailing={PreferenceArrow()}){Text(text="邮件翻译",kind=CouiTextKind.ItemTitle)}}
+            Group(title="外观"){Item(onClick={push("appearance")},trailing={PreferenceArrow()}){Text(text="外观",kind=CouiTextKind.ItemTitle)}}
            }
           }
          }
@@ -667,7 +675,12 @@ class MainActivity: ComponentActivity(){
        if(visit==null){LaunchedEffect(Unit){backFrom("account-form")}}
        else DetailPage(visit.title, onBack={if(!busy){accountForm=null;backFrom("account-form")}}, ime=true) {
         if(note.isNotEmpty())T(note,14,c=muted,m=Modifier.padding(horizontal=24.dp,vertical=8.dp),lines=3)
-        AccountSetup(visit,busy,note,google={authorize()},submit={addr,secret->submitAccount(visit,addr,secret)})
+        AccountSetup(visit,busy,note,google={authorize()},submit={addr,secret,c -> submitAccount(visit,addr,secret,c)})
+       }
+      }
+      "appearance" -> {
+       DetailPage("外观", onBack={backFrom("appearance")}) {
+        AppearancePage(predictiveBack){ value-> predictiveBack=value;prefs.edit().putBoolean("predictiveBack",value).apply() }
        }
       }
       "translation" -> {
@@ -811,6 +824,7 @@ class MainActivity: ComponentActivity(){
    com.itos.coui.navigation3.PredictiveBackNavDisplay(
        entries=navEntries,
        preset=com.itos.coui.navigation3.CouiBackPreset.AOSP,
+       usePredictiveTransition={ _, _ -> predictiveBack },
        onBack={backFrom(stack.lastOrNull()?:"home")}
    )
    folderConfirm?.let{(action,items)->

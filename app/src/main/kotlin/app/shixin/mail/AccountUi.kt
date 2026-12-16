@@ -1,6 +1,15 @@
 package app.shixin.mail
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.semantics
@@ -89,12 +98,42 @@ private enum class MailboxAction { Update, Remove }
 
 @Composable internal fun AccountSetup(
     target: AccountFormTarget, busy: Boolean, status: String,
-    google: () -> Unit, submit: (String, String) -> Unit
+    google: () -> Unit, submit: (String, String, AccountSettings) -> Unit
 ) {
     var address by remember(target) { mutableStateOf(target.fixedAddress.orEmpty()) }
     var code by remember(target) { mutableStateOf("") }
-    val gmail = address.trim().endsWith("@gmail.com", true)
+    var imapHost by remember(target) { mutableStateOf("") }
+    var imapPort by remember(target) { mutableStateOf("") }
+    var imapSec by remember(target) { mutableStateOf(MailSecurity.SSL) }
+    var smtpHost by remember(target) { mutableStateOf("") }
+    var smtpPort by remember(target) { mutableStateOf("") }
+    var smtpSec by remember(target) { mutableStateOf(MailSecurity.SSL) }
+    var seeded by remember(target) { mutableStateOf(false) }
+    val provider = providerFor(address)
+    val known = provider != null
+    LaunchedEffect(address) {
+        if (known && provider != null) {
+            imapHost = provider.imapHost; smtpHost = provider.smtpHost
+            val sec = if (provider.cert) MailSecurity.SSL else MailSecurity.STARTTLS
+            imapSec = sec; smtpSec = sec
+            imapPort = AccountSettings.defaultImapPort(sec).toString()
+            smtpPort = AccountSettings.defaultSmtpPort(sec).toString()
+            seeded = true
+        } else if (!seeded) {
+            val d = AccountSettings.defaults(address)
+            if (imapHost.isBlank() && d.imapHost.isNotEmpty()) { imapHost = d.imapHost; imapPort = d.imapPort.toString(); imapSec = d.imapSecurity }
+            if (smtpHost.isBlank() && d.smtpHost.isNotEmpty()) { smtpHost = d.smtpHost; smtpPort = d.smtpPort.toString(); smtpSec = d.smtpSecurity }
+        }
+    }
     val palette = CouiPageDefaults.themeColors()
+    val passwordLabel = provider?.passwordHint ?: "授权码"
+    val shape = RoundedCornerShape(16.dp)
+    val suggestions = when {
+        !target.isNew || known -> emptyList()
+        address.isBlank() || address.any{it.isWhitespace()} -> emptyList()
+        '@' !in address -> EMAIL_SUFFIXES
+        else -> suffixSuggestions(address).filter { it.isNotEmpty() }
+    }
     if (target.isNew) {
         Group {
             Item(enabled = !busy, onClick = { code = ""; google() }, trailing = { PreferenceArrow() },
@@ -103,21 +142,81 @@ private enum class MailboxAction { Update, Remove }
             }
         }
     }
-    MailForm(title = if (target.isNew) "使用授权码或应用密码" else null,
-        footer = if (gmail) "请使用 Google 的 16 位应用专用密码。" else null) {
+    MailForm(title = if (target.isNew) "输入邮箱地址" else null) {
         if (target.isNew) {
-            Field("邮箱地址", address, !busy, keyboard = KeyboardType.Email) { address = it; code = "" }
+            val at = address.indexOf('@')
+            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
+                Row(Modifier.fillMaxWidth().background(colors.card, shape).border(1.dp, colors.outlineVariant, shape)
+                    .padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
+                        if (address.isEmpty()) T("输入邮箱地址", 17, c = palette.summary)
+                        BasicTextField(value = address, onValueChange = { address = it; code = "" }, enabled = !busy,
+                            singleLine = true, textStyle = TextStyle(fontSize = 17.sp, color = colors.onSurface),
+                            cursorBrush = SolidColor(colors.accentOnSurface), modifier = Modifier.fillMaxWidth())
+                    }
+                    if (address.isNotEmpty()) {
+                        Box(Modifier.size(36.dp).clickable(enabled = !busy) { address = ""; code = "" }, contentAlignment = Alignment.Center) {
+                            T("×", 20, c = palette.summary)
+                        }
+                    }
+                }
+            }
+            if (suggestions.isNotEmpty()) {
+                MailForm {
+                    suggestions.take(48).forEachIndexed { index, suffix ->
+                        if (index > 0) Divider()
+                        Item(enabled = !busy, onClick = {
+                            val prefix = address.substringBefore('@').trim()
+                            address = if (prefix.isEmpty()) "" else "$prefix@$suffix"
+                        }, summary = {
+                            Text(text = address.substringBefore('@') + "@" + suffix, kind = CouiTextKind.ItemSummary, color = palette.summary, maxLines = 1)
+                        }) {
+                            Text(text = "@" + suffix, kind = CouiTextKind.ItemTitle, color = palette.title)
+                        }
+                    }
+                }
+            }
         } else {
             Item(summary = { Text(text = address, kind = CouiTextKind.ItemSummary, color = palette.summary) }) {
                 Text(text = "邮箱地址", kind = CouiTextKind.ItemTitle, color = palette.title)
             }
             Divider()
         }
-        Field(if (gmail) "Google 应用专用密码" else "IMAP 授权码", code, !busy, password = true) { code = it }
-        FormActions {
-            Action(if (busy) "处理中…" else if (target.isNew) "添加并收信" else "保存并收信",
-                enabled = !busy && address.isNotBlank() && code.isNotBlank(), primary = true,
-                modifier = Modifier.fillMaxWidth()) { submit(address, code) }
+        if (!target.isNew || known) {
+            Field(passwordLabel, code, !busy, password = true) { code = it }
+        }
+    }
+    if (target.isNew && address.isNotBlank() && '@' in address && !known) {
+        MailForm(title = "手动配置（未收录的服务商）") {
+            Field("收件服务器", imapHost, !busy) { imapHost = it }
+            Field("收件端口", imapPort, !busy, limit = 5, keyboard = KeyboardType.Number) { imapPort = it.filter(Char::isDigit) }
+            AnchorMenuRow("收件安全类型", MailSecurity.entries.map{it.label}, imapSec.ordinal, !busy) { idx ->
+                val old = imapSec; imapSec = MailSecurity.entries[idx]
+                if (imapPort == AccountSettings.defaultImapPort(old).toString()) imapPort = AccountSettings.defaultImapPort(imapSec).toString()
+            }
+            Field("发件服务器", smtpHost, !busy) { smtpHost = it }
+            Field("发件端口", smtpPort, !busy, limit = 5, keyboard = KeyboardType.Number) { smtpPort = it.filter(Char::isDigit) }
+            AnchorMenuRow("发件安全类型", MailSecurity.entries.map{it.label}, smtpSec.ordinal, !busy) { idx ->
+                val old = smtpSec; smtpSec = MailSecurity.entries[idx]
+                if (smtpPort == AccountSettings.defaultSmtpPort(old).toString()) smtpPort = AccountSettings.defaultSmtpPort(smtpSec).toString()
+            }
+            Field(passwordLabel, code, !busy, password = true) { code = it }
+        }
+    }
+    val validAddress = Regex("[^\\s@]+@[^\\s@]+\\.[^\\s@]+").matches(address.trim())
+    val validCfg = known || (imapHost.isNotBlank() && smtpHost.isNotBlank() &&
+        (imapPort.toIntOrNull() ?: 0) in 1..65535 && (smtpPort.toIntOrNull() ?: 0) in 1..65535)
+    FormActions {
+        Action(if (busy) "处理中…" else if (target.isNew) "添加并收信" else "保存并收信",
+            enabled = !busy && validAddress && code.isNotBlank() && validCfg, primary = true,
+            modifier = Modifier.fillMaxWidth()) {
+            val base = if (known) AccountSettings.defaults(address) else AccountSettings(imapHost = imapHost.trim(), imapPort = imapPort.toIntOrNull() ?: 0,
+                imapSecurity = imapSec, smtpHost = smtpHost.trim(), smtpPort = smtpPort.toIntOrNull() ?: 0, smtpSecurity = smtpSec)
+            val cfg = if (known) AccountSettings(
+                imapHost = imapHost.ifBlank { base.imapHost }, imapPort = imapPort.toIntOrNull() ?: base.imapPort, imapSecurity = imapSec,
+                smtpHost = smtpHost.ifBlank { base.smtpHost }, smtpPort = smtpPort.toIntOrNull() ?: base.smtpPort, smtpSecurity = smtpSec
+            ) else base
+            submit(address.trim(), code, cfg)
         }
     }
     if (status.isNotBlank()) {
