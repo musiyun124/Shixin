@@ -78,8 +78,8 @@ import com.itos.coui.theme.CouiTheme
             Setting("预测性返回手势",predictiveBack,"开启后返回手势可预览上一页，关闭后使用普通返回动画"){ onChange(it) }
             if(predictiveBack){
                 Divider()
-                AnchorMenuRow("返回效果",listOf("跟手平移","系统默认"),if(preset=="aosp") 1 else 0,true){ idx->
-                    onPreset(if(idx==1) "aosp" else "chatgpt")
+                AnchorMenuRow("返回效果",listOf("AOSP","ChatGPT"),if(preset=="aosp") 0 else 1,true){ idx->
+                    onPreset(if(idx==0) "aosp" else "chatgpt")
                 }
             }
         }

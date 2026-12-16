@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 91
-  versionName = "0.6.71-back-067-full"
+  versionCode = 92
+  versionName = "0.6.72-back-labels"
  }
  buildFeatures { compose = true }
  packaging {
