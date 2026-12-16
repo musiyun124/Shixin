@@ -213,25 +213,22 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
                 }
             }
         }
-        val previewShape=RoundedCornerShape(16.dp)
-        Box(Modifier.fillMaxWidth().padding(horizontal=CouiPageDefaults.rowPadding,vertical=8.dp)
-            .background(colors.card,previewShape).padding(horizontal=16.dp,vertical=14.dp)){
-            Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
-                Text(text="译文转换",kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)
-                val fieldShape=RoundedCornerShape(12.dp)
-                Box(Modifier.fillMaxWidth().background(colors.background,fieldShape).padding(horizontal=6.dp,vertical=2.dp)){
-                    com.itos.coui.textfield.TextField(modifier=Modifier.fillMaxWidth(),value=previewInput,onValueChange={previewInput=it},
-                        enabled=!previewWorking,minLines=3,maxLines=6,contentPadding=PaddingValues(horizontal=8.dp,vertical=10.dp),
-                        placeholder="输入要测试翻译的文本")
-                }
-                Action(if(previewWorking)"正在转换…" else "转换",!previewWorking && !busy,primary=true,modifier=Modifier.fillMaxWidth()){runPreview()}
-                if(previewWorking) T("正在转换…",14,c=colors.onSurfaceVariant)
-                else if(previewError.isNotBlank()) T(previewError,14,c=colors.onSurfaceVariant,lines=4)
-                else if(previewOutput.isNotBlank()){
-                    com.itos.coui.layout.Divider()
-                    Text(text="译文 · $previewLanguage",kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)
-                    T(previewOutput,15,c=colors.onSurface,lines=40)
-                }
+    }
+    com.itos.coui.layout.Group(title="译文转换") {
+        Column(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
+            val fieldShape=RoundedCornerShape(12.dp)
+            Box(Modifier.fillMaxWidth().background(colors.background,fieldShape).padding(horizontal=6.dp,vertical=2.dp)){
+                com.itos.coui.textfield.TextField(modifier=Modifier.fillMaxWidth(),value=previewInput,onValueChange={previewInput=it},
+                    enabled=!previewWorking,minLines=3,maxLines=6,contentPadding=PaddingValues(horizontal=8.dp,vertical=10.dp),
+                    placeholder="输入要测试翻译的文本")
+            }
+            Action(if(previewWorking)"正在转换…" else "转换",!previewWorking && !busy,primary=true,modifier=Modifier.fillMaxWidth()){runPreview()}
+            if(previewWorking) T("正在转换…",14,c=colors.onSurfaceVariant)
+            else if(previewError.isNotBlank()) T(previewError,14,c=colors.onSurfaceVariant,lines=4)
+            else if(previewOutput.isNotBlank()){
+                com.itos.coui.layout.Divider()
+                Text(text="译文 · $previewLanguage",kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)
+                T(previewOutput,15,c=colors.onSurface,lines=40)
             }
         }
     }
