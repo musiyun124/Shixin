@@ -236,11 +236,12 @@ class MainActivity: ComponentActivity(){
         "folder"->feed.current=null
         "editor"->editor=null
         "account-form"->accountForm=null
-        "account-settings"->accountSlot=null
+
         "provider"->providerEdit=null
        }
        if(!busy)note=""
        pop()
+       if(top=="account-settings")accountSlot=null
    }
    BackHandler(page!=0 && stack.size==1){page=0}
    LaunchedEffect(filter,search,scopeSlot){if(page==0 && open==0L) list.scrollToItem(0)}
@@ -622,10 +623,15 @@ class MainActivity: ComponentActivity(){
       "account-settings" -> {
        val slot=accountSlot
        val acc=accounts.firstOrNull{it.slot==slot}
-       if(acc==null){LaunchedEffect(Unit){backFrom("account-settings")}}
+       if(acc==null){LaunchedEffect(stack.lastOrNull()){if(stack.lastOrNull()=="account-settings")backFrom("account-settings")}}
        else DetailPage("账号设置", onBack={if(!busy){note="";backFrom("account-settings")}}) {
         AccountSettingsPage(acc,busy,note,
-            onUpdate={cfg->if(!busy)job("保存中…"){stores.db(acc.slot).saveAccountSettings(acc.address,cfg,acc.oauth);""}},
+            onUpdate={cfg-> if(!busy) scope.launch{
+                try{
+                    val next=withContext(Dispatchers.IO){stores.db(acc.slot).saveAccountSettings(acc.address,cfg,acc.oauth);InboxSnapshot(stores.load())}
+                    snapshot=next
+                }catch(e:Exception){note="保存失败，请重试"}
+            }},
             onOpenManual={if(!busy){note="";push("manual-config")}},
             onDelete={if(!busy)job("删除中…",done={if(it.isEmpty() && scopeSlot==acc.slot){selected=-1;search=""}}){
                 check(stores.load().matchingAccount(acc)!=null)
@@ -636,7 +642,7 @@ class MainActivity: ComponentActivity(){
       "manual-config" -> {
        val slot=accountSlot
        val acc=accounts.firstOrNull{it.slot==slot}
-       if(acc==null){LaunchedEffect(Unit){backFrom("manual-config")}}
+       if(acc==null){LaunchedEffect(stack.lastOrNull()){if(stack.lastOrNull()=="manual-config")backFrom("manual-config")}}
        else DetailPage("手动配置", onBack={if(!busy){note="";backFrom("manual-config")}}, ime=true) {
         ManualConfigPage(acc,busy,note){password,cfg->
             if(!busy){

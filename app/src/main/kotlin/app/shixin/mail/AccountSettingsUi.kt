@@ -137,14 +137,16 @@ import com.itos.coui.theme.CouiTheme
     }
     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
         MailForm("邮箱账号"){
-            Item(enabled=false){ Text(text=acc.address,kind=CouiTextKind.ItemTitle) }
+            Item(enabled=false,summary={ Text(text=acc.address,kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant) }){
+                Text(text="账号",kind=CouiTextKind.ItemTitle)
+            }
             Divider()
             if(oauth){
                 Item(enabled=false,summary={ Text(text="Google 账号授权登录，无需密码",kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant) }){
-                    Text(text="账号密码",kind=CouiTextKind.ItemTitle)
+                    Text(text="密码",kind=CouiTextKind.ItemTitle)
                 }
             }else{
-                Field("账号密码",password,!busy,password=true,limit=200){ password=it }
+                Field("密码",password,!busy,password=true,limit=200){ password=it }
                 if(password.isEmpty())T("留空表示沿用已保存的密码",13,c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=16.dp,vertical=2.dp))
             }
         }

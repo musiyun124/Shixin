@@ -221,7 +221,7 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
             com.itos.coui.textfield.TextField(modifier=Modifier.fillMaxWidth(),value=previewInput,onValueChange={previewInput=it},
                 enabled=!previewWorking,minLines=3,maxLines=6,contentPadding=PaddingValues(0.dp),
                 placeholder="输入要测试翻译的文本")
-            Action(if(previewWorking)"正在转换…" else "转换",!previewWorking && !busy,primary=true,modifier=Modifier.fillMaxWidth()){runPreview()}
+            Action("转换",!previewWorking && !busy,primary=true,modifier=Modifier.fillMaxWidth()){runPreview()}
             if(previewWorking) T("正在转换…",14,c=colors.onSurfaceVariant)
             else if(previewError.isNotBlank()) T(previewError,14,c=colors.onSurfaceVariant,lines=4)
             else if(previewOutput.isNotBlank()){
