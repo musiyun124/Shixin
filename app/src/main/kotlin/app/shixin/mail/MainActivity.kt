@@ -6,7 +6,10 @@ import com.itos.coui.scroll.couiVerticalScroll
 import com.itos.coui.navigation.CouiNavigationBarAction
 import com.itos.coui.navigation.CouiNavigationBarDefaults
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.geometry.Offset
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -91,6 +94,8 @@ class MainActivity: ComponentActivity(){
    var count by remember { mutableIntStateOf(pageSize(prefs.getInt("count", 50))) }
    var preview by remember{mutableStateOf(prefs.getBoolean("preview",true))}
    var auto by remember{mutableStateOf(prefs.getBoolean("autoRead",true))}
+   var autoHideBar by remember{mutableStateOf(prefs.getBoolean("autoHideBar",false))}
+   var barVisible by remember{mutableStateOf(true)}
    var size by remember{mutableIntStateOf(BodySize.fromSp(prefs.getInt("textSize",BodySize.STANDARD.sp)).sp)}
    var search by remember{mutableStateOf("")}
    val scope=rememberCoroutineScope();val list=androidx.compose.foundation.lazy.rememberLazyListState()
@@ -208,6 +213,9 @@ class MainActivity: ComponentActivity(){
     stores.db(x.slot).save(x);""
    }}
    var editor by remember { mutableStateOf<EditDraft?>(null) }
+   var folderConfirm by remember { mutableStateOf<Pair<FolderAction,List<FolderMessage>>?>(null) }
+   var folderBusy by remember { mutableStateOf(false) }
+   var folderProgress by remember { mutableStateOf("") }
    var pendingRecipient by remember { mutableStateOf<String?>(null) }
    val feed=rememberFolderFeed(stores,visible,filter,count,page==0 && !busy)
    val folderItem=feed.current
@@ -243,10 +251,18 @@ class MainActivity: ComponentActivity(){
    val allIds=remember(groupIds){groupIds.values.flatten().toSet()}
    var tray by remember(inbox,scopeSlot,filter,search,busy,selecting){mutableStateOf<RevealedMail?>(null)}
    var toTrash by remember(inbox,scopeSlot,filter,search){mutableStateOf<List<Letter>>(emptyList())}
+   var remoteSelection by remember(inbox,scopeSlot,filter,search){mutableStateOf<Set<String>?>(null)}
+   val remoteSelecting=filter.remote && remoteSelection!=null
+   val chosenRemote=remember(folderResults,remoteSelection){folderResults.filter{it.key in remoteSelection.orEmpty()}}
+   val remoteAllKeys=remember(folderResults){folderResults.mapTo(linkedSetOf()){it.key}}
+   var folderTray by remember(inbox,scopeSlot,filter,search,busy,remoteSelecting){mutableStateOf<RevealedMail?>(null)}
    var processed by remember{mutableIntStateOf(0)}
    LaunchedEffect(list){snapshotFlow{list.isScrollInProgress}.collect{if(it)tray=null}}
    BackHandler(inbox && (selecting || tray!=null)){
     if(!busy){tray=null;selection=null;note=""}
+   }
+   BackHandler(inbox && (remoteSelecting || folderTray!=null)){
+    if(!folderBusy){folderTray=null;remoteSelection=null;note=""}
    }
    fun batch(mails:List<Letter>,action:BatchAction){
     if(busy || mails.isEmpty())return
@@ -302,20 +318,53 @@ class MainActivity: ComponentActivity(){
        } else if (mark) update(x.copy(unread = false))
        push("reader")
    }
+   fun runFolderActionNow(items:List<FolderMessage>, action:FolderAction){
+       if(folderBusy || items.isEmpty())return
+       folderBusy=true;folderProgress="正在处理 ${items.size} 封邮件…"
+       scope.launch {
+           try{
+               val result=withContext(Dispatchers.IO){runFolderAction(applicationContext,stores,accounts,filter,items,action){}}
+               val okKeys=items.map{it.key}.toSet()-result.failed
+               feed.applyAction(okKeys,action)
+               if(result.failed.isNotEmpty()){
+                   note=result.reason.ifBlank{"部分邮件操作失败，请刷新后重试"}
+                   remoteSelection=result.failed
+               }else{
+                   note="";remoteSelection=null
+               }
+           }catch(e:CancellationException){throw e}
+           catch(e:Exception){note=e.folderHint()}
+           finally{folderBusy=false;folderProgress=""}
+       }
+   }
+   fun requestFolderAction(items:List<FolderMessage>, action:FolderAction){
+       if(folderBusy || items.isEmpty())return
+       if(action==FolderAction.TRASH || action==FolderAction.DELETE) folderConfirm=action to items
+       else runFolderActionNow(items,action)
+   }
    val render: @Composable (String)->Unit = { route ->
      when(route){
       "home" -> {
        val rootScroll=rememberScrollState()
+       val barScroll=rememberBottomBarScroll(autoHideBar,{barVisible=false},{barVisible=true})
+       LaunchedEffect(page,filter,selecting,remoteSelecting){barVisible=true}
        val behavior=key(page){com.itos.coui.topappbar.CouiTopAppBarDefaults.exitUntilCollapsedScrollBehavior(rootScroll)}
        val ime = if (page == 1) Modifier.windowInsetsPadding(rememberCouiImeInsets()) else Modifier.imePadding()
        com.itos.coui.layout.Scaffold(modifier=when(page){
         1->Modifier.nestedScroll(contactHeader.nestedScrollConnection)
         2->Modifier.nestedScroll(behavior.nestedScrollConnection)
         else->Modifier
-       },
-        topBar={if(inbox && selecting){
-         SelectionBar(chosen.size,allIds.isNotEmpty() && chosen.size==allIds.size,busy,
-            close={selection=null;note=""},toggleAll={selection=if(chosen.size==allIds.size)emptySet() else allIds})
+       }.then(Modifier.nestedScroll(barScroll)),
+        topBar={if(inbox && (selecting || remoteSelecting)){
+         SelectionBar(
+            if(remoteSelecting) remoteSelection.orEmpty().size else chosen.size,
+            if(remoteSelecting) remoteAllKeys.isNotEmpty() && remoteSelection.orEmpty().containsAll(remoteAllKeys)
+            else allIds.isNotEmpty() && chosen.size==allIds.size,
+            if(remoteSelecting) folderBusy else busy,
+            close={if(remoteSelecting){remoteSelection=null;folderTray=null}else{selection=null};note=""},
+            toggleAll={if(remoteSelecting){
+                remoteSelection=if(remoteSelection.orEmpty().containsAll(remoteAllKeys)) emptySet() else remoteAllKeys
+            }else selection=if(chosen.size==allIds.size)emptySet() else allIds})
         }else if(inbox){
          com.itos.coui.topappbar.CollapsingTopAppBar(state=header,searchState=state,title="收件箱"){
           com.itos.coui.search.SearchBar(state=state,query=search,onQueryChange={search=it},onExpandedChange={searching=it;if(!it)search=""},placeholder=if(filter.remote)"搜索已加载的邮件" else "搜索本地邮件",cancelText="取消",clearDescription="清空",shadowProgress=header.collapsedFraction)
@@ -330,13 +379,15 @@ class MainActivity: ComponentActivity(){
           scrollBehavior = behavior
          )
         }},bottomBar={if(inbox && selecting){
-         BatchBar(chosen,busy,if(busy)"正在处理 $processed / ${chosen.size}" else note){act->
+         BatchBar(chosen,busy,if(busy)"正在处理 $processed / ${chosen.size}" else note,visible=barVisible){act->
           if(act==BatchAction.TRASH)toTrash=chosen else batch(chosen,act)
          }
+        }else if(inbox && remoteSelecting){
+         FolderBatchBar(filter,chosenRemote,folderBusy,folderProgress,barVisible){act->requestFolderAction(chosenRemote,act)}
         }else{
          if(android.os.Build.VERSION.SDK_INT>=34){
           val items=remember{pages.mapIndexed{i,name->com.itos.coui.navigation.CouiNavigationItem(name,navIcon(i))}}
-          com.itos.coui.navigation.NavigationBar(items=items,selectedIndex=page,selectedColor=a,onSelection={page=it},leftAction=CouiNavigationBarAction(icon=remember{composeIcon()},contentDescription=if(user.isEmpty())"添加邮箱" else "写信",visible=inbox && !searching && !busy,onClick={if(!busy && inbox)write()},style=CouiNavigationBarDefaults.coloredActionStyle()))
+          com.itos.coui.navigation.NavigationBar(items=items,selectedIndex=page,visible=barVisible,selectedColor=a,onSelection={page=it},leftAction=CouiNavigationBarAction(icon=remember{composeIcon()},contentDescription=if(user.isEmpty())"添加邮箱" else "写信",visible=inbox && !searching && !busy,onClick={if(!busy && inbox)write()},style=CouiNavigationBarDefaults.coloredActionStyle()))
          }else Row(Modifier.fillMaxWidth().background(colors.card).navigationBarsPadding(),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically){
           if(inbox && !searching && !busy)Box(Modifier.size(46.dp).pill(a).clickable{write()},contentAlignment=Alignment.Center){
            com.itos.coui.icon.Icon(Modifier.size(24.dp),imageVector=remember{composeIcon()},contentDescription=if(user.isEmpty())"添加邮箱" else "写信",tint=colors.background)
@@ -403,7 +454,15 @@ class MainActivity: ComponentActivity(){
                     }
                 }
                 if(filter.remote){
-                    folderItems(feed,folderResults,filter,search,visible,vault,!busy,{item->feed.current=item;push("folder")}){editor=it;push("editor")}
+                    folderItems(feed,folderResults,filter,search,visible,vault,!busy && !folderBusy,
+                        remoteSelection,preview,folderTray,
+                        reveal={folderTray=it},
+                        onToggle={item-> if(!folderBusy){folderTray=null;note="";
+                            val cur=remoteSelection
+                            remoteSelection=if(cur==null) setOf(item.key) else if(item.key in cur) cur-item.key else cur+item.key
+                        }},
+                        onAction={item,act->folderTray=null;requestFolderAction(listOf(item),act)},
+                        openItem={item->feed.current=item;push("folder")}){editor=it;push("editor")}
                 }else{
                 if (groups.isEmpty()) item(key = "inbox-empty", contentType = "empty") {
                     T(if (user.isEmpty()) "请到「设置 → 我的邮箱」添加邮箱。" else "暂无匹配的本地邮件",
@@ -477,6 +536,8 @@ class MainActivity: ComponentActivity(){
              Setting("显示邮件摘要",preview){preview=it;prefs.edit().putBoolean("preview",it).apply()}
              Divider()
              Setting("打开邮件时标为已读",auto){auto=it;prefs.edit().putBoolean("autoRead",it).apply()}
+             Divider()
+             Setting("自动隐藏底栏",autoHideBar,"上滑浏览时隐藏底栏，下滑时重新显示"){autoHideBar=it;prefs.edit().putBoolean("autoHideBar",it).apply();if(!it)barVisible=true}
             }
             BodySizePreference(size) { value ->
                 size = value
@@ -574,11 +635,14 @@ class MainActivity: ComponentActivity(){
           2->if(!busy)toTrash=listOf(current)
           3->if(current.identity in translatingIds)translatingIds.remove(current.identity) else translatingIds.add(current.identity)
          }}
+         val readerBarScroll=rememberBottomBarScroll(autoHideBar,{barVisible=false},{barVisible=true})
+         LaunchedEffect(current.identity,translating){barVisible=true}
          com.itos.coui.layout.Scaffold(
+          modifier=Modifier.nestedScroll(readerBarScroll),
           topBar={com.itos.coui.topappbar.TopAppBar(title={
            if(translating)Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){
             Row(Modifier.clip(RoundedCornerShape(18.dp)).clickable{languagePicker=true}.padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
-             T("原文 → $translationLanguage",15,true,lines=1)
+             T(translationLanguage,15,true,lines=1)
              com.itos.coui.icon.Icon(Modifier.size(16.dp),detailChevron,contentDescription="切换翻译语言",tint=colors.onSurfaceVariant)
             }
            }
@@ -589,7 +653,7 @@ class MainActivity: ComponentActivity(){
           bottomBar={
            Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(10.dp),horizontalArrangement=Arrangement.Center){
             if(android.os.Build.VERSION.SDK_INT>=34){
-             com.itos.coui.floatingtoolbar.FloatingToolbar(items=labels.mapIndexed{i,s->com.itos.coui.floatingtoolbar.CouiFloatingToolbarItem(i,s,icons[i],!busy && (current.body!=null||i==1||i==2))},onItemClick=runAction)
+             com.itos.coui.floatingtoolbar.FloatingToolbar(items=labels.mapIndexed{i,s->com.itos.coui.floatingtoolbar.CouiFloatingToolbarItem(i,s,icons[i],!busy && (current.body!=null||i==1||i==2))},onItemClick=runAction,visible=barVisible)
             }else labels.forEachIndexed{i,s->Action(s,!busy && (current.body!=null||i==1||i==2)){runAction(i)}}
            }
           }
@@ -658,6 +722,16 @@ class MainActivity: ComponentActivity(){
        preset=com.itos.coui.navigation3.CouiBackPreset.AOSP,
        onBack={backFrom(stack.lastOrNull()?:"home")}
    )
+   folderConfirm?.let{(action,items)->
+       val deleting=action==FolderAction.DELETE
+       val many=items.size>1
+       Confirm(
+           if(deleting) "彻底删除${if(many) " ${items.size} 封邮件" else "这封邮件"}？" else "移入回收站${if(many) " ${items.size} 封邮件" else ""}？",
+           if(deleting) "彻底删除后无法恢复。" else "可在回收站中找回。",
+           if(deleting) "彻底删除" else "移入回收站",
+           {folderConfirm=null}
+       ){folderConfirm=null;runFolderActionNow(items,action)}
+   }
   }}
  }
 }
@@ -688,9 +762,9 @@ class MainActivity: ComponentActivity(){
     }
 }
 internal fun stamp(t:Long)=if(t==0L)"时间未知" else java.text.SimpleDateFormat("MM-dd HH:mm",java.util.Locale.CHINA).format(java.util.Date(t))
-private val InboxSingle = RoundedCornerShape(22.dp)
-private val InboxFirst = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
-private val InboxLast = RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)
+internal val InboxSingle = RoundedCornerShape(22.dp)
+internal val InboxFirst = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
+internal val InboxLast = RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)
 internal fun navIcon(i:Int):ImageVector {
  val d=listOf("M3 5H21V19H3Z M3 6L12 13L21 6","M8 7A4 4 0 1 1 16 7A4 4 0 1 1 8 7 M4 21C4 12 20 12 20 21Z","M3 7H7M13 7H21 M7 7A3 3 0 1 1 13 7A3 3 0 1 1 7 7 M3 17H11M17 17H21 M11 17A3 3 0 1 1 17 17A3 3 0 1 1 11 17")[i]
  return ImageVector.Builder("nav$i",24.dp,24.dp,24f,24f).addPath(pathData=androidx.compose.ui.graphics.vector.PathParser().parsePathString(d).toNodes(),stroke=SolidColor(Color.Black),strokeLineWidth=1.9f,strokeLineCap=StrokeCap.Round,strokeLineJoin=StrokeJoin.Round).build()
@@ -748,3 +822,26 @@ private val readerTrashIcon by lazy{readerStroke("ReaderTrash","M3 6H21 M9 6V3H1
 
 internal fun composeIcon()=ImageVector.Builder("compose",24.dp,24.dp,24f,24f).addPath(
  pathData=androidx.compose.ui.graphics.vector.PathParser().parsePathString("M12 4V20M4 12H20").toNodes(),stroke=SolidColor(Color.White),strokeLineWidth=2f,strokeLineCap=StrokeCap.Round).build()
+
+@Composable private fun rememberBottomBarScroll(enabled:Boolean, hide:()->Unit, show:()->Unit):NestedScrollConnection {
+    val density=androidx.compose.ui.platform.LocalDensity.current
+    val threshold=remember(density){with(density){28.dp.toPx()}}
+    val acc=remember{mutableFloatStateOf(0f)}
+    return remember(enabled,threshold){
+        object:NestedScrollConnection {
+            override fun onPostScroll(consumed:Offset,available:Offset,source:androidx.compose.ui.input.nestedscroll.NestedScrollSource):Offset {
+                if(enabled){
+                    val y=consumed.y
+                    if(y<0f){
+                        acc.floatValue=acc.floatValue-y
+                        if(acc.floatValue>threshold){acc.floatValue=0f;hide()}
+                    }else if(y>0f){
+                        acc.floatValue=acc.floatValue-y
+                        if(-acc.floatValue>threshold){acc.floatValue=0f;show()}
+                    }
+                }
+                return Offset.Zero
+            }
+        }
+    }
+}

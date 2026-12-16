@@ -172,6 +172,19 @@ internal class GoogleMail(private val bearer:String){
   if(!googleMoveConfirmed(target,changeLabels(gid,change)))
    throw MoveProblem("未能确认 Gmail 移动结果，请刷新收件箱核对")
  }
+ fun trash(gid:String) {
+  request("messages/${Uri.encode(gid)}/trash?fields=id,labelIds",256*1024,ByteArray(0))
+ }
+ fun deleteForever(gid:String) {
+  val c=URL("https://gmail.googleapis.com/gmail/v1/users/me/messages/${Uri.encode(gid)}?fields=id").openConnection() as HttpsURLConnection
+  try{
+   c.instanceFollowRedirects=false;c.useCaches=false;c.connectTimeout=12000;c.readTimeout=20000
+   c.requestMethod="DELETE";c.setRequestProperty("Authorization","Bearer $bearer")
+   val status=c.responseCode
+   if(status==401 || status==403)throw NeedsConsent()
+   check(status==204 || status==200)
+  }finally{c.disconnect()}
+ }
  fun setFlags(gid:String,unread:Boolean?,star:Boolean?) {
   if(unread==null && star==null)return
   val add=mutableListOf<String>();val remove=mutableListOf<String>()

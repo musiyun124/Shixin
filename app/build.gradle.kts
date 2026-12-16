@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 67
-  versionName = "0.6.47-translate-reader"
+  versionCode = 68
+  versionName = "0.6.48-folder-actions"
  }
  buildFeatures { compose = true }
  packaging {

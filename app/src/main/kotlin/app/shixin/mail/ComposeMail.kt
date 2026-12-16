@@ -70,27 +70,25 @@ import kotlinx.coroutines.sync.withLock
     var review by remember { mutableStateOf<Draft?>(null) }
     var awaiting by remember { mutableStateOf<Draft?>(null) }
     var message by remember { mutableStateOf("") }
-    var discard by remember { mutableStateOf(false) }
     var translating by remember { mutableStateOf(false) }
+    var storedFiles by remember { mutableStateOf(start.draft.files) }
+    var pendingFiles by remember { mutableStateOf(emptyList<MailFile>()) }
+    var stored by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit){ stored=withContext(Dispatchers.IO){runCatching{vault.read(acc.owner,LocalVault.DRAFT,d.id)!=null}.getOrDefault(false)} }
     val scope=rememberCoroutineScope()
     val lock=remember{ Mutex() }
     val auth=remember { Identity.getAuthorizationClient(activity) }
     fun changeFiles(uris: List<android.net.Uri> = emptyList(), remove: FileSpec? = null) {
-        if (sending || translating || review != null || discard || (remove == null && uris.isEmpty())) return
+        if (sending || translating || review != null || (remove == null && uris.isEmpty())) return
         val before = d
         sending = true
         message = ""
         scope.launch {
             try {
-                d = lock.withLock {
-                    withContext(Dispatchers.IO) {
-                        val files = importFiles(activity.contentResolver, before.files, uris)
-                        val next = before.copy(files = before.files.filterNot { it.id == remove?.id } + files.map { it.spec })
-                        ensureActive()
-                        vault.changeDraftFiles(acc,before,next,files)
-                        next
-                    }
-                }
+                val imported = withContext(Dispatchers.IO) { importFiles(activity.contentResolver, before.files, uris) }
+                val next = before.copy(files = before.files.filterNot { it.id == remove?.id } + imported.map { it.spec })
+                pendingFiles = pendingFiles + imported
+                d = next
             } catch (e: CancellationException) { throw e }
               catch (e: FileLimit) { message = "每封信最多 10 个附件，合计不超过 8 MiB。本次未添加。" }
               catch (e: Exception) { message = "附件未更新，请检查文件是否可读、存储空间是否充足。" }
@@ -100,27 +98,28 @@ import kotlinx.coroutines.sync.withLock
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         changeFiles(uris.distinct())
     }
-    suspend fun persist(snapshot:Draft) = lock.withLock {
-        withContext(Dispatchers.IO){ vault.storeDraft(acc,snapshot) }
-    }
-    LaunchedEffect(d,sending){
-        if(!sending && !d.blank){
-            val snapshot=d;delay(700)
-            try { persist(snapshot) }
-            catch(e:CancellationException){throw e}
-            catch(e:Exception){message="草稿保存失败，请保留编辑页面"}
+    suspend fun persist(snapshot:Draft) {
+        lock.withLock {
+            withContext(Dispatchers.IO){ vault.commitDraft(acc,storedFiles,snapshot,pendingFiles) }
+            storedFiles=snapshot.files
+            pendingFiles=emptyList()
+            stored=!snapshot.blank
         }
     }
-    fun leave(drop:Boolean=false){
+    fun saveAndLeave(){
         if(sending)return
+        if(d.blank){exit("");return}
         sending=true;val snapshot=d
         scope.launch {
             try {
-                if(drop || snapshot.blank) lock.withLock { withContext(Dispatchers.IO){vault.dropDraft(acc,snapshot)} }
-                else persist(snapshot)
+                persist(snapshot)
                 exit("")
-            }catch(e:Exception){message="草稿操作失败，内容仍在编辑器内";sending=false}
+            }catch(e:Exception){message="草稿保存失败，内容仍在编辑器内";sending=false}
         }
+    }
+    fun leaveWithoutSaving(){
+        if(sending)return
+        exit("")
     }
     fun cancelAuth(){awaiting=null;sending=false;message="没有取得 Gmail 发送权限，未发送，草稿已保留"}
     fun deliver(snapshot:Draft, token:String?){
@@ -185,10 +184,10 @@ import kotlinx.coroutines.sync.withLock
             }catch(e:Exception){cancelAuth()}
         }
     }
-    BackHandler { if(!sending) { if(translating) translating=false else leave() } }
+    BackHandler { if(!sending) { if(translating) translating=false else leaveWithoutSaving() } }
     Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(vertical=8.dp)) {
         Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),horizontalArrangement=Arrangement.SpaceBetween){
-            Action("存稿返回",!sending){leave()};Action("舍弃",!sending){discard=true}
+            Action("存稿",!sending){saveAndLeave()}
             Action(if(sending)"处理中…" else "发送", !sending && !translating, primary=true){
                 message="";review=runCatching { d.checked() }.getOrElse {
                     message="请填写有效且不重复的收件地址，并填写正文或添加附件。多人用逗号分隔。";null
@@ -227,7 +226,6 @@ import kotlinx.coroutines.sync.withLock
             }
         }
     }
-    if(discard)Confirm("舍弃草稿？","只删除这封本地草稿。","舍弃",{discard=false}){discard=false;leave(true)}
     review?.let{ snap->
         val summary=buildString {
             appendLine("发件人：${acc.address}"); appendLine("收件人：${snap.to}")

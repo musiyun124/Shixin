@@ -49,6 +49,24 @@ internal fun LocalVault.changeDraftFiles(acc: Account, before: Draft, after: Dra
     }
 }
 
+internal fun LocalVault.commitDraft(acc:Account, storedFiles:List<FileSpec>, after:Draft, added:List<MailFile>) {
+    validateFiles(after.files)
+    val keep=after.files.map{it.id}.toSet()
+    atomic {
+        for(file in added) if(file.spec.id in keep) {
+            val spec=file.spec
+            for(i in 0 until spec.blocks) {
+                val data=file.bytes.copyOfRange(i*BLOCK,minOf((i+1)*BLOCK,spec.size))
+                write(acc.owner,after.fileKind,spec.ref(i),Base64.getEncoder().encodeToString(data))
+            }
+        }
+        for(spec in storedFiles) if(spec.id !in keep) {
+            for(i in 0 until spec.blocks) delete(acc.owner,after.fileKind,spec.ref(i))
+        }
+        if(after.blank) delete(acc.owner,LocalVault.DRAFT,after.id) else storeDraft(acc,after)
+    }
+}
+
 internal fun LocalVault.loadDraftFiles(acc: Account, draft: Draft): List<MailFile> {
     if (draft.files.isEmpty()) return emptyList()
     validateFiles(draft.files)

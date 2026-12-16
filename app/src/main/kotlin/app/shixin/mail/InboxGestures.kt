@@ -53,12 +53,15 @@ private val mailUnreadIcon by lazy {
 @Composable internal fun SwipeMailRow(
     modifier:Modifier, mail:Letter, enabled:Boolean, selecting:Boolean, checked:Boolean,
     expanded:RevealedMail?, reveal:(RevealedMail?)->Unit, toggle:()->Unit,
-    star:()->Unit, trash:()->Unit, toggleRead:()->Unit, open:()->Unit, content:@Composable ()->Unit
+    star:()->Unit, trash:()->Unit, toggleRead:()->Unit, open:()->Unit,
+    readEnabled:Boolean=true, starEnabled:Boolean=true, trashLabel:String="移入回收站", swipeEnabled:Boolean=true,
+    content:@Composable ()->Unit
 ) {
     val id=mail.identity
     val density=LocalDensity.current
     val width=with(density){120.dp.toPx()}
-    val canSwipe=enabled && !selecting
+    val canSwipe=enabled && !selecting && swipeEnabled
+    val canRead=canSwipe && readEnabled
     val revealed=canSwipe && expanded?.id==id
     val target=if(revealed) -width else 0f
     var offset by remember(id,width,canSwipe){mutableFloatStateOf(target)}
@@ -68,7 +71,7 @@ private val mailUnreadIcon by lazy {
     val drag=rememberDraggableState { dx ->
         if(canSwipe){
             when{
-                readDragging || readOffset>0f->{
+                canRead && (readDragging || readOffset>0f)->{
                     readDragging=true
                     readOffset=readSwipeOffset(readOffset+dx,width)
                 }
@@ -77,9 +80,11 @@ private val mailUnreadIcon by lazy {
                     offset=trayOffset(offset+dx,width)
                 }
                 dx>0f->{
-                    readDragging=true
-                    if(expanded!=null)reveal(null)
-                    readOffset=readSwipeOffset(dx,width)
+                    if(canRead){
+                        readDragging=true
+                        if(expanded!=null)reveal(null)
+                        readOffset=readSwipeOffset(dx,width)
+                    }
                 }
                 dx<0f->{
                     dragging=true
@@ -99,11 +104,11 @@ private val mailUnreadIcon by lazy {
         }
     }
     val showActions by remember(id,width,canSwipe) { derivedStateOf { offset < -.5f } }
-    val showRead by remember(id,width,canSwipe) { derivedStateOf { readOffset > .5f } }
+    val showRead by remember(id,width,canRead) { derivedStateOf { canRead && readOffset > .5f } }
     val starLabel=if(mail.star)"取消星标" else "加星标"
     val readLabel=if(mail.unread)"标为已读" else "标为未读"
     Box(modifier.fillMaxWidth().clipToBounds().background(colors.card)) {
-        if(showRead && canSwipe) {
+        if(showRead && canRead) {
             // Same circular action button as the star/trash tray, revealed from the leading edge.
             Box(Modifier.align(androidx.compose.ui.AbsoluteAlignment.CenterLeft)
                 .padding(horizontal=8.dp).graphicsLayer {
@@ -122,8 +127,8 @@ private val mailUnreadIcon by lazy {
                     alpha=p;scaleX=.72f+.28f*p;scaleY=scaleX
                     translationX=width*(1f-p)*.45f
                 },verticalAlignment=Alignment.CenterVertically) {
-                SwipeButton(starLabel,remember(mail.star){ readerIcon(1,mail.star) },Color(0xFFFFB120),revealed && !dragging,star)
-                SwipeButton("移入回收站",trashIcon,Color(0xFFF34848),revealed && !dragging,trash)
+                if(starEnabled) SwipeButton(starLabel,remember(mail.star){ readerIcon(1,mail.star) },Color(0xFFFFB120),revealed && !dragging,star)
+                SwipeButton(trashLabel,trashIcon,Color(0xFFF34848),revealed && !dragging,trash)
             }
         }
         val rowModifier=Modifier.fillMaxWidth().absoluteOffset { IntOffset((offset+readOffset).roundToInt(),0) }
@@ -159,19 +164,19 @@ private val mailUnreadIcon by lazy {
         actions={T(if(all)"取消全选" else "全选",16,c=colors.accentOnSurface,m=Modifier.clickable(enabled=!busy,onClick=toggleAll).padding(12.dp))})
 }
 
-@Composable internal fun BatchBar(mails:List<Letter>,busy:Boolean,progress:String,action:(BatchAction)->Unit) {
+@Composable internal fun BatchBar(mails:List<Letter>,busy:Boolean,progress:String,visible:Boolean=true,action:(BatchAction)->Unit) {
     val read=if(mails.any{it.unread})BatchAction.READ else BatchAction.UNREAD
     val star=if(mails.isNotEmpty() && mails.all{it.star})BatchAction.UNSTAR else BatchAction.STAR
     val labels=listOf(if(read==BatchAction.READ)"标为已读" else "标为未读",if(star==BatchAction.STAR)"加星标" else "取消星标","删除")
     val actions=listOf(read,star,BatchAction.TRASH)
     val icons=remember(star){listOf(navIcon(0),readerIcon(1,star==BatchAction.UNSTAR),trashIcon)}
     val enabled=!busy && mails.isNotEmpty()
-    Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(vertical=8.dp),horizontalAlignment=Alignment.CenterHorizontally){
+    Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(10.dp),horizontalAlignment=Alignment.CenterHorizontally){
         if(progress.isNotEmpty())T(progress,13,c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=18.dp,vertical=4.dp),lines=3)
         if(android.os.Build.VERSION.SDK_INT>=34) {
             com.itos.coui.floatingtoolbar.FloatingToolbar(items=labels.mapIndexed{i,s->
                 com.itos.coui.floatingtoolbar.CouiFloatingToolbarItem(i,s,icons[i],enabled)
-            },onItemClick={ if(enabled)action(actions[it]) })
+            },onItemClick={ if(enabled)action(actions[it]) },visible=visible)
         } else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
             labels.forEachIndexed{i,s-> Action(s,enabled){action(actions[i])} }
         }

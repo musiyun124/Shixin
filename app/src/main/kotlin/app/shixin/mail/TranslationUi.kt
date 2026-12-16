@@ -123,8 +123,10 @@ import kotlinx.coroutines.*
     var error by remember { mutableStateOf("") }
     var testStatus by remember { mutableStateOf("") }
     var testError by remember { mutableStateOf("") }
+    var fetchStatus by remember { mutableStateOf("") }
+    var fetchError by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    fun clearTest(){testStatus="";testError=""}
+    fun clearTest(){testStatus="";testError="";fetchStatus="";fetchError=""}
     val effectiveKey=key.trim().takeIf{it.isNotEmpty()} ?: current?.key.orEmpty()
     fun currentHeaders():List<Pair<String,String>>{
         val hdr=headers.filter{it.first.isNotBlank()||it.second.isNotBlank()}.map{it.first.trim() to it.second.trim()}
@@ -164,18 +166,18 @@ import kotlinx.coroutines.*
         if(busy)return
         error="";status="";clearTest()
         val b=base.trim();val k=effectiveKey.trim()
-        if(b.isEmpty()){error="请填写基础 URL";return}
-        if(k.isEmpty()){error="请填写 API Key";return}
+        if(b.isEmpty()){fetchError="请填写基础 URL";return}
+        if(k.isEmpty()){fetchError="请填写 API Key";return}
         val hdr=try{currentHeaders()}
-            catch(e:IllegalArgumentException){error=e.message?:"自定义请求头格式错误";return}
+            catch(e:IllegalArgumentException){fetchError=e.message?:"自定义请求头格式错误";return}
         busy=true
         scope.launch {
             try{
                 val fetched=withContext(Dispatchers.IO){fetchModels(b,k,protocol,modelsUrl.trim(),hdr)}
-                if(fetched.isEmpty()){error="服务未返回可用模型";return@launch}
+                if(fetched.isEmpty()){fetchError="服务未返回可用模型";return@launch}
                 models=cleanAiModels(models+fetched)
                 if(model !in models)model=models.first()
-                status="已获取 ${fetched.size} 个模型"
+                fetchStatus="已获取 ${fetched.size} 个模型"
                 if(saveAfter){
                     val engine=try{buildEngine()}catch(e:IllegalArgumentException){null}
                     if(engine!=null){
@@ -183,15 +185,15 @@ import kotlinx.coroutines.*
                             vault.write("app",LocalVault.CONFIG,engine.id,engine.encode())
                             Engine.all(vault)
                         }
-                        current=engine;key="";onChanged(list);status="已获取并保存 ${fetched.size} 个模型"
-                    }else status="已获取 ${fetched.size} 个模型，请补全默认模型和 Key 后保存配置"
+                        current=engine;key="";onChanged(list);fetchStatus="已获取并保存 ${fetched.size} 个模型"
+                    }else fetchStatus="已获取 ${fetched.size} 个模型，请补全默认模型和 Key 后保存配置"
                 }
-            }catch(e:TranslationHttp){error="模型列表请求失败（HTTP ${e.status}），请检查地址、协议、Key 与模型列表端点"}
-            catch(e:java.net.ConnectException){error="连接失败，请检查网络或服务地址"}
-            catch(e:java.net.SocketTimeoutException){error="连接超时，请检查网络"}
-            catch(e:org.json.JSONException){error="模型列表格式不兼容，需要 data 数组和 id 字段"}
-            catch(e:IllegalArgumentException){error=e.message?.takeIf{it.isNotBlank()}?:"请检查地址、协议和 API Key"}
-            catch(e:Exception){error="无法获取模型，请检查网络或服务配置"}
+            }catch(e:TranslationHttp){fetchError="模型列表请求失败（HTTP ${e.status}），请检查地址、协议、Key 与模型列表端点"}
+            catch(e:java.net.ConnectException){fetchError="连接失败，请检查网络或服务地址"}
+            catch(e:java.net.SocketTimeoutException){fetchError="连接超时，请检查网络"}
+            catch(e:org.json.JSONException){fetchError="模型列表格式不兼容，需要 data 数组和 id 字段"}
+            catch(e:IllegalArgumentException){fetchError=e.message?.takeIf{it.isNotBlank()}?:"请检查地址、协议和 API Key"}
+            catch(e:Exception){fetchError="无法获取模型，请检查网络或服务配置"}
             finally{busy=false}
         }
     }
@@ -247,10 +249,6 @@ import kotlinx.coroutines.*
                     kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
                 trailing={PreferenceArrow()}){Text(text="API Key",kind=CouiTextKind.ItemTitle)}
             com.itos.coui.layout.Divider()
-            Item(enabled=!busy,onClick={fetch(true)},
-                summary={Text(text="获取模型列表并写入当前配置",kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
-                trailing={PreferenceArrow()}){Text(text="获取并保存模型列表",kind=CouiTextKind.ItemTitle)}
-            com.itos.coui.layout.Divider()
             com.itos.coui.layout.Item(enabled=!busy,onClick={test()},trailing={PreferenceArrow()}){
                 com.itos.coui.text.Text(text="测试连接",kind=com.itos.coui.text.CouiTextKind.ItemTitle)
             }
@@ -265,9 +263,17 @@ import kotlinx.coroutines.*
                 T("配置中共有 ${models.size} 个模型，翻译时使用默认模型。",13,c=colors.onSurfaceVariant,
                     m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=2)
             }else{
-                T("请先在「供应商」中获取并保存模型列表。",13,c=colors.onSurfaceVariant,
+                T("请先获取并保存模型列表。",13,c=colors.onSurfaceVariant,
                     m=Modifier.padding(horizontal=16.dp,vertical=10.dp),lines=2)
             }
+            com.itos.coui.layout.Divider()
+            Item(enabled=!busy,onClick={fetch(true)},
+                summary={Text(text="获取模型列表并写入当前配置",kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
+                trailing={PreferenceArrow()}){Text(text="获取并保存模型列表",kind=CouiTextKind.ItemTitle)}
+            if(fetchStatus.isNotBlank())T(fetchStatus,14,c=colors.accentOnSurface,
+                m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=4)
+            if(fetchError.isNotBlank())T(fetchError,14,c=colors.onSurfaceVariant,
+                m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=5)
         }
         MailForm("高级") {
             FoldRow("模型列表 URL","可选。留空时使用该协议默认的模型列表端点。",modelsUrlOpen,!busy,onToggle={ if(!modelsUrlOpen){modelsUrlEdit=modelsUrl;modelsUrlOpen=true}else{modelsUrlOpen=false;modelsUrlEdit=modelsUrl};status="";error="" }){
@@ -303,7 +309,7 @@ import kotlinx.coroutines.*
                     else{headers=list;headersDialog=false;headersError="";status="";error="";clearTest()}
                 }),
                 dismissAction=CouiDialogAction("取消",{headersDialog=false})){
-                Column(Modifier.fillMaxWidth().padding(horizontal=CouiDialogDefaults.contentPadding),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Column(Modifier.fillMaxWidth().padding(horizontal=CouiDialogDefaults.contentPadding).padding(bottom=18.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){
                     headersDraft.forEachIndexed { idx, entry ->
                         Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
                             Box(Modifier.weight(1f)){RoundedField(entry.first,"请求头名称",!busy){ v->headersDraft=headersDraft.toMutableList().also{it[idx]=v to entry.second} }}
@@ -327,14 +333,14 @@ import kotlinx.coroutines.*
                 }),
                 dismissAction=CouiDialogAction("取消",{keyDialog=false;keyInput=""})){
                 val keyShape=RoundedCornerShape(14.dp)
-                Box(Modifier.fillMaxWidth().padding(horizontal=CouiDialogDefaults.contentPadding).background(colors.card,keyShape).border(1.dp,colors.outlineVariant,keyShape).padding(horizontal=8.dp,vertical=2.dp)){
+                Box(Modifier.fillMaxWidth().padding(horizontal=CouiDialogDefaults.contentPadding).padding(bottom=18.dp).background(colors.card,keyShape).border(1.dp,colors.outlineVariant,keyShape).padding(horizontal=8.dp,vertical=2.dp)){
                     com.itos.coui.textfield.TextField(modifier=Modifier.fillMaxWidth(),value=keyInput,onValueChange={keyInput=it},
                         enabled=!busy,minLines=1,maxLines=1,contentPadding=PaddingValues(horizontal=4.dp,vertical=12.dp),
                         placeholder="API Key",
                         visualTransformation=if(keyVisible)VisualTransformation.None else PasswordVisualTransformation(),
                         trailing={
                             Box(Modifier.size(40.dp).clickable(enabled=!busy,role=Role.Button){keyVisible=!keyVisible},contentAlignment=Alignment.Center){
-                                Icon(Modifier.size(20.dp),if(keyVisible)eyeOffIcon else eyeIcon,contentDescription=if(keyVisible)"隐藏密钥" else "显示密钥",tint=colors.onSurfaceVariant)
+                                Icon(Modifier.size(20.dp),if(keyVisible)eyeIcon else eyeOffIcon,contentDescription=if(keyVisible)"隐藏密钥" else "显示密钥",tint=colors.onSurfaceVariant)
                             }
                         })
                 }
@@ -458,14 +464,16 @@ private val trashHeaderIcon by lazy{uiStroke("TrashHeader","M3 6H21 M9 6V3H15V6 
     val palette=CouiPageDefaults.themeColors()
     var expanded by remember{mutableStateOf(false)}
     Box(Modifier.fillMaxWidth()){
-        Item(modifier=Modifier.couiMenuAnchor(anchor)
+        Item(modifier=Modifier.fillMaxWidth()
             .couiButtonFeedback(CouiTheme.isDark,source,true,list=true,hoverLocked=expanded)
             .clickable(enabled=enabled,interactionSource=source,indication=null,role=Role.Button){ if(enabled)anchor.open{expanded=true} },
             trailing={
-                Text(text=labels[safe],kind=CouiTextKind.ItemValue,
-                    color=if(expanded)colors.accentOnSurface else palette.summary,
-                    modifier=Modifier.widthIn(max=176.dp).padding(start=16.dp),maxLines=2,overflow=TextOverflow.Ellipsis)
-                PreferenceArrow(popup=true)
+                Row(Modifier.couiMenuAnchor(anchor),verticalAlignment=Alignment.CenterVertically){
+                    Text(text=labels[safe],kind=CouiTextKind.ItemValue,
+                        color=if(expanded)colors.accentOnSurface else palette.summary,
+                        modifier=Modifier.widthIn(max=176.dp).padding(start=16.dp),maxLines=2,overflow=TextOverflow.Ellipsis)
+                    PreferenceArrow(popup=true)
+                }
             }){Text(text=title,kind=CouiTextKind.ItemTitle,color=palette.title,maxLines=2)}
         Menu(expanded=enabled && expanded,anchor=anchor,onDismissRequest={expanded=false},
             items=labels.mapIndexed{i,label->CouiMenuItem(i,label,selected=i==safe)},

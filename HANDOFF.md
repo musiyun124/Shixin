@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.47-translate-reader`（versionCode 67），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
-- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.47 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `0e72901e352357221e2ee03feec05d7ed4847f6423cc3589cef94964536ac8cf`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前源码版本：`0.6.48-folder-actions`（versionCode 68），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.48 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `ed249cff7c83f893eb9783be986b40ac0fafe219bb328655df732d41686a69b2`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -44,6 +44,9 @@ bash check-mail.sh
 ## 已验证范围
 
 - `bash check-mail.sh` 离线回归通过。
+- v0.6.48 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
+- v0.6.48 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
+- v0.6.48 改动：获取并保存模型列表移到默认模型下方；API Key 眼睛图标按当前状态显示；弹窗内容底部留白；协议/预设/默认模型/加载远程图片菜单锚点移到右侧；所有底栏统一并新增设置「自动隐藏底栏」（滚动隐藏/显示）；阅读器顶栏只显示译文语言并保持上次语言；远程筛选列表改为日期分组卡片、支持滑动与多选（已发送/回收站/垃圾箱/服务器草稿动作区分，彻底删除二次确认，IMAP/Gmail 写操作已实现）；编辑器去掉舍弃与自动存稿，仅点「存稿」保存并返回，直接返回丢弃本次修改且旧草稿保留。
 - v0.6.47 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
 - v0.6.47 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
 - v0.6.47 改动：基础 URL/模型列表 URL 折叠区改纵向排列修复输入框与按钮重叠；所有 COUI 弹窗启用 `CouiDialogDefaults.material(CouiTheme.isDark)` 模糊材质，弹窗内容水平内边距改为官方 24dp；删除「服务类型」行；测试连接成功译文/失败提示移到「测试连接」行下方；阅读器底栏「翻译」一键直译且只显示译文，顶栏居中「原文 → 语言 ▾」切换常用 10 种语言并保存默认语言，缓存按语言保存。

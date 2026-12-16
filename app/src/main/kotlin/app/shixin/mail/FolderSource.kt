@@ -1,6 +1,7 @@
 package app.shixin.mail
 
 import android.content.Context
+import kotlinx.coroutines.CancellationException
 import com.sun.mail.imap.IMAPFolder
 import com.sun.mail.imap.IMAPMessage
 import javax.mail.Flags
@@ -133,4 +134,82 @@ internal fun googleFolderPage(api: GoogleMail, account: Account, tab: MailTab, l
     val scope = FolderScope(account, tab, label)
     val (rows, next) = api.folderHeaders(label, account.slot, limit, scope.token(cursor))
     return FolderPage(rows.map { (gid, mail) -> scope.item(mail, gid) }, next?.let(scope::cursor))
+}
+
+private fun <T> withWritableFolder(account: Account, key: String, tab: MailTab, action: (FolderScope, IMAPFolder) -> T): T =
+    withMailStore(account.address, key) { store ->
+        val entries = store.defaultFolder.list("*").map { folder ->
+            FolderEntry(folder.fullName, (folder as IMAPFolder).attributes.orEmpty().toList())
+        }
+        val path = resolveFolderPath(tab, entries)
+        val folder = store.getFolder(path) as IMAPFolder
+        folder.open(Folder.READ_WRITE)
+        try {
+            val validity = folder.uidValidity
+            if (validity !in 1L..0xffffffffL || folder.getUIDNotSticky() || folder.mode != Folder.READ_WRITE) changed()
+            action(FolderScope(account, tab, path, validity), folder)
+        } finally { runCatching { folder.close(false) } }
+    }
+
+internal data class FolderResult(val failed: Set<String>, val reason: String)
+
+internal fun runFolderAction(
+    ctx: Context, stores: Accounts, accounts: List<Account>, tab: MailTab,
+    items: List<FolderMessage>, action: FolderAction, progress: (Int) -> Unit
+): FolderResult {
+    val failed = mutableSetOf<String>()
+    var reason = ""
+    var done = 0
+    for ((slot, group) in items.groupBy { it.mail.slot }) {
+        fun failAll(message: String) {
+            group.forEach { failed.add(it.key) }
+            if (reason.isEmpty()) reason = message
+        }
+        val account = accounts.singleOrNull { it.slot == slot }
+        if (account == null) { failAll("账户已变化，请刷新后重试"); continue }
+        try {
+            if (account.oauth) {
+                val api = verifiedGoogle(ctx, account)
+                val label = tab.role().label
+                for (item in group) {
+                    try {
+                        val gid = FolderScope(account, tab, label).id(item)
+                        when (action) {
+                            FolderAction.READ -> api.setFlags(gid, unread = false, star = null)
+                            FolderAction.UNREAD -> api.setFlags(gid, unread = true, star = null)
+                            FolderAction.STAR -> api.setFlags(gid, unread = null, star = true)
+                            FolderAction.UNSTAR -> api.setFlags(gid, unread = null, star = false)
+                            FolderAction.TRASH -> api.trash(gid)
+                            FolderAction.DELETE -> api.deleteForever(gid)
+                        }
+                        done++; progress(done)
+                    } catch (e: CancellationException) { throw e }
+                    catch (e: Exception) { failed.add(item.key); if (reason.isEmpty()) reason = e.folderHint() }
+                }
+            } else {
+                val key = stores.db(slot).folderCredentials(account)
+                withWritableFolder(account, key, tab) { scope, folder ->
+                    for (item in group) {
+                        try {
+                            val id = scope.id(item)
+                            val uid = id.toLongOrNull() ?: changed()
+                            when (action) {
+                                FolderAction.READ, FolderAction.UNREAD ->
+                                    folder.setUidFlag(uid, Flags.Flag.SEEN, action == FolderAction.READ)
+                                FolderAction.STAR, FolderAction.UNSTAR ->
+                                    folder.setUidFlag(uid, Flags.Flag.FLAGGED, action == FolderAction.STAR)
+                                FolderAction.TRASH ->
+                                    folder.prepareMove(MoveTarget(MoveKind.TRASH, "", "回收站"))(uid)
+                                FolderAction.DELETE -> folder.deleteUid(uid)
+                            }
+                            done++; progress(done)
+                        } catch (e: CancellationException) { throw e }
+                        catch (e: Exception) { failed.add(item.key); if (reason.isEmpty()) reason = e.folderHint() }
+                    }
+                }
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { failAll(e.folderHint()) }
+    }
+    return FolderResult(failed, reason)
 }

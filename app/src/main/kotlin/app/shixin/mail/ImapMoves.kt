@@ -103,3 +103,17 @@ internal fun imapMove(user: String, key: String, validity: Long, uid: Long, targ
         inbox.prepareMove(target)(uid)
     }
 }
+
+internal fun IMAPFolder.deleteUid(uid: Long) {
+    doCommand { protocol ->
+        protocol.checkSource(uid)
+        val args = Argument().writeNumber(uid).writeAtom("+FLAGS.SILENT")
+            .writeArgument(Argument().writeAtom("\\Deleted"))
+        protocol.simpleCommand("UID STORE", args)
+        if (protocol.hasCapability("UIDPLUS")) protocol.simpleCommand("UID EXPUNGE", Argument().writeNumber(uid))
+        else protocol.simpleCommand("EXPUNGE", Argument())
+        if (uid in protocol.fetchSequenceNumbers(uid, uid))
+            throw MoveProblem("未能确认删除成功，请刷新后检查")
+        Unit
+    }
+}
