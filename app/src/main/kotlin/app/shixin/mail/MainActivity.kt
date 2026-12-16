@@ -820,9 +820,9 @@ class MainActivity: ComponentActivity(){
    }
    val navDecorator=androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator<String>()
    val navEntries=androidx.navigation3.runtime.rememberDecoratedNavEntries(
-       backStack=stack,
+       entries=stack.map{route->androidx.navigation3.runtime.NavEntry(route){render(route)}},
        entryDecorators=listOf(navDecorator)
-   ){route->androidx.navigation3.runtime.NavEntry(route){render(route)}}
+   )
    com.itos.coui.navigation3.PredictiveBackNavDisplay(
        entries=navEntries,
        preset=if(backPreset=="aosp") com.itos.coui.navigation3.CouiBackPreset.AOSP else com.itos.coui.navigation3.CouiBackPreset.CHATGPT,
