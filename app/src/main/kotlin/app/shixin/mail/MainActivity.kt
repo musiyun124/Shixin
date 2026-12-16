@@ -240,16 +240,15 @@ class MainActivity: ComponentActivity(){
    val folderItem=feed.current
    val folderResults=remember(feed.pages,search){folderResults(feed.pages.values,search)}
    fun backFrom(top:String){
+       if(!busy)note=""
+       pop()
        when(top){
         "reader"->open=0L
         "folder"->feed.current=null
         "editor"->editor=null
         "account-form"->accountForm=null
-
         "provider"->providerEdit=null
        }
-       if(!busy)note=""
-       pop()
    }
    BackHandler(page!=0 && stack.size==1){page=0}
    LaunchedEffect(filter,search,scopeSlot){if(page==0 && open==0L) list.scrollToItem(0)}
@@ -673,8 +672,8 @@ class MainActivity: ComponentActivity(){
       }
       "account-form" -> {
        val visit=accountForm
-       if(visit==null){LaunchedEffect(Unit){backFrom("account-form")}}
-       else DetailPage(visit.title, onBack={if(!busy){accountForm=null;backFrom("account-form")}}, ime=true) {
+       if(visit==null){LaunchedEffect(stack.lastOrNull()){if(stack.lastOrNull()=="account-form")backFrom("account-form")}}
+       else DetailPage(visit.title, onBack={if(!busy){note="";backFrom("account-form")}}, ime=true) {
         if(note.isNotEmpty())T(note,14,c=muted,m=Modifier.padding(horizontal=24.dp,vertical=8.dp),lines=3)
         AccountSetup(visit,busy,note,google={authorize()},submit={addr,secret,c -> submitAccount(visit,addr,secret,c)})
        }
@@ -698,7 +697,7 @@ class MainActivity: ComponentActivity(){
       "folder" -> {
        val item=feed.current
        val owner=if(item==null)null else visible.firstOrNull{it.slot==item.mail.slot}
-       if(item==null||owner==null){LaunchedEffect(Unit){backFrom("folder")}}
+       if(item==null||owner==null){LaunchedEffect(stack.lastOrNull()){if(stack.lastOrNull()=="folder")backFrom("folder")}}
        else com.itos.coui.layout.Scaffold(
         topBar={com.itos.coui.topappbar.TopAppBar(title={T(filter.heading,17,true)},navigationIcon={RoundBack{backFrom("folder")}})}
        ){pad->FolderDetail(stores,owner,filter,item,size,pad)}
@@ -708,7 +707,7 @@ class MainActivity: ComponentActivity(){
        val mailList=remember{mutableStateOf(allMail)}
        mailList.value=allMail
        val startIndex=allMail.indexOfFirst{it.identity==open}
-       if(open==0L || startIndex<0){LaunchedEffect(Unit){backFrom("reader")}}
+       if(open==0L || startIndex<0){LaunchedEffect(stack.lastOrNull()){if(stack.lastOrNull()=="reader")backFrom("reader")}}
        else {
         val pagerState=rememberPagerState(initialPage=startIndex,pageCount={mailList.value.size})
         val translatingIds=remember{mutableStateListOf<Long>()}
@@ -729,7 +728,7 @@ class MainActivity: ComponentActivity(){
         }
         val current=mailList.value.getOrNull(pagerState.currentPage) ?: allMail.getOrNull(startIndex) ?: allMail.first()
         val acc=accounts.firstOrNull{it.slot==current.slot}
-        if(acc==null){LaunchedEffect(Unit){backFrom("reader")}}
+        if(acc==null){LaunchedEffect(stack.lastOrNull()){if(stack.lastOrNull()=="reader")backFrom("reader")}}
         else {
          val translating=current.identity in translatingIds
          val labels=listOf("转发",if(current.star)"取消收藏" else "收藏","删除",if(translating)"原文" else "翻译")
@@ -811,7 +810,7 @@ class MainActivity: ComponentActivity(){
       }
       "editor" -> {
        val draft=editor
-       if(draft==null){LaunchedEffect(Unit){backFrom("editor")}}
+       if(draft==null){LaunchedEffect(stack.lastOrNull()){if(stack.lastOrNull()=="editor")backFrom("editor")}}
        else Box(Modifier.fillMaxSize().background(colors.background)){
         key(draft.draft.id){MailEditor(this@MainActivity,draft,stores,vault){warning->editor=null;note=warning;if(stack.lastOrNull()=="editor")pop()}}
        }
