@@ -61,21 +61,33 @@ internal fun IMAPFolder.checkWritableSource(validity: Long) {
     if (mode != Folder.READ_WRITE) throw MoveProblem("收件箱为只读，无法修改邮件")
 }
 
+private fun IMAPProtocol.moveUid(uid: Long, path: String, remaining: String) {
+    if (!hasCapability("MOVE")) throw MoveProblem("此邮箱不支持安全移动邮件（IMAP MOVE），请在网页邮箱中操作")
+    val args = Argument().writeNumber(uid)
+    if (supportsUtf8()) args.writeString(path, Charsets.UTF_8)
+    else args.writeString(BASE64MailboxEncoder.encode(path))
+    checkSource(uid)
+    simpleCommand("UID MOVE", args)
+    // Fetch from the selected mailbox again, bypassing JavaMail's local UID table.
+    if (uid in fetchSequenceNumbers(uid, uid)) throw MoveProblem(remaining)
+}
+
 internal fun IMAPFolder.prepareMove(target: MoveTarget): (Long) -> Unit {
     val path = doCommand { it.destinations().resolve(target) } as String
     return { uid ->
         doCommand { protocol ->
             // JavaMail 1.6.7 moveUIDMessages sends a sequence-number MOVE. Address the source by UID here.
-            val args = Argument().writeNumber(uid)
-            if (protocol.supportsUtf8()) args.writeString(path, Charsets.UTF_8)
-            else args.writeString(BASE64MailboxEncoder.encode(path))
-            protocol.checkSource(uid)
-            protocol.simpleCommand("UID MOVE", args)
-            // Fetch from the selected mailbox again, bypassing JavaMail's local UID table.
-            if (uid in protocol.fetchSequenceNumbers(uid, uid))
-                throw MoveProblem("邮件仍在收件箱中，未能确认移动成功，请刷新后检查")
+            protocol.moveUid(uid, path, "邮件仍在收件箱中，未能确认移动成功，请刷新后检查")
             Unit
         }
+    }
+}
+
+// Move a message out of the currently opened folder to a known mailbox path such as INBOX.
+internal fun IMAPFolder.moveUidTo(uid: Long, path: String) {
+    if (path.isBlank()) throw MoveProblem("目标文件夹无效，请刷新后重试")
+    doCommand { protocol ->
+        protocol.moveUid(uid, path, "邮件仍在原文件夹中，未能确认移动成功，请刷新后检查")
     }
 }
 

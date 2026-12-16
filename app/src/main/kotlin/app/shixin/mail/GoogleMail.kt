@@ -175,6 +175,19 @@ internal class GoogleMail(private val bearer:String){
  fun trash(gid:String) {
   request("messages/${Uri.encode(gid)}/trash?fields=id,labelIds",256*1024,ByteArray(0))
  }
+ fun untrash(gid:String) {
+  val msg=request("${messagePath(gid)}/untrash?fields=id,labelIds",256*1024,ByteArray(0))
+  val labels=messageLabels(msg,gid) ?: currentLabels(gid)
+  if("TRASH" in labels)throw MoveProblem("邮件仍在回收站中，未能确认还原成功，请刷新后检查")
+ }
+ fun notSpam(gid:String) {
+  val before=currentLabels(gid)
+  if("SPAM" !in before)throw MoveProblem("邮件已不在垃圾箱，请刷新后重试")
+  val add=if("INBOX" in before)emptyList() else listOf("INBOX")
+  val labels=changeLabels(gid,GoogleChange(false,add,listOf("SPAM")))
+  if("SPAM" in labels || "INBOX" !in labels)
+   throw MoveProblem("未能确认邮件移回收件箱，请刷新后检查")
+ }
  fun deleteForever(gid:String) {
   val c=URL("https://gmail.googleapis.com/gmail/v1/users/me/messages/${Uri.encode(gid)}?fields=id").openConnection() as HttpsURLConnection
   try{

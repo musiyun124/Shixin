@@ -36,11 +36,22 @@ internal class FolderFeed {
         private set
     var older by mutableStateOf(false)
         private set
+    var cacheLoaded by mutableStateOf(false)
+        private set
     val more get() = pages.values.any { it.next != null }
     fun reload(append:Boolean=false) {
         if(loading)return
         older=append
         request++
+    }
+    fun loadCache(vault:LocalVault, accounts:List<Account>, tab:MailTab, limit:Int) {
+        if(cacheLoaded)return
+        cacheLoaded=true
+        val loaded=accounts.mapNotNull { acc ->
+            val page=loadFolderCache(vault,acc,tab,limit) ?: return@mapNotNull null
+            acc.slot to page
+        }.toMap()
+        if(loaded.isNotEmpty() && pages.isEmpty()) pages=loaded
     }
     fun applyAction(keys:Set<String>, action:FolderAction) {
         if(keys.isEmpty())return
@@ -51,13 +62,13 @@ internal class FolderFeed {
                     FolderAction.UNREAD -> item.copy(mail=item.mail.copy(unread=true))
                     FolderAction.STAR -> item.copy(mail=item.mail.copy(star=true))
                     FolderAction.UNSTAR -> item.copy(mail=item.mail.copy(star=false))
-                    FolderAction.TRASH, FolderAction.DELETE -> null
+                    FolderAction.TRASH, FolderAction.DELETE, FolderAction.RESTORE, FolderAction.UNSPAM -> null
                 }
             }
             page.copy(items=next)
         }
     }
-    suspend fun fetch(ctx:Context, stores:Accounts, accounts:List<Account>, tab:MailTab, limit:Int) {
+    suspend fun fetch(ctx:Context, stores:Accounts, accounts:List<Account>, tab:MailTab, limit:Int, vault:LocalVault) {
         if(accounts.isEmpty())return
         loading=true
         warning=""
@@ -75,6 +86,7 @@ internal class FolderFeed {
                         }
                         val result=if(cursor!=null && previous!=null)previous.appendPage(page) else page
                         pages=pages+(slot to result)
+                        withContext(Dispatchers.IO){saveFolderCache(vault,account,tab,limit,result)}
                     } catch(e:CancellationException){throw e}
                     catch(e:Exception){
                         errors.add("${account.address} · ${e.folderHint()}")
@@ -86,21 +98,22 @@ internal class FolderFeed {
     }
 }
 
-@Composable internal fun rememberFolderFeed(stores:Accounts, accounts:List<Account>, tab:MailTab, limit:Int, enabled:Boolean):FolderFeed {
+@Composable internal fun rememberFolderFeed(stores:Accounts, vault:LocalVault, accounts:List<Account>, tab:MailTab, limit:Int, enabled:Boolean):FolderFeed {
     val context=LocalContext.current.applicationContext
     val feed=remember(tab,accounts,limit){FolderFeed()}
-    if(enabled && tab.remote) LaunchedEffect(feed,feed.request) { feed.fetch(context,stores,accounts,tab,limit) }
+    if(enabled && tab.remote) LaunchedEffect(feed) { feed.loadCache(vault,accounts,tab,limit);feed.reload() }
+    if(enabled && tab.remote) LaunchedEffect(feed,feed.request) { feed.fetch(context,stores,accounts,tab,limit,vault) }
     return feed
 }
 
-internal enum class FolderAction { READ, UNREAD, STAR, UNSTAR, TRASH, DELETE }
+internal enum class FolderAction { READ, UNREAD, STAR, UNSTAR, TRASH, DELETE, RESTORE, UNSPAM }
 
 internal fun FolderMessage.afterFolderAction(action:FolderAction):FolderMessage? = when(action) {
     FolderAction.READ -> copy(mail=mail.copy(unread=false))
     FolderAction.UNREAD -> copy(mail=mail.copy(unread=true))
     FolderAction.STAR -> copy(mail=mail.copy(star=true))
     FolderAction.UNSTAR -> copy(mail=mail.copy(star=false))
-    FolderAction.TRASH, FolderAction.DELETE -> null
+    FolderAction.TRASH, FolderAction.DELETE, FolderAction.RESTORE, FolderAction.UNSPAM -> null
 }
 
 internal fun folderGroups(items:List<FolderMessage>, now:Long=System.currentTimeMillis()):Map<String,List<FolderMessage>> {
@@ -124,27 +137,21 @@ internal fun folderGroups(items:List<FolderMessage>, now:Long=System.currentTime
     return groups
 }
 
-private val folderTrashIcon by lazy {
-    androidx.compose.ui.graphics.vector.ImageVector.Builder("FolderTrash",24.dp,24.dp,24f,24f).addPath(
-        pathData=androidx.compose.ui.graphics.vector.PathParser().parsePathString(
-            "M3 6H21 M9 6V3H15V6 M5 6L6 20Q6 21 8 21H16Q18 21 18 20L19 6 M10 10V17 M14 10V17").toNodes(),
-        stroke=androidx.compose.ui.graphics.SolidColor(androidx.compose.ui.graphics.Color.Black),
-        strokeLineWidth=1.85f,strokeLineCap=androidx.compose.ui.graphics.StrokeCap.Round,
-        strokeLineJoin=androidx.compose.ui.graphics.StrokeJoin.Round).build()
-}
+private fun folderIcon(name:String,path:String)=androidx.compose.ui.graphics.vector.ImageVector.Builder(name,24.dp,24.dp,24f,24f).addPath(
+    pathData=androidx.compose.ui.graphics.vector.PathParser().parsePathString(path).toNodes(),
+    stroke=androidx.compose.ui.graphics.SolidColor(androidx.compose.ui.graphics.Color.Black),
+    strokeLineWidth=1.85f,strokeLineCap=androidx.compose.ui.graphics.StrokeCap.Round,
+    strokeLineJoin=androidx.compose.ui.graphics.StrokeJoin.Round).build()
+private val folderTrashIcon by lazy { folderIcon("FolderTrash","M3 6H21 M9 6V3H15V6 M5 6L6 20Q6 21 8 21H16Q18 21 18 20L19 6 M10 10V17 M14 10V17") }
+private val folderRestoreIcon by lazy { folderIcon("FolderRestore","M4 12A8 8 0 1 1 6.3 17.7 M4 6V12H10") }
+private val folderInboxIcon by lazy { folderIcon("FolderInbox","M3 5H21V19H3Z M3 13H8L10 16H14L16 13H21") }
 
-@Composable internal fun FolderBatchBar(tab:MailTab,mails:List<FolderMessage>,busy:Boolean,progress:String,visible:Boolean,action:(FolderAction)->Unit) {
-    val actions=when(tab){
-        MailTab.SENT->listOf(FolderAction.STAR,FolderAction.UNSTAR,FolderAction.TRASH)
-        MailTab.TRASH->listOf(FolderAction.DELETE)
-        MailTab.SPAM->listOf(FolderAction.READ,FolderAction.UNREAD,FolderAction.STAR,FolderAction.UNSTAR,FolderAction.TRASH)
-        MailTab.DRAFTS->listOf(FolderAction.DELETE)
-        else->emptyList()
-    }
+@Composable internal fun FolderBatchBar(tab:MailTab,mails:List<FolderMessage>,busy:Boolean,progress:String,visible:Boolean,
+                                       hasItems:Boolean=mails.isNotEmpty(),action:(FolderAction)->Unit) {
     val chosen=when(tab){
         MailTab.SENT->listOf(if(mails.isNotEmpty()&&mails.all{it.mail.star})FolderAction.UNSTAR else FolderAction.STAR,FolderAction.TRASH)
-        MailTab.TRASH->listOf(FolderAction.DELETE)
-        MailTab.SPAM->listOf(if(mails.any{it.mail.unread})FolderAction.READ else FolderAction.UNREAD,
+        MailTab.TRASH->listOf(FolderAction.RESTORE,FolderAction.DELETE)
+        MailTab.SPAM->listOf(FolderAction.UNSPAM,
             if(mails.isNotEmpty()&&mails.all{it.mail.star})FolderAction.UNSTAR else FolderAction.STAR,FolderAction.TRASH)
         MailTab.DRAFTS->listOf(FolderAction.DELETE)
         else->emptyList()
@@ -154,44 +161,44 @@ private val folderTrashIcon by lazy {
         FolderAction.READ->"标为已读";FolderAction.UNREAD->"标为未读"
         FolderAction.STAR->"加星标";FolderAction.UNSTAR->"取消星标"
         FolderAction.TRASH->"删除";FolderAction.DELETE->"彻底删除"
+        FolderAction.RESTORE->"还原";FolderAction.UNSPAM->"移回收件箱"
     }}
     val icons=chosen.map{when(it){
         FolderAction.READ,FolderAction.UNREAD->navIcon(0)
         FolderAction.STAR->readerIcon(1,true);FolderAction.UNSTAR->readerIcon(1,false)
+        FolderAction.RESTORE,FolderAction.UNSPAM->folderRestoreIcon
         else->folderTrashIcon
     }}
-    val enabled=!busy && mails.isNotEmpty()
+    val enabled=!busy && hasItems
     Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(10.dp),horizontalAlignment=Alignment.CenterHorizontally){
         if(progress.isNotEmpty())T(progress,13,c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=18.dp,vertical=4.dp),lines=3)
         if(android.os.Build.VERSION.SDK_INT>=34){
             com.itos.coui.floatingtoolbar.FloatingToolbar(items=labels.mapIndexed{i,s->
                 com.itos.coui.floatingtoolbar.CouiFloatingToolbarItem(i,s,icons[i],enabled)
-            },onItemClick={if(enabled)action(chosen[it])},visible=visible)
+            },onItemClick={if(enabled)action(chosen[it])})
         }else Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){
             labels.forEachIndexed{i,s->Action(s,enabled){action(chosen[i])}}
         }
     }
 }
 
+internal fun localDraftKey(edit:EditDraft):String = "local:${edit.account.owner}:${edit.draft.id}"
+
 internal fun LazyListScope.folderItems(feed:FolderFeed, results:List<FolderMessage>, tab:MailTab, query:String,
                                       accounts:List<Account>, vault:LocalVault, enabled:Boolean,
                                       selected:Set<String>?, preview:Boolean, tray:RevealedMail?,
+                                      localDrafts:List<EditDraft>,
                                       reveal:(RevealedMail?)->Unit, onToggle:(FolderMessage)->Unit,
+                                      onLocalToggle:(EditDraft)->Unit, onLocalDelete:(EditDraft)->Unit,
                                       onAction:(FolderMessage,FolderAction)->Unit,
                                       openItem:(FolderMessage)->Unit, edit:(EditDraft)->Unit) {
-    if(tab==MailTab.DRAFTS) item(key="local-drafts") {
-        MailGroup { DraftList(vault,accounts,enabled,query,edit) }
-    }
-    val groups=if(tab==MailTab.DRAFTS) emptyMap() else folderGroups(results)
+    val groups=folderGroups(results)
     item(key="remote-header") {
-        if(tab!=MailTab.DRAFTS){
-            T(tab.heading+" · ${results.size}",14,true,colors.onSurfaceVariant,Modifier.padding(10.dp))
-        }
         if(feed.warning.isNotEmpty()) {
             T(feed.warning,14,m=Modifier.padding(10.dp),lines=6)
             Action("重新加载",!feed.loading){feed.reload()}
         }
-        if(results.isEmpty() && feed.warning.isEmpty()) {
+        if(results.isEmpty() && localDrafts.isEmpty() && feed.warning.isEmpty() && !(tab==MailTab.DRAFTS && feed.loading)) {
             val text=when {
                 accounts.isEmpty()->"请先添加邮箱"
                 feed.loading->"正在读取${tab.heading}…"
@@ -201,21 +208,46 @@ internal fun LazyListScope.folderItems(feed:FolderFeed, results:List<FolderMessa
             T(text,15,c=colors.onSurfaceVariant,m=Modifier.padding(16.dp),lines=2)
         }
     }
-    if(tab==MailTab.DRAFTS){
-        items(count=results.size,key={results[it].key},contentType={"remote-draft"}) { index ->
-            val item=results[index]
-            val row=remember(item){InboxRow(item.mail,stamp(item.mail.time))}
+    if(tab==MailTab.DRAFTS && localDrafts.isNotEmpty()){
+        item(key="local-drafts-day",contentType="day"){ T("本地草稿",14,true,colors.onSurfaceVariant,Modifier.padding(10.dp)) }
+        items(count=localDrafts.size,key={localDraftKey(localDrafts[it])},contentType={"local-draft"}) { index ->
+            val entry=localDrafts[index]
+            val d=entry.draft
+            val letter=remember(entry){Letter(0L,d.to.ifBlank{"未填写收件人"},d.subject.ifBlank{"（无主题）"},0L,false,false,d.body,entry.account.slot)}
+            val row=remember(entry){InboxRow(letter,"")}
             val selecting=selected!=null
-            val surface=if(results.size==1) Modifier.clip(InboxSingle) else when(index){
-                0->Modifier.clip(InboxFirst)
-                results.lastIndex->Modifier.clip(InboxLast)
+            val key=localDraftKey(entry)
+            val surface=when {
+                localDrafts.size==1->Modifier.clip(InboxSingle)
+                index==0->Modifier.clip(InboxFirst)
+                index==localDrafts.lastIndex->Modifier.clip(InboxLast)
                 else->Modifier
             }
             if(index>0) Divider(modifier=Modifier.background(colors.card),startIndent=16.dp,endIndent=16.dp)
-            SwipeMailRow(surface,item.mail,enabled,selecting,item.key in selected.orEmpty(),tray,
-                reveal=reveal,toggle={onToggle(item)},star={},trash={onAction(item,FolderAction.DELETE)},
-                toggleRead={},open={openItem(item)},readEnabled=false,starEnabled=false,swipeEnabled=false){
-                InboxSummary(row,false,preview)
+            SwipeMailRow(surface,letter,enabled,selecting,key in selected.orEmpty(),tray,
+                reveal=reveal,toggle={onLocalToggle(entry)},star={},trash={onLocalDelete(entry)},
+                toggleRead={},open={edit(entry)},readEnabled=false,starEnabled=false,trashLabel="删除",
+                rowKey=key){ InboxSummary(row,false,preview) }
+        }
+    }
+    if(tab==MailTab.DRAFTS){
+        groups.forEach { (title, itemsInDay) ->
+            item(key="folder-day:$title",contentType="day"){ T(title,14,true,colors.onSurfaceVariant,Modifier.padding(10.dp)) }
+            items(count=itemsInDay.size,key={itemsInDay[it].key},contentType={"remote-draft"}) { i ->
+                val item=itemsInDay[i]
+                val row=remember(item){InboxRow(item.mail,stamp(item.mail.time))}
+                val selecting=selected!=null
+                val surface=when {
+                    itemsInDay.size==1->Modifier.clip(InboxSingle)
+                    i==0->Modifier.clip(InboxFirst)
+                    i==itemsInDay.lastIndex->Modifier.clip(InboxLast)
+                    else->Modifier
+                }
+                if(i>0) Divider(modifier=Modifier.background(colors.card),startIndent=16.dp,endIndent=16.dp)
+                SwipeMailRow(surface,item.mail,enabled,selecting,item.key in selected.orEmpty(),tray,
+                    reveal=reveal,toggle={onToggle(item)},star={},trash={onAction(item,FolderAction.DELETE)},
+                    toggleRead={},open={openItem(item)},readEnabled=false,starEnabled=false,swipeEnabled=false,
+                    trashLabel="删除",rowKey=item.key){ InboxSummary(row,title=="更早",preview) }
             }
         }
     }else groups.forEach { (title, itemsInDay) ->
@@ -234,14 +266,19 @@ internal fun LazyListScope.folderItems(feed:FolderFeed, results:List<FolderMessa
             }
             if(i>0) Divider(modifier=Modifier.background(colors.card),startIndent=16.dp,endIndent=16.dp)
             val starEnabled=tab==MailTab.SENT || tab==MailTab.SPAM
-            val readEnabled=tab==MailTab.SPAM
             val trashLabel=if(tab==MailTab.TRASH)"彻底删除" else "移入回收站"
             SwipeMailRow(surface,item.mail,enabled,selecting,item.key in selected.orEmpty(),tray,
                 reveal=reveal,toggle={onToggle(item)},
                 star={if(starEnabled)onAction(item,if(item.mail.star)FolderAction.UNSTAR else FolderAction.STAR)},
                 trash={onAction(item,if(tab==MailTab.TRASH)FolderAction.DELETE else FolderAction.TRASH)},
-                toggleRead={if(readEnabled)onAction(item,if(item.mail.unread)FolderAction.READ else FolderAction.UNREAD)},
-                open={openItem(item)},readEnabled=readEnabled,starEnabled=starEnabled,trashLabel=trashLabel){
+                toggleRead={},open={openItem(item)},readEnabled=false,starEnabled=starEnabled,
+                trashLabel=trashLabel,rowKey=item.key,
+                leftPrimaryLabel=if(tab==MailTab.TRASH)"还原" else null,
+                leftPrimaryIcon=if(tab==MailTab.TRASH)folderRestoreIcon else null,
+                leftPrimaryAction=if(tab==MailTab.TRASH)({onAction(item,FolderAction.RESTORE)}) else null,
+                rightLabel=if(tab==MailTab.SPAM)"移回收件箱" else null,
+                rightIcon=if(tab==MailTab.SPAM)folderInboxIcon else null,
+                rightAction=if(tab==MailTab.SPAM)({onAction(item,FolderAction.UNSPAM)}) else null){
                 InboxSummary(row,title=="更早",preview)
             }
         }

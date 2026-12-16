@@ -76,27 +76,6 @@ internal fun previewMeasurePolicy(current: BodySize) = MeasurePolicy { texts, co
     }
 }
 
-@Composable internal fun BodySizePreference(size: Int, change: (Int) -> Unit) {
-    val current = BodySize.fromSp(size)
-    val labels = remember { BodySize.entries.map { it.label } }
-    val tint = colors.accentOnSurface.copy(alpha = if (CouiTheme.isDark) .13f else .065f)
-    Group(title = "正文字号") {
-        Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Layout(
-                modifier = Modifier.fillMaxWidth().background(tint, RoundedCornerShape(14.dp))
-                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                content = {
-                    BodySize.entries.forEach { option ->
-                        T(BODY_SAMPLE, option.sp, m = Modifier.fillMaxWidth(), lines = Int.MAX_VALUE)
-                    }
-                },
-                measurePolicy = remember(current) { previewMeasurePolicy(current) }
-            )
-            MailSegments(labels, current.ordinal) { index -> change(BodySize.entries[index].sp) }
-        }
-    }
-}
-
 @Composable internal fun PageLimit(limit: Int, enabled: Boolean, commit: (Int) -> Unit) {
     val title = "每个账户单次收取数量"
     var position by remember(limit) { mutableFloatStateOf(limit.toFloat()) }

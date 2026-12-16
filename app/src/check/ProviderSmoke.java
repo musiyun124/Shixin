@@ -50,6 +50,8 @@ public final class ProviderSmoke {
             check(TranslateKt.getTRANSLATION_LANGUAGES().size() == 10
                 && TranslateKt.getTRANSLATION_LANGUAGES().contains("简体中文")
                 && TranslateKt.getTRANSLATION_LANGUAGES().contains("葡萄牙语"));
+            check("英语".equals(TranslateKt.detectLanguage("hello, world")));
+            check("简体中文".equals(TranslateKt.detectLanguage("你好，世界")));
             System.out.println("ART: provider presets, protocols, multi-model config, encode/decode, legacy migration and cache fingerprint OK");
         } catch (Throwable t) { t.printStackTrace(System.out); System.exit(1); }
     }

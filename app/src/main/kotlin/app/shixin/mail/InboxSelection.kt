@@ -18,7 +18,7 @@ internal fun selectedMail(groups: Map<String, List<InboxRow>>, ids: Set<Long>): 
     if (ids.isEmpty()) emptyList() else groups.values.asSequence().flatten().map { it.mail }
         .filter { it.identity in ids }.distinctBy { it.identity }.toList()
 
-internal data class RevealedMail(val id: Long)
+internal data class RevealedMail(val id: String)
 
 // Physical coordinates, independent of layout direction. A closed row cannot move right.
 internal fun trayOffset(position: Float, width: Float): Float =

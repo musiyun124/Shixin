@@ -153,10 +153,31 @@ private fun <T> withWritableFolder(account: Account, key: String, tab: MailTab, 
 
 internal data class FolderResult(val failed: Set<String>, val reason: String)
 
+internal enum class FolderServerAction { READ, UNREAD, STAR, UNSTAR, TRASH, DELETE, RESTORE, UNSPAM }
+
 internal fun runFolderAction(
     ctx: Context, stores: Accounts, accounts: List<Account>, tab: MailTab,
     items: List<FolderMessage>, action: FolderAction, progress: (Int) -> Unit
+): FolderResult = runFolderServerAction(ctx, stores, accounts, tab, items, when (action) {
+    FolderAction.READ -> FolderServerAction.READ
+    FolderAction.UNREAD -> FolderServerAction.UNREAD
+    FolderAction.STAR -> FolderServerAction.STAR
+    FolderAction.UNSTAR -> FolderServerAction.UNSTAR
+    FolderAction.TRASH -> FolderServerAction.TRASH
+    FolderAction.DELETE -> FolderServerAction.DELETE
+    FolderAction.RESTORE -> FolderServerAction.RESTORE
+    FolderAction.UNSPAM -> FolderServerAction.UNSPAM
+}, progress)
+
+internal fun runFolderServerAction(
+    ctx: Context, stores: Accounts, accounts: List<Account>, tab: MailTab,
+    items: List<FolderMessage>, action: FolderServerAction, progress: (Int) -> Unit
 ): FolderResult {
+    if (items.isEmpty()) return FolderResult(emptySet(), "")
+    if (action == FolderServerAction.RESTORE && tab != MailTab.TRASH)
+        return FolderResult(items.mapTo(mutableSetOf()) { it.key }, "请从回收站还原邮件")
+    if (action == FolderServerAction.UNSPAM && tab != MailTab.SPAM)
+        return FolderResult(items.mapTo(mutableSetOf()) { it.key }, "请从垃圾箱移回收件箱")
     val failed = mutableSetOf<String>()
     var reason = ""
     var done = 0
@@ -175,12 +196,14 @@ internal fun runFolderAction(
                     try {
                         val gid = FolderScope(account, tab, label).id(item)
                         when (action) {
-                            FolderAction.READ -> api.setFlags(gid, unread = false, star = null)
-                            FolderAction.UNREAD -> api.setFlags(gid, unread = true, star = null)
-                            FolderAction.STAR -> api.setFlags(gid, unread = null, star = true)
-                            FolderAction.UNSTAR -> api.setFlags(gid, unread = null, star = false)
-                            FolderAction.TRASH -> api.trash(gid)
-                            FolderAction.DELETE -> api.deleteForever(gid)
+                            FolderServerAction.READ -> api.setFlags(gid, unread = false, star = null)
+                            FolderServerAction.UNREAD -> api.setFlags(gid, unread = true, star = null)
+                            FolderServerAction.STAR -> api.setFlags(gid, unread = null, star = true)
+                            FolderServerAction.UNSTAR -> api.setFlags(gid, unread = null, star = false)
+                            FolderServerAction.TRASH -> api.trash(gid)
+                            FolderServerAction.DELETE -> api.deleteForever(gid)
+                            FolderServerAction.RESTORE -> api.untrash(gid)
+                            FolderServerAction.UNSPAM -> api.notSpam(gid)
                         }
                         done++; progress(done)
                     } catch (e: CancellationException) { throw e }
@@ -194,13 +217,15 @@ internal fun runFolderAction(
                             val id = scope.id(item)
                             val uid = id.toLongOrNull() ?: changed()
                             when (action) {
-                                FolderAction.READ, FolderAction.UNREAD ->
-                                    folder.setUidFlag(uid, Flags.Flag.SEEN, action == FolderAction.READ)
-                                FolderAction.STAR, FolderAction.UNSTAR ->
-                                    folder.setUidFlag(uid, Flags.Flag.FLAGGED, action == FolderAction.STAR)
-                                FolderAction.TRASH ->
+                                FolderServerAction.READ, FolderServerAction.UNREAD ->
+                                    folder.setUidFlag(uid, Flags.Flag.SEEN, action == FolderServerAction.READ)
+                                FolderServerAction.STAR, FolderServerAction.UNSTAR ->
+                                    folder.setUidFlag(uid, Flags.Flag.FLAGGED, action == FolderServerAction.STAR)
+                                FolderServerAction.TRASH ->
                                     folder.prepareMove(MoveTarget(MoveKind.TRASH, "", "回收站"))(uid)
-                                FolderAction.DELETE -> folder.deleteUid(uid)
+                                FolderServerAction.DELETE -> folder.deleteUid(uid)
+                                FolderServerAction.RESTORE, FolderServerAction.UNSPAM ->
+                                    folder.moveUidTo(uid, "INBOX")
                             }
                             done++; progress(done)
                         } catch (e: CancellationException) { throw e }

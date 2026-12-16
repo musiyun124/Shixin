@@ -33,6 +33,7 @@ internal class LocalVault private constructor(ctx:Context) : SQLiteOpenHelper(ct
         const val TRANSLATION = "translation"
         const val RENDER = "render"
         const val FILES = "files"
+        const val FOLDER = "folder"
     }
     override fun onCreate(db:SQLiteDatabase) {
         db.execSQL("CREATE TABLE local_data(owner TEXT, kind TEXT, ref TEXT, updated INTEGER, data BLOB NOT NULL, PRIMARY KEY(owner,kind,ref))")

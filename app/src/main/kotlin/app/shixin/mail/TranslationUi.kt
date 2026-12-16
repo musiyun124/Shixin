@@ -1,5 +1,6 @@
 package app.shixin.mail
 
+import android.widget.Toast
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -27,6 +28,7 @@ import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -99,8 +101,10 @@ import kotlinx.coroutines.*
     vault:LocalVault,initial:Engine?,onChanged:(List<Engine>)->Unit,onBack:()->Unit
 ){
     val scope=rememberCoroutineScope()
+    val context=LocalContext.current
     var current by remember { mutableStateOf(initial) }
     var preset by remember { mutableStateOf(initial?.preset ?: "custom") }
+    var thinking by remember { mutableStateOf(normalizeThinking(initial?.thinking ?: "default")) }
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
     var protocol by remember { mutableStateOf(initial?.protocol ?: AI_CHAT) }
     var base by remember { mutableStateOf(initial?.base.orEmpty()) }
@@ -123,10 +127,9 @@ import kotlinx.coroutines.*
     var error by remember { mutableStateOf("") }
     var testStatus by remember { mutableStateOf("") }
     var testError by remember { mutableStateOf("") }
-    var fetchStatus by remember { mutableStateOf("") }
     var fetchError by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
-    fun clearTest(){testStatus="";testError="";fetchStatus="";fetchError=""}
+    fun clearTest(){testStatus="";testError="";fetchError=""}
     val effectiveKey=key.trim().takeIf{it.isNotEmpty()} ?: current?.key.orEmpty()
     fun currentHeaders():List<Pair<String,String>>{
         val hdr=headers.filter{it.first.isNotBlank()||it.second.isNotBlank()}.map{it.first.trim() to it.second.trim()}
@@ -141,7 +144,7 @@ import kotlinx.coroutines.*
         val hdr=currentHeaders()
         return Engine.create(name.trim(),base.trim(),model.trim(),effectiveKey.trim(),
             preset=preset,protocol=protocol,modelsUrl=modelsUrl.trim(),models=models,headers=hdr,
-            id=current?.id ?: java.util.UUID.randomUUID().toString())
+            id=current?.id ?: java.util.UUID.randomUUID().toString(),thinking=thinking)
     }
     fun save(close:Boolean){
         if(busy)return
@@ -177,7 +180,6 @@ import kotlinx.coroutines.*
                 if(fetched.isEmpty()){fetchError="服务未返回可用模型";return@launch}
                 models=cleanAiModels(models+fetched)
                 if(model !in models)model=models.first()
-                fetchStatus="已获取 ${fetched.size} 个模型"
                 if(saveAfter){
                     val engine=try{buildEngine()}catch(e:IllegalArgumentException){null}
                     if(engine!=null){
@@ -185,9 +187,10 @@ import kotlinx.coroutines.*
                             vault.write("app",LocalVault.CONFIG,engine.id,engine.encode())
                             Engine.all(vault)
                         }
-                        current=engine;key="";onChanged(list);fetchStatus="已获取并保存 ${fetched.size} 个模型"
-                    }else fetchStatus="已获取 ${fetched.size} 个模型，请补全默认模型和 Key 后保存配置"
-                }
+                        current=engine;key="";onChanged(list)
+                        Toast.makeText(context,"已获取并保存 ${fetched.size} 个模型",Toast.LENGTH_SHORT).show()
+                    }else Toast.makeText(context,"已获取 ${fetched.size} 个模型，请补全默认模型和 Key 后保存配置",Toast.LENGTH_SHORT).show()
+                }else Toast.makeText(context,"已获取 ${fetched.size} 个模型",Toast.LENGTH_SHORT).show()
             }catch(e:TranslationHttp){fetchError="模型列表请求失败（HTTP ${e.status}），请检查地址、协议、Key 与模型列表端点"}
             catch(e:java.net.ConnectException){fetchError="连接失败，请检查网络或服务地址"}
             catch(e:java.net.SocketTimeoutException){fetchError="连接超时，请检查网络"}
@@ -232,6 +235,10 @@ import kotlinx.coroutines.*
                 }
                 status="";error="";clearTest()
             }
+            AnchorMenuRow("思考强度",THINKING_LEVELS.map{it.second},
+                THINKING_LEVELS.indexOfFirst{it.first==thinking}.coerceAtLeast(0),!busy){ idx->
+                thinking=THINKING_LEVELS[idx].first;status="";error="";clearTest()
+            }
             FoldRow("基础 URL",null,baseOpen,!busy,onToggle={ if(!baseOpen){baseEdit=base;baseOpen=true}else{baseOpen=false;baseEdit=base};status="";error="";clearTest() }){
                 Field("编辑",baseEdit,!busy,limit=500,keyboard=androidx.compose.ui.text.input.KeyboardType.Uri){baseEdit=it}
                 Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -260,8 +267,6 @@ import kotlinx.coroutines.*
         MailForm("供应商模型") {
             if(models.isNotEmpty()){
                 AnchorMenuRow("默认模型",models,models.indexOf(model).coerceAtLeast(0),!busy){ model=models[it];status="";error="" }
-                T("配置中共有 ${models.size} 个模型，翻译时使用默认模型。",13,c=colors.onSurfaceVariant,
-                    m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=2)
             }else{
                 T("请先获取并保存模型列表。",13,c=colors.onSurfaceVariant,
                     m=Modifier.padding(horizontal=16.dp,vertical=10.dp),lines=2)
@@ -270,8 +275,6 @@ import kotlinx.coroutines.*
             Item(enabled=!busy,onClick={fetch(true)},
                 summary={Text(text="获取模型列表并写入当前配置",kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
                 trailing={PreferenceArrow()}){Text(text="获取并保存模型列表",kind=CouiTextKind.ItemTitle)}
-            if(fetchStatus.isNotBlank())T(fetchStatus,14,c=colors.accentOnSurface,
-                m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=4)
             if(fetchError.isNotBlank())T(fetchError,14,c=colors.onSurfaceVariant,
                 m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=5)
         }
@@ -487,14 +490,20 @@ private val trashHeaderIcon by lazy{uiStroke("TrashHeader","M3 6H21 M9 6V3H15V6 
     var output by remember{mutableStateOf<Translated?>(null)}
     var working by remember{mutableStateOf(true)}
     var error by remember{mutableStateOf("")}
-    var plain by remember{mutableStateOf(false)}
+    var skipped by remember{mutableStateOf(false)}
     var attempt by remember{mutableIntStateOf(0)}
     LaunchedEffect(language,source,html,attempt){
-        output=null;plain=false;error="";working=true
+        output=null;error="";skipped=false;working=true
         try{
-            val engine=withContext(Dispatchers.IO){Engine.all(vault)}.firstOrNull()
-            if(engine==null)error="在「设置 → 邮件翻译」中添加自己的 AI 服务。"
-            else output=translate(vault,acc.owner,engine,language,source,html,false)
+            val sample=source.takeIf{it.isNotBlank()} ?: html.orEmpty().replace(Regex("<[^>]*>")," ")
+            val detected=withContext(Dispatchers.Default){detectLanguage(sample)}
+            if(detected==language){
+                skipped=true
+            }else{
+                val engine=withContext(Dispatchers.IO){Engine.all(vault)}.firstOrNull()
+                if(engine==null)error="在「设置 → 邮件翻译」中添加自己的 AI 服务。"
+                else output=translate(vault,acc.owner,engine,language,source,html,false)
+            }
         }catch(e:CancellationException){throw e}
         catch(e:TranslationHttp){error="服务返回 HTTP ${e.status}，请检查地址、模型、Key 和额度"}
         catch(e:Exception){error="翻译失败，可能是网络、文本过长、占位符变化或模型未返回预期格式。"}
@@ -505,10 +514,13 @@ private val trashHeaderIcon by lazy{uiStroke("TrashHeader","M3 6H21 M9 6V3H15V6 
         else if(error.isNotBlank()){
             T(error,14,c=colors.onSurfaceVariant,lines=5)
             Action("重试"){attempt++}
+        }else if(skipped){
+            T("原文已是${language}，无需翻译",14,c=colors.onSurfaceVariant,lines=3)
+            if(!html.isNullOrBlank())HtmlReader(html,size,acc.owner,vault){}
+            else SelectionContainer{T(source,size,lines=Int.MAX_VALUE)}
         }else output?.let{result->
             val markup=result.html
-            if(markup!=null)Action(if(plain)"显示排版" else "纯文本"){plain=!plain}
-            if(!plain && markup!=null)HtmlReader(markup,size,acc.owner,vault){plain=true}
+            if(markup!=null)HtmlReader(markup,size,acc.owner,vault){}
             else SelectionContainer{T(result.text,size,lines=Int.MAX_VALUE)}
         }
     }

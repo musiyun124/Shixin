@@ -55,13 +55,16 @@ private val mailUnreadIcon by lazy {
     expanded:RevealedMail?, reveal:(RevealedMail?)->Unit, toggle:()->Unit,
     star:()->Unit, trash:()->Unit, toggleRead:()->Unit, open:()->Unit,
     readEnabled:Boolean=true, starEnabled:Boolean=true, trashLabel:String="移入回收站", swipeEnabled:Boolean=true,
+    rowKey:String=mail.identity.toString(),
+    rightLabel:String?=null, rightIcon:ImageVector?=null, rightAction:(()->Unit)?=null,
+    leftPrimaryLabel:String?=null, leftPrimaryIcon:ImageVector?=null, leftPrimaryAction:(()->Unit)?=null,
     content:@Composable ()->Unit
 ) {
-    val id=mail.identity
+    val id=rowKey
     val density=LocalDensity.current
     val width=with(density){120.dp.toPx()}
     val canSwipe=enabled && !selecting && swipeEnabled
-    val canRead=canSwipe && readEnabled
+    val canRead=canSwipe && (readEnabled || rightAction!=null)
     val revealed=canSwipe && expanded?.id==id
     val target=if(revealed) -width else 0f
     var offset by remember(id,width,canSwipe){mutableFloatStateOf(target)}
@@ -116,7 +119,7 @@ private val mailUnreadIcon by lazy {
                     alpha=p;scaleX=.72f+.28f*p;scaleY=scaleX
                     translationX=-width*(1f-p)*.45f
                 }) {
-                SwipeButton(readLabel,if(mail.unread)mailOpenIcon else mailUnreadIcon,
+                SwipeButton(rightLabel ?: readLabel, rightIcon ?: if(mail.unread)mailOpenIcon else mailUnreadIcon,
                     Color(0xFF2B6CF6),false){}
             }
         }
@@ -127,7 +130,9 @@ private val mailUnreadIcon by lazy {
                     alpha=p;scaleX=.72f+.28f*p;scaleY=scaleX
                     translationX=width*(1f-p)*.45f
                 },verticalAlignment=Alignment.CenterVertically) {
-                if(starEnabled) SwipeButton(starLabel,remember(mail.star){ readerIcon(1,mail.star) },Color(0xFFFFB120),revealed && !dragging,star)
+                if(leftPrimaryAction!=null && leftPrimaryLabel!=null && leftPrimaryIcon!=null)
+                    SwipeButton(leftPrimaryLabel,leftPrimaryIcon,Color(0xFF2E9E5B),revealed && !dragging,leftPrimaryAction)
+                else if(starEnabled) SwipeButton(starLabel,remember(mail.star){ readerIcon(1,mail.star) },Color(0xFFFFB120),revealed && !dragging,star)
                 SwipeButton(trashLabel,trashIcon,Color(0xFFF34848),revealed && !dragging,trash)
             }
         }
@@ -138,7 +143,7 @@ private val mailUnreadIcon by lazy {
                     if(readDragging){
                         val trigger=shouldToggleRead(readOffset,speed,width)
                         readDragging=false
-                        if(trigger)toggleRead()
+                        if(trigger){ if(rightAction!=null) rightAction() else toggleRead() }
                     }else if(dragging){
                         reveal(if(shouldReveal(offset,speed,width)) RevealedMail(id) else null)
                         dragging=false
