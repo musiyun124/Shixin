@@ -402,6 +402,7 @@ class MainActivity: ComponentActivity(){
       "home" -> {
        val rootScroll=rememberScrollState()
        val barScroll=rememberBottomBarScroll(autoHideBar,{barVisible=false},{barVisible=true})
+       val barOffset=bottomBarOffset(barVisible)
        LaunchedEffect(page,filter,selecting,remoteSelecting){barVisible=true}
        val behavior=key(page){com.itos.coui.topappbar.CouiTopAppBarDefaults.exitUntilCollapsedScrollBehavior(rootScroll)}
        val ime = if (page == 1) Modifier.windowInsetsPadding(rememberCouiImeInsets()) else Modifier.imePadding()
@@ -433,26 +434,26 @@ class MainActivity: ComponentActivity(){
           title = { BasicText(pages[page], style = com.itos.coui.theme.LocalCouiTextStyle.current, maxLines = 1, overflow = TextOverflow.Ellipsis) },
           scrollBehavior = behavior
          )
-        }},bottomBar={SlidingBottomBar(barVisible){
+        }},bottomBar={
          if(inbox && selecting){
-          BatchBar(chosen,busy,if(busy)"正在处理 $processed / ${chosen.size}" else note){act->
+          BatchBar(chosen,busy,if(busy)"正在处理 $processed / ${chosen.size}" else note,modifier=Modifier.offset{barOffset}){act->
            if(act==BatchAction.TRASH)toTrash=chosen else batch(chosen,act)
           }
          }else if(inbox && remoteSelecting){
-          FolderBatchBar(filter,chosenRemote,folderBusy,folderProgress,true,
+          FolderBatchBar(filter,chosenRemote,folderBusy,folderProgress,true,modifier=Modifier.offset{barOffset},
              hasItems=chosenRemote.isNotEmpty() || chosenLocal.isNotEmpty()){act->requestFolderAction(chosenRemote,act)}
          }else{
           if(android.os.Build.VERSION.SDK_INT>=34){
            val items=remember{pages.mapIndexed{i,name->com.itos.coui.navigation.CouiNavigationItem(name,navIcon(i))}}
-           com.itos.coui.navigation.NavigationBar(items=items,selectedIndex=page,selectedColor=a,onSelection={page=it},leftAction=CouiNavigationBarAction(icon=remember{composeIcon()},contentDescription=if(user.isEmpty())"添加邮箱" else "写信",visible=inbox && !searching && !busy,onClick={if(!busy && inbox)write()},style=CouiNavigationBarDefaults.coloredActionStyle()))
-          }else Row(Modifier.fillMaxWidth().background(colors.card).navigationBarsPadding(),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically){
+           com.itos.coui.navigation.NavigationBar(modifier=Modifier.offset{barOffset},items=items,selectedIndex=page,selectedColor=a,onSelection={page=it},leftAction=CouiNavigationBarAction(icon=remember{composeIcon()},contentDescription=if(user.isEmpty())"添加邮箱" else "写信",visible=inbox && !searching && !busy,onClick={if(!busy && inbox)write()},style=CouiNavigationBarDefaults.coloredActionStyle()))
+          }else Row(Modifier.offset{barOffset}.fillMaxWidth().background(colors.card).navigationBarsPadding(),horizontalArrangement=Arrangement.SpaceEvenly,verticalAlignment=Alignment.CenterVertically){
            if(inbox && !searching && !busy)Box(Modifier.size(46.dp).pill(a).clickable{write()},contentAlignment=Alignment.Center){
             com.itos.coui.icon.Icon(Modifier.size(24.dp),imageVector=remember{composeIcon()},contentDescription=if(user.isEmpty())"添加邮箱" else "写信",tint=colors.background)
            }
            pages.forEachIndexed{i,s->T(s,14,page==i,if(page==i)a else muted,Modifier.clickable{page=i}.padding(14.dp))}
           }
          }
-        }}){pad->
+        }){pad->
         val inset=remember(header,pad,density){header.contentPadding(pad,density)}
         val contactInset=remember(contactHeader,pad,density){contactHeader.contentPadding(pad,density)}
         Column(Modifier.fillMaxSize().consumeWindowInsets(pad).then(ime)){
@@ -696,6 +697,7 @@ class MainActivity: ComponentActivity(){
           3->if(current.identity in translatingIds)translatingIds.remove(current.identity) else translatingIds.add(current.identity)
          }}
          val readerBarScroll=rememberBottomBarScroll(autoHideBar,{barVisible=false},{barVisible=true})
+         val readerBarOffset=bottomBarOffset(barVisible)
          LaunchedEffect(current.identity,translating){barVisible=true}
          com.itos.coui.layout.Scaffold(
           modifier=Modifier.nestedScroll(readerBarScroll),
@@ -710,13 +712,13 @@ class MainActivity: ComponentActivity(){
            colors=com.itos.coui.topappbar.CouiTopAppBarDefaults.colors(backgroundColor=Color.Transparent),
            navigationIcon={RoundBack{backFrom("reader")}},
            actions={TopIconAction(readerPencilIcon,"回复",!busy && current.body!=null){editor=EditDraft(acc,respond(current,false));push("editor")}})},
-          bottomBar={SlidingBottomBar(barVisible){
-           Row(Modifier.fillMaxWidth().navigationBarsPadding().padding(10.dp),horizontalArrangement=Arrangement.Center){
+          bottomBar={
+           Row(Modifier.offset{readerBarOffset}.fillMaxWidth().navigationBarsPadding().padding(10.dp),horizontalArrangement=Arrangement.Center){
             if(android.os.Build.VERSION.SDK_INT>=34){
              com.itos.coui.floatingtoolbar.FloatingToolbar(items=labels.mapIndexed{i,s->com.itos.coui.floatingtoolbar.CouiFloatingToolbarItem(i,s,icons[i],!busy && (current.body!=null||i==1||i==2))},onItemClick=runAction)
             }else labels.forEachIndexed{i,s->Action(s,!busy && (current.body!=null||i==1||i==2)){runAction(i)}}
            }
-          }}
+          }
          ){pad->
           HorizontalPager(state=pagerState,modifier=Modifier.fillMaxSize(),pageSpacing=12.dp,beyondViewportPageCount=0){ page->
            val mail=mailList.value.getOrNull(page)
@@ -895,7 +897,7 @@ private val readerTrashIcon by lazy{readerStroke("ReaderTrash","M3 6H21 M9 6V3H1
 internal fun composeIcon()=ImageVector.Builder("compose",24.dp,24.dp,24f,24f).addPath(
  pathData=androidx.compose.ui.graphics.vector.PathParser().parsePathString("M12 4V20M4 12H20").toNodes(),stroke=SolidColor(Color.White),strokeLineWidth=2f,strokeLineCap=StrokeCap.Round).build()
 
-@Composable private fun SlidingBottomBar(visible:Boolean, content:@Composable ()->Unit){
+@Composable private fun bottomBarOffset(visible:Boolean):IntOffset {
     val density=androidx.compose.ui.platform.LocalDensity.current
     val hiddenOffset=with(density){120.dp.toPx()}
     val offset by androidx.compose.animation.core.animateFloatAsState(
@@ -903,11 +905,7 @@ internal fun composeIcon()=ImageVector.Builder("compose",24.dp,24.dp,24f,24f).ad
         animationSpec=androidx.compose.animation.core.tween(durationMillis=240, easing=androidx.compose.animation.core.FastOutSlowInEasing),
         label="bottomBarSlide"
     )
-    Box(Modifier.fillMaxWidth().clipToBounds()){
-        Box(Modifier.fillMaxWidth().offset { IntOffset(0,offset.roundToInt()) },contentAlignment=Alignment.BottomCenter){
-            content()
-        }
-    }
+    return IntOffset(0,offset.roundToInt())
 }
 
 @Composable private fun rememberBottomBarScroll(enabled:Boolean, hide:()->Unit, show:()->Unit):NestedScrollConnection {

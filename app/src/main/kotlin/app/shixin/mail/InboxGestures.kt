@@ -169,14 +169,14 @@ private val mailUnreadIcon by lazy {
         actions={T(if(all)"取消全选" else "全选",16,c=colors.accentOnSurface,m=Modifier.clickable(enabled=!busy,onClick=toggleAll).padding(12.dp))})
 }
 
-@Composable internal fun BatchBar(mails:List<Letter>,busy:Boolean,progress:String,visible:Boolean=true,action:(BatchAction)->Unit) {
+@Composable internal fun BatchBar(mails:List<Letter>,busy:Boolean,progress:String,visible:Boolean=true,modifier:Modifier=Modifier,action:(BatchAction)->Unit) {
     val read=if(mails.any{it.unread})BatchAction.READ else BatchAction.UNREAD
     val star=if(mails.isNotEmpty() && mails.all{it.star})BatchAction.UNSTAR else BatchAction.STAR
     val labels=listOf(if(read==BatchAction.READ)"标为已读" else "标为未读",if(star==BatchAction.STAR)"加星标" else "取消星标","删除")
     val actions=listOf(read,star,BatchAction.TRASH)
     val icons=remember(star){listOf(navIcon(0),readerIcon(1,star==BatchAction.UNSTAR),trashIcon)}
     val enabled=!busy && mails.isNotEmpty()
-    Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(10.dp),horizontalAlignment=Alignment.CenterHorizontally){
+    Column(modifier.fillMaxWidth().navigationBarsPadding().padding(10.dp),horizontalAlignment=Alignment.CenterHorizontally){
         if(progress.isNotEmpty())T(progress,13,c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=18.dp,vertical=4.dp),lines=3)
         if(android.os.Build.VERSION.SDK_INT>=34) {
             com.itos.coui.floatingtoolbar.FloatingToolbar(items=labels.mapIndexed{i,s->

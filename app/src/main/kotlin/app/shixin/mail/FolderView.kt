@@ -147,7 +147,7 @@ private val folderRestoreIcon by lazy { folderIcon("FolderRestore","M4 12A8 8 0 
 private val folderInboxIcon by lazy { folderIcon("FolderInbox","M3 5H21V19H3Z M3 13H8L10 16H14L16 13H21") }
 
 @Composable internal fun FolderBatchBar(tab:MailTab,mails:List<FolderMessage>,busy:Boolean,progress:String,visible:Boolean,
-                                       hasItems:Boolean=mails.isNotEmpty(),action:(FolderAction)->Unit) {
+                                       modifier:Modifier=Modifier,hasItems:Boolean=mails.isNotEmpty(),action:(FolderAction)->Unit) {
     val chosen=when(tab){
         MailTab.SENT->listOf(if(mails.isNotEmpty()&&mails.all{it.mail.star})FolderAction.UNSTAR else FolderAction.STAR,FolderAction.TRASH)
         MailTab.TRASH->listOf(FolderAction.RESTORE,FolderAction.DELETE)
@@ -170,7 +170,7 @@ private val folderInboxIcon by lazy { folderIcon("FolderInbox","M3 5H21V19H3Z M3
         else->folderTrashIcon
     }}
     val enabled=!busy && hasItems
-    Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(10.dp),horizontalAlignment=Alignment.CenterHorizontally){
+    Column(modifier.fillMaxWidth().navigationBarsPadding().padding(10.dp),horizontalAlignment=Alignment.CenterHorizontally){
         if(progress.isNotEmpty())T(progress,13,c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=18.dp,vertical=4.dp),lines=3)
         if(android.os.Build.VERSION.SDK_INT>=34){
             com.itos.coui.floatingtoolbar.FloatingToolbar(items=labels.mapIndexed{i,s->
