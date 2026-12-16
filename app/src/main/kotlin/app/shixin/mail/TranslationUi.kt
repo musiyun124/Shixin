@@ -76,7 +76,6 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
     var clear by remember { mutableStateOf(false) }
     var modelDialog by remember { mutableStateOf(false) }
     var styleDialog by remember { mutableStateOf(false) }
-    var promptDialog by remember { mutableStateOf(false) }
     var promptDraft by remember { mutableStateOf("") }
     var previewInput by remember { mutableStateOf(PREVIEW_SAMPLE) }
     var previewOutput by remember { mutableStateOf("") }
@@ -84,6 +83,7 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
     var previewWorking by remember { mutableStateOf(false) }
     var previewLanguage by remember { mutableStateOf("简体中文") }
     fun apply(state:TranslationSettingsState){
+        if(promptDraft.isBlank() || promptDraft==prompt) promptDraft=state.prompt
         configs=state.configs;selection=state.selection;style=state.style;prompt=state.prompt
     }
     fun update(action:()->Unit){
@@ -101,6 +101,14 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
         if(saved!=null && saved in TRANSLATION_LANGUAGES)previewLanguage=saved
     }
     LaunchedEffect(style,prompt,selection){previewOutput="";previewError=""}
+    LaunchedEffect(style,promptDraft){
+        if(style!=TRANSLATION_STYLE_CUSTOM)return@LaunchedEffect
+        if(promptDraft==prompt)return@LaunchedEffect
+        delay(450)
+        val value=promptDraft.trim().ifEmpty{DEFAULT_TRANSLATION_PROMPT}
+        withContext(Dispatchers.IO){runCatching{vault.write("app",LocalVault.SETTINGS,TRANSLATION_PROMPT_KEY,value)}}
+        prompt=value
+    }
     fun runPreview(){
         if(previewWorking || busy)return
         previewError="";previewOutput=""
@@ -175,11 +183,12 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
             val cardShape=RoundedCornerShape(16.dp)
             Box(Modifier.fillMaxWidth().padding(horizontal=CouiPageDefaults.rowPadding,vertical=8.dp)
                 .background(colors.card,cardShape).border(1.dp,colors.outlineVariant,cardShape)
-                .clickable(enabled=!busy,role=Role.Button){ if(!busy){promptDraft=prompt;promptDialog=true} }
                 .padding(horizontal=16.dp,vertical=14.dp)){
-                Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
                     Text(text="翻译提示词",kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)
-                    T(prompt,15,c=colors.onSurface,lines=8)
+                    com.itos.coui.textfield.TextField(modifier=Modifier.fillMaxWidth(),value=promptDraft,
+                        onValueChange={promptDraft=it},enabled=!busy,minLines=2,maxLines=8,
+                        contentPadding=PaddingValues(0.dp),placeholder=DEFAULT_TRANSLATION_PROMPT)
                 }
             }
         }
@@ -221,21 +230,6 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
         selected=if(style==TRANSLATION_STYLE_CUSTOM)1 else 0,close={styleDialog=false}){ idx->
         val value=if(idx==1) TRANSLATION_STYLE_CUSTOM else TRANSLATION_STYLE_DEFAULT
         update{vault.write("app",LocalVault.SETTINGS,TRANSLATION_STYLE_KEY,value)}
-    }
-    Dialog(visible=promptDialog,title="翻译提示词",material=CouiDialogDefaults.material(CouiTheme.isDark),onDismissRequest={promptDialog=false},
-        confirmAction=CouiDialogAction("保存",style=CouiDialogActionStyle.Primary,onClick={
-            val value=promptDraft.trim().ifEmpty{DEFAULT_TRANSLATION_PROMPT}
-            promptDialog=false
-            update{vault.write("app",LocalVault.SETTINGS,TRANSLATION_PROMPT_KEY,value)}
-        }),
-        dismissAction=CouiDialogAction("取消",{promptDialog=false})){
-        val shape=RoundedCornerShape(14.dp)
-        Box(Modifier.fillMaxWidth().padding(horizontal=CouiDialogDefaults.contentPadding).padding(bottom=18.dp)
-            .background(colors.card,shape).border(1.dp,colors.outlineVariant,shape).padding(horizontal=8.dp,vertical=2.dp)){
-            com.itos.coui.textfield.TextField(modifier=Modifier.fillMaxWidth(),value=promptDraft,onValueChange={promptDraft=it},
-                enabled=!busy,minLines=4,maxLines=10,contentPadding=PaddingValues(horizontal=4.dp,vertical=12.dp),
-                placeholder=DEFAULT_TRANSLATION_PROMPT)
-        }
     }
     if(clear)Confirm("清除译文？","清除所有账户的本地翻译缓存，不删除邮件、草稿和服务配置。","清除",{clear=false}){
         clear=false;update{vault.clearTranslations()}
