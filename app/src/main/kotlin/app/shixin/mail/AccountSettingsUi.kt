@@ -2,13 +2,23 @@ package app.shixin.mail
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
 import androidx.compose.ui.unit.dp
 import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.CouiDialogActionStyle
@@ -31,16 +41,33 @@ import com.itos.coui.theme.CouiTheme
 @Composable private fun EditTextDialog(visible:Boolean,title:String,limit:Int,initial:String,enabled:Boolean,
                                        onDismiss:()->Unit,onSave:(String)->Unit){
     var text by remember(visible,initial){ mutableStateOf(initial) }
-    val shape=RoundedCornerShape(14.dp)
+    val focus=remember{FocusRequester()}
+    val keyboard=LocalSoftwareKeyboardController.current
+    LaunchedEffect(visible){
+        if(visible){ delay(150); runCatching{ focus.requestFocus() }; keyboard?.show() }
+    }
     Dialog(visible=visible,title=title,material=CouiDialogDefaults.material(CouiTheme.isDark),onDismissRequest=onDismiss,
         confirmAction=CouiDialogAction("确定",style=CouiDialogActionStyle.Primary,onClick={ onSave(text.trim()) }),
         dismissAction=CouiDialogAction("取消",onDismiss)){
         Column(Modifier.fillMaxWidth().padding(horizontal=CouiDialogDefaults.contentPadding).padding(bottom=18.dp)){
-            Box(Modifier.fillMaxWidth().background(colors.card,shape).border(1.dp,colors.outlineVariant,shape).padding(horizontal=8.dp,vertical=2.dp)){
-                TextField(modifier=Modifier.fillMaxWidth(),value=text,onValueChange={ if(it.length<=limit) text=it },
-                    enabled=enabled,minLines=1,maxLines=1,contentPadding=PaddingValues(horizontal=4.dp,vertical=12.dp),
-                    placeholder=title)
+            Box(Modifier.fillMaxWidth()){
+                if(text.isEmpty()){
+                    T(title,17,c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=8.dp,vertical=14.dp))
+                }
+                BasicTextField(value=text,onValueChange={ if(it.length<=limit) text=it },enabled=enabled,singleLine=true,
+                    textStyle=TextStyle(fontSize=17.sp,color=colors.onSurface),
+                    cursorBrush=SolidColor(colors.accentOnSurface),
+                    modifier=Modifier.fillMaxWidth().focusRequester(focus).padding(horizontal=8.dp,vertical=14.dp))
+                Row(Modifier.align(Alignment.CenterEnd).padding(end=4.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){
+                    T("${text.length}/$limit",13,c=colors.onSurfaceVariant)
+                    if(text.isNotEmpty()){
+                        Box(Modifier.size(28.dp).clickable(enabled=enabled){ text="" },contentAlignment=Alignment.Center){
+                            T("×",18,c=colors.onSurfaceVariant)
+                        }
+                    }
+                }
             }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(colors.outlineVariant))
         }
     }
 }
@@ -108,9 +135,8 @@ import com.itos.coui.theme.CouiTheme
             smtpHost=smtpHost.trim(),smtpPort=sp,smtpSecurity=smtpSecurity,smtpKey=if(oauth) "" else smtpKey.trim()
         )
     }
-    Column(Modifier.fillMaxWidth()){
-        if(note.isNotBlank())T(note,14,c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=24.dp,vertical=8.dp),lines=4)
-        Group(title="邮箱账号"){
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
+        MailForm("邮箱账号"){
             Item(enabled=false){ Text(text=acc.address,kind=CouiTextKind.ItemTitle) }
             Divider()
             if(oauth){
@@ -118,21 +144,17 @@ import com.itos.coui.theme.CouiTheme
                     Text(text="账号密码",kind=CouiTextKind.ItemTitle)
                 }
             }else{
-                Box(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp)){
-                    Field("账号密码 · 必填","$password",!busy,password=true,limit=200){ password=it }
-                }
-                if(password.isEmpty()){
-                    T("留空表示沿用已保存的密码",13,c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=16.dp,vertical=2.dp))
-                }
+                Field("账号密码",password,!busy,password=true,limit=200){ password=it }
+                if(password.isEmpty())T("留空表示沿用已保存的密码",13,c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=16.dp,vertical=2.dp))
             }
         }
-        Group(title="服务器"){
-            Box(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp)){
-                Field("收件服务器",imapHost,!busy){ imapHost=it }
+        MailForm("服务器"){
+            Item(summary={ Text(text=imapHost,kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant) }){
+                Text(text="收件服务器",kind=CouiTextKind.ItemTitle)
             }
             Divider()
-            Box(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp)){
-                Field("发件服务器",smtpHost,!busy){ smtpHost=it }
+            Item(summary={ Text(text=smtpHost,kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant) }){
+                Text(text="发件服务器",kind=CouiTextKind.ItemTitle)
             }
             Divider()
             Item(enabled=!busy,onClick={ if(!busy)advanced=!advanced }){
@@ -140,18 +162,10 @@ import com.itos.coui.theme.CouiTheme
             }
         }
         if(advanced){
-            Group(title="收件服务器"){
-                Box(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp)){
-                    Field("收件服务器",imapHost,!busy){ imapHost=it }
-                }
-                Divider()
-                Box(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp)){
-                    Field("端口",imapPort,!busy,limit=5,keyboard=KeyboardType.Number){ imapPort=it.filter{ c->c.isDigit() } }
-                }
-                Divider()
-                Box(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp)){
-                    Field("IMAP 路径前缀（选填）",imapPrefix,!busy){ imapPrefix=it }
-                }
+            MailForm("收件服务器"){
+                Field("收件服务器",imapHost,!busy){ imapHost=it }
+                Field("端口",imapPort,!busy,limit=5,keyboard=KeyboardType.Number){ imapPort=it.filter{ c->c.isDigit() } }
+                Field("IMAP 路径前缀（选填）",imapPrefix,!busy){ imapPrefix=it }
                 Divider()
                 AnchorMenuRow("安全类型",MailSecurity.entries.map{it.label},imapSecurity.ordinal,!busy){ idx->
                     val old=imapSecurity
@@ -160,14 +174,9 @@ import com.itos.coui.theme.CouiTheme
                         imapPort=AccountSettings.defaultImapPort(imapSecurity).toString()
                 }
             }
-            Group(title="发件服务器"){
-                Box(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp)){
-                    Field("发件服务器",smtpHost,!busy){ smtpHost=it }
-                }
-                Divider()
-                Box(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp)){
-                    Field("端口",smtpPort,!busy,limit=5,keyboard=KeyboardType.Number){ smtpPort=it.filter{ c->c.isDigit() } }
-                }
+            MailForm("发件服务器"){
+                Field("发件服务器",smtpHost,!busy){ smtpHost=it }
+                Field("端口",smtpPort,!busy,limit=5,keyboard=KeyboardType.Number){ smtpPort=it.filter{ c->c.isDigit() } }
                 Divider()
                 AnchorMenuRow("安全类型",MailSecurity.entries.map{it.label},smtpSecurity.ordinal,!busy){ idx->
                     val old=smtpSecurity
@@ -177,14 +186,12 @@ import com.itos.coui.theme.CouiTheme
                 }
             }
             if(!oauth){
-                Group(title="SMTP 登录验证"){
+                MailForm("SMTP 登录验证"){
                     Item(enabled=false,summary={ Text(text="用户名固定为 ${acc.address}",kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant) }){
                         Text(text="用户名",kind=CouiTextKind.ItemTitle)
                     }
                     Divider()
-                    Box(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp)){
-                        Field("密码",smtpKey,!busy,password=true,limit=200){ smtpKey=it }
-                    }
+                    Field("密码",smtpKey,!busy,password=true,limit=200){ smtpKey=it }
                 }
             }
         }

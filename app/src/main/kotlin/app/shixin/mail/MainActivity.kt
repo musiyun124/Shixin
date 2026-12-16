@@ -236,7 +236,7 @@ class MainActivity: ComponentActivity(){
         "folder"->feed.current=null
         "editor"->editor=null
         "account-form"->accountForm=null
-        "account-settings","manual-config"->accountSlot=null
+        "account-settings"->accountSlot=null
         "provider"->providerEdit=null
        }
        if(!busy)note=""
@@ -643,7 +643,7 @@ class MainActivity: ComponentActivity(){
                 val meta=stores.db(acc.slot).info()
                 val stored=meta.optString("key")
                 val secret=if(password.isNotEmpty()) password else stored
-                job("正在验证…", done={ if(it.startsWith("已保存")){} }){
+                job("正在验证…", done={ if(it=="已保存配置"){ note=""; if(stack.lastOrNull()=="manual-config") pop() } }){
                     testAccountSettings(acc.address,secret,cfg,checkSmtp=!acc.oauth)
                     val db=stores.db(acc.slot)
                     if(!acc.oauth && password.isNotEmpty()){
