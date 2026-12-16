@@ -45,6 +45,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.*
 import com.itos.coui.theme.CouiTheme
+import kotlin.math.roundToInt
 internal val colors @Composable get()=CouiTheme.colorScheme
 @Composable internal fun T(s:String,n:Int=15,b:Boolean=false,c:Color=colors.onSurface,m:Modifier=Modifier,lines:Int=1){
  BasicText(s,m,style=TextStyle(color=c,fontSize=n.sp,lineHeight=(n*1.42).sp,fontWeight=if(b) FontWeight.SemiBold else FontWeight.Normal),maxLines=lines,overflow=TextOverflow.Ellipsis)
@@ -903,7 +904,7 @@ internal fun composeIcon()=ImageVector.Builder("compose",24.dp,24.dp,24f,24f).ad
         label="bottomBarSlide"
     )
     Box(Modifier.fillMaxWidth().clipToBounds()){
-        Box(Modifier.fillMaxWidth().graphicsLayer { translationY=offset },contentAlignment=Alignment.BottomCenter){
+        Box(Modifier.fillMaxWidth().offset { IntOffset(0,offset.roundToInt()) },contentAlignment=Alignment.BottomCenter){
             content()
         }
     }
