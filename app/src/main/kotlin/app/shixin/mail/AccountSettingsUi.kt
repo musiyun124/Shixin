@@ -53,7 +53,7 @@ import com.itos.coui.theme.CouiTheme
     var editName by remember{mutableStateOf(false)}
     var editNick by remember{mutableStateOf(false)}
     var confirmDelete by remember{mutableStateOf(false)}
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom=16.dp)){
+    Column(Modifier.fillMaxWidth()){
         if(note.isNotBlank())T(note,14,c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=24.dp,vertical=8.dp),lines=4)
         Group(title="账号设置"){
             SettingTextRow("账号名称",cfg.accountName.ifBlank{acc.address},!busy){ editName=true }
@@ -108,7 +108,7 @@ import com.itos.coui.theme.CouiTheme
             smtpHost=smtpHost.trim(),smtpPort=sp,smtpSecurity=smtpSecurity,smtpKey=if(oauth) "" else smtpKey.trim()
         )
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom=16.dp)){
+    Column(Modifier.fillMaxWidth()){
         if(note.isNotBlank())T(note,14,c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=24.dp,vertical=8.dp),lines=4)
         Group(title="邮箱账号"){
             Item(enabled=false){ Text(text=acc.address,kind=CouiTextKind.ItemTitle) }
