@@ -51,42 +51,148 @@ import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import kotlinx.coroutines.*
+private data class TranslationSettingsState(
+    val configs:List<Engine>,val selection:Pair<Engine,String>?,val style:String,val prompt:String
+)
+private fun readTranslationStyle(vault:LocalVault):String =
+    runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_STYLE_KEY)}.getOrNull()
+        ?.takeIf{it==TRANSLATION_STYLE_CUSTOM} ?: TRANSLATION_STYLE_DEFAULT
+private fun readTranslationPrompt(vault:LocalVault):String =
+    runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_PROMPT_KEY)}.getOrNull()
+        ?.trim()?.takeIf{it.isNotEmpty()} ?: DEFAULT_TRANSLATION_PROMPT
+private fun readTranslationSettings(vault:LocalVault)=TranslationSettingsState(
+    Engine.all(vault),loadCurrentSelection(vault),readTranslationStyle(vault),readTranslationPrompt(vault)
+)
+@Composable private fun RemoveChip(label:String,enabled:Boolean,click:()->Unit){
+    val shape=RoundedCornerShape(16.dp)
+    Box(Modifier.height(32.dp).background(colors.card,shape).border(1.dp,colors.outlineVariant,shape)
+        .clickable(enabled=enabled,role=Role.Button,onClick=click).padding(horizontal=14.dp),
+        contentAlignment=Alignment.Center){
+        T(label,13,c=colors.onSurfaceVariant)
+    }
+}
 @Composable internal fun TranslationSettings(vault:LocalVault, onOpenProvider:(Engine?)->Unit){
     val scope=rememberCoroutineScope()
     var configs by remember { mutableStateOf(emptyList<Engine>()) }
+    var selection by remember { mutableStateOf<Pair<Engine,String>?>(null) }
+    var style by remember { mutableStateOf(TRANSLATION_STYLE_DEFAULT) }
+    var prompt by remember { mutableStateOf(DEFAULT_TRANSLATION_PROMPT) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var clear by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<Engine?>(null) }
+    var modelDialog by remember { mutableStateOf(false) }
+    var styleDialog by remember { mutableStateOf(false) }
+    var promptDialog by remember { mutableStateOf(false) }
+    var promptDraft by remember { mutableStateOf("") }
+    fun apply(state:TranslationSettingsState){
+        configs=state.configs;selection=state.selection;style=state.style;prompt=state.prompt
+    }
     fun update(action:()->Unit){
+        if(busy)return
         busy=true;error=""
         scope.launch {
-            try {configs=withContext(Dispatchers.IO){action();Engine.all(vault)}}
+            try {apply(withContext(Dispatchers.IO){action();readTranslationSettings(vault)})}
             catch(e:Exception){error="操作失败，请检查配置或本机存储"}
             finally {busy=false}
         }
     }
     LaunchedEffect(Unit){update{}}
-    com.itos.coui.layout.Group(title="AI 服务",footer="点击翻译时使用所选配置及其默认模型；支持 OpenAI Chat Completions、OpenAI Responses 和 Anthropic Messages。") {
+    val modelOptions=configs.flatMap{e->e.models.map{e to it}}.distinctBy{it.first.id to it.second}
+    val modelLabels=modelOptions.map{(e,m)->"$m · ${e.name}"}
+    val selectedIndex=selection?.let{sel->modelOptions.indexOfFirst{it.first.id==sel.first.id && it.second==sel.second}}.let{it?.takeIf{i->i>=0} ?: -1}
+    val currentLabel=selection?.second ?: "未选择"
+    com.itos.coui.layout.Group(title="供应商",footer="点击供应商进入配置；翻译时使用下方「模型」中选中的当前模型。") {
         configs.forEach { e->
             key(e.id){
                 com.itos.coui.layout.Item(enabled=!busy,onClick={ if(!busy)onOpenProvider(e) },
-                    summary={com.itos.coui.text.Text(text=e.model+" · "+aiProtocolLabel(e.protocol)+(if(e.models.size>1)" · ${e.models.size} 个模型" else ""),
-                        kind=com.itos.coui.text.CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
-                    trailing={Action("移除",!busy){deleting=e}}) {
+                    summary={
+                        Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(2.dp)){
+                            T(e.base,13,c=colors.onSurfaceVariant,lines=1)
+                            T(aiProtocolLabel(e.protocol)+" / ${e.models.size}",13,c=colors.accentOnSurface,lines=1)
+                        }
+                    },
+                    trailing={
+                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
+                            RemoveChip("移除",!busy){deleting=e}
+                            PreferenceArrow()
+                        }
+                    }) {
                     com.itos.coui.text.Text(text=e.name,kind=com.itos.coui.text.CouiTextKind.ItemTitle)
                 }
                 com.itos.coui.layout.Divider()
             }
         }
         com.itos.coui.layout.Item(enabled=!busy,onClick={ if(!busy){error="";onOpenProvider(null)} }){
-            com.itos.coui.text.Text(text="＋  添加 AI 服务",kind=com.itos.coui.text.CouiTextKind.ItemTitle,color=colors.accentOnSurface)
+            com.itos.coui.text.Text(text="新建供应商",kind=com.itos.coui.text.CouiTextKind.ItemTitle,color=colors.accentOnSurface)
+        }
+    }
+    com.itos.coui.layout.Group(title="模型") {
+        com.itos.coui.layout.Item(enabled=!busy && modelOptions.isNotEmpty(),
+            onClick={ if(!busy && modelOptions.isNotEmpty())modelDialog=true },
+            trailing={
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Text(text=currentLabel,kind=CouiTextKind.ItemValue,color=colors.onSurfaceVariant,
+                        modifier=Modifier.widthIn(max=176.dp).padding(start=16.dp),maxLines=1,overflow=TextOverflow.Ellipsis)
+                    PreferenceArrow()
+                }
+            }){
+            Text(text="当前模型",kind=CouiTextKind.ItemTitle)
+        }
+        com.itos.coui.layout.Divider()
+        com.itos.coui.layout.Item(enabled=!busy,onClick={ if(!busy)styleDialog=true },
+            trailing={
+                Row(verticalAlignment=Alignment.CenterVertically){
+                    Text(text=if(style==TRANSLATION_STYLE_CUSTOM)"自定义" else "默认",kind=CouiTextKind.ItemValue,
+                        color=colors.onSurfaceVariant,modifier=Modifier.padding(start=16.dp))
+                    PreferenceArrow()
+                }
+            }){
+            Text(text="翻译风格",kind=CouiTextKind.ItemTitle)
+        }
+        if(style==TRANSLATION_STYLE_CUSTOM){
+            val cardShape=RoundedCornerShape(16.dp)
+            Box(Modifier.fillMaxWidth().padding(horizontal=CouiPageDefaults.rowPadding,vertical=8.dp)
+                .background(colors.card,cardShape).border(1.dp,colors.outlineVariant,cardShape)
+                .clickable(enabled=!busy,role=Role.Button){ if(!busy){promptDraft=prompt;promptDialog=true} }
+                .padding(horizontal=16.dp,vertical=14.dp)){
+                Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)){
+                    Text(text="翻译提示词",kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)
+                    T(prompt,15,c=colors.onSurface,lines=8)
+                }
+            }
         }
     }
     if(error.isNotBlank()) T(error,14,m=Modifier.padding(horizontal=32.dp,vertical=8.dp),lines=4)
     com.itos.coui.layout.Group {
         com.itos.coui.layout.Item(enabled=!busy,onClick={clear=true}) {
             com.itos.coui.text.Text(text="清除译文缓存",kind=com.itos.coui.text.CouiTextKind.ItemTitle)
+        }
+    }
+    MailChoices(visible=modelDialog && !busy,title="当前模型",labels=modelLabels,
+        selected=selectedIndex.takeIf{it in modelOptions.indices},close={modelDialog=false}){ idx->
+        modelOptions.getOrNull(idx)?.let{ (e,m)->
+            update{vault.write("app",LocalVault.SETTINGS,TRANSLATION_MODEL_KEY,e.id+"\u0000"+m)}
+        }
+    }
+    MailChoices(visible=styleDialog && !busy,title="翻译风格",labels=listOf("默认","自定义"),
+        selected=if(style==TRANSLATION_STYLE_CUSTOM)1 else 0,close={styleDialog=false}){ idx->
+        val value=if(idx==1) TRANSLATION_STYLE_CUSTOM else TRANSLATION_STYLE_DEFAULT
+        update{vault.write("app",LocalVault.SETTINGS,TRANSLATION_STYLE_KEY,value)}
+    }
+    Dialog(visible=promptDialog,title="翻译提示词",material=CouiDialogDefaults.material(CouiTheme.isDark),onDismissRequest={promptDialog=false},
+        confirmAction=CouiDialogAction("保存",style=CouiDialogActionStyle.Primary,onClick={
+            val value=promptDraft.trim().ifEmpty{DEFAULT_TRANSLATION_PROMPT}
+            promptDialog=false
+            update{vault.write("app",LocalVault.SETTINGS,TRANSLATION_PROMPT_KEY,value)}
+        }),
+        dismissAction=CouiDialogAction("取消",{promptDialog=false})){
+        val shape=RoundedCornerShape(14.dp)
+        Box(Modifier.fillMaxWidth().padding(horizontal=CouiDialogDefaults.contentPadding).padding(bottom=18.dp)
+            .background(colors.card,shape).border(1.dp,colors.outlineVariant,shape).padding(horizontal=8.dp,vertical=2.dp)){
+            com.itos.coui.textfield.TextField(modifier=Modifier.fillMaxWidth(),value=promptDraft,onValueChange={promptDraft=it},
+                enabled=!busy,minLines=4,maxLines=10,contentPadding=PaddingValues(horizontal=4.dp,vertical=12.dp),
+                placeholder=DEFAULT_TRANSLATION_PROMPT)
         }
     }
     if(clear)Confirm("清除译文？","清除所有账户的本地翻译缓存，不删除邮件、草稿和服务配置。","清除",{clear=false}){
@@ -129,6 +235,7 @@ import kotlinx.coroutines.*
     var testError by remember { mutableStateOf("") }
     var fetchError by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
+    var removeConfirm by remember { mutableStateOf(false) }
     fun clearTest(){testStatus="";testError="";fetchError=""}
     val effectiveKey=key.trim().takeIf{it.isNotEmpty()} ?: current?.key.orEmpty()
     fun currentHeaders():List<Pair<String,String>>{
@@ -209,7 +316,7 @@ import kotlinx.coroutines.*
         busy=true
         scope.launch {
             try{
-                val translated=withContext(Dispatchers.IO){translateProbe(engine)}
+                val translated=withContext(Dispatchers.IO){translateProbe(engine,loadStylePrompt(vault))}
                 testStatus="连接成功 · 译文：$translated"
             }catch(e:TranslationHttp){testError="测试失败（HTTP ${e.status}），请检查地址、协议、Key 与默认模型"}
             catch(e:java.net.ConnectException){testError="连接失败，请检查网络或服务地址"}
@@ -217,6 +324,22 @@ import kotlinx.coroutines.*
             catch(e:org.json.JSONException){testError="服务返回格式不兼容，无法解析翻译结果"}
             catch(e:IllegalArgumentException){testError=e.message?.takeIf{it.isNotBlank()}?:"请检查地址、协议和 API Key"}
             catch(e:Exception){testError="测试连接失败，请检查网络或服务配置"}
+            finally{busy=false}
+        }
+    }
+    fun remove(){
+        if(busy)return
+        val target=current ?: return
+        busy=true;error="";status="";clearTest()
+        scope.launch {
+            try{
+                val list=withContext(Dispatchers.IO){
+                    vault.delete("app",LocalVault.CONFIG,target.id)
+                    Engine.all(vault)
+                }
+                onChanged(list)
+                onBack()
+            }catch(e:Exception){error="删除失败，请检查本机存储"}
             finally{busy=false}
         }
     }
@@ -235,10 +358,6 @@ import kotlinx.coroutines.*
                 }
                 status="";error="";clearTest()
             }
-            AnchorMenuRow("思考强度",THINKING_LEVELS.map{it.second},
-                THINKING_LEVELS.indexOfFirst{it.first==thinking}.coerceAtLeast(0),!busy){ idx->
-                thinking=THINKING_LEVELS[idx].first;status="";error="";clearTest()
-            }
             FoldRow("基础 URL",null,baseOpen,!busy,onToggle={ if(!baseOpen){baseEdit=base;baseOpen=true}else{baseOpen=false;baseEdit=base};status="";error="";clearTest() }){
                 Field("编辑",baseEdit,!busy,limit=500,keyboard=androidx.compose.ui.text.input.KeyboardType.Uri){baseEdit=it}
                 Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){
@@ -255,14 +374,6 @@ import kotlinx.coroutines.*
                 summary={Text(text=if(current!=null)"保存在本地。留空会保留已保存的密钥。" else "保存在本地，不会写入译文缓存或导出。",
                     kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
                 trailing={PreferenceArrow()}){Text(text="API Key",kind=CouiTextKind.ItemTitle)}
-            com.itos.coui.layout.Divider()
-            com.itos.coui.layout.Item(enabled=!busy,onClick={test()},trailing={PreferenceArrow()}){
-                com.itos.coui.text.Text(text="测试连接",kind=com.itos.coui.text.CouiTextKind.ItemTitle)
-            }
-            if(testStatus.isNotBlank())T(testStatus,14,c=colors.accentOnSurface,
-                m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=4)
-            if(testError.isNotBlank())T(testError,14,c=colors.onSurfaceVariant,
-                m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=5)
         }
         MailForm("供应商模型") {
             if(models.isNotEmpty()){
@@ -271,11 +382,22 @@ import kotlinx.coroutines.*
                 T("请先获取并保存模型列表。",13,c=colors.onSurfaceVariant,
                     m=Modifier.padding(horizontal=16.dp,vertical=10.dp),lines=2)
             }
+            AnchorMenuRow("思考强度",THINKING_LEVELS.map{it.second},
+                THINKING_LEVELS.indexOfFirst{it.first==thinking}.coerceAtLeast(0),!busy){ idx->
+                thinking=THINKING_LEVELS[idx].first;status="";error="";clearTest()
+            }
             com.itos.coui.layout.Divider()
             Item(enabled=!busy,onClick={fetch(true)},
                 summary={Text(text="获取模型列表并写入当前配置",kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
                 trailing={PreferenceArrow()}){Text(text="获取并保存模型列表",kind=CouiTextKind.ItemTitle)}
             if(fetchError.isNotBlank())T(fetchError,14,c=colors.onSurfaceVariant,
+                m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=5)
+            Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp)){
+                Action("测试连接",!busy,primary=true,modifier=Modifier.fillMaxWidth()){test()}
+            }
+            if(testStatus.isNotBlank())T(testStatus,14,c=colors.accentOnSurface,
+                m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=4)
+            if(testError.isNotBlank())T(testError,14,c=colors.onSurfaceVariant,
                 m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=5)
         }
         MailForm("高级") {
@@ -348,10 +470,20 @@ import kotlinx.coroutines.*
                         })
                 }
             }
+        if(removeConfirm)Confirm("移除此服务？","将删除这份本地服务配置和 Key。已缓存的译文可使用清除缓存功能删除。","移除",{removeConfirm=false}){
+            removeConfirm=false;remove()
+        }
         if(status.isNotBlank())T(status,14,c=colors.accentOnSurface,m=Modifier.padding(horizontal=24.dp,vertical=4.dp),lines=4)
         if(error.isNotBlank())T(error,14,c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=24.dp,vertical=4.dp),lines=5)
         FormActions {
             Action(if(busy)"处理中…" else "保存配置",!busy,primary=true,modifier=Modifier.fillMaxWidth()){save(true)}
+            if(current!=null){
+                Box(Modifier.fillMaxWidth().height(44.dp)
+                    .clickable(enabled=!busy,role=Role.Button){if(!busy)removeConfirm=true},
+                    contentAlignment=Alignment.Center){
+                    T("移除此服务",15,c=Color(0xFFF34848))
+                }
+            }
         }
         Spacer(Modifier.height(12.dp))
     }
@@ -362,20 +494,41 @@ import kotlinx.coroutines.*
     val scope=rememberCoroutineScope()
     var engines by remember {mutableStateOf(emptyList<Engine>())}
     var selected by remember {mutableIntStateOf(0)}
+    var selection by remember {mutableStateOf<Pair<Engine,String>?>(null)}
+    var stylePrompt by remember {mutableStateOf("")}
     var language by remember {mutableStateOf(defaultLanguage)}
     var output by remember {mutableStateOf<Translated?>(null)}
     var both by remember {mutableStateOf(false)};var plain by remember {mutableStateOf(false)}
     var working by remember {mutableStateOf(false)}
     var replace by remember {mutableStateOf(false)};var error by remember {mutableStateOf("")}
-    val engine=engines.getOrNull(selected)
-    LaunchedEffect(Unit){
-        try{engines=withContext(Dispatchers.IO){Engine.all(vault)}}catch(e:Exception){error="无法读取翻译配置"}
+    val engine=remember(engines,selected,selection){
+        engines.getOrNull(selected)?.let{e->selection?.takeIf{it.first.id==e.id}?.let{e.withModel(it.second)} ?: e}
     }
-    LaunchedEffect(engine,language,source,html){
+    fun chooseEngine(idx:Int){
+        if(working)return
+        val e=engines.getOrNull(idx)?:return
+        val m=e.model.ifBlank{e.models.firstOrNull().orEmpty()}
+        selected=idx;selection=e to m
+        scope.launch {
+            runCatching{withContext(Dispatchers.IO){
+                vault.write("app",LocalVault.SETTINGS,TRANSLATION_MODEL_KEY,e.id+"\u0000"+m)
+            }}
+        }
+    }
+    LaunchedEffect(Unit){
+        try{
+            val data=withContext(Dispatchers.IO){
+                Triple(Engine.all(vault),loadCurrentSelection(vault),loadStylePrompt(vault))
+            }
+            engines=data.first;selection=data.second;stylePrompt=data.third
+            selected=data.second?.let{sel->data.first.indexOfFirst{it.id==sel.first.id}}.let{it?.takeIf{i->i>=0} ?: 0}
+        }catch(e:Exception){error="无法读取翻译配置"}
+    }
+    LaunchedEffect(engine,language,source,html,stylePrompt){
         output=null;plain=false;both=false
         if(engine!=null){
             working=true;error=""
-            try { output=translate(vault,acc.owner,engine,language,source,html,true) }
+            try { output=translate(vault,acc.owner,engine,language,source,html,true,stylePrompt) }
             catch(e:CancellationException){throw e}
             catch(e:Exception){error="缓存无法读取，请在设置中清除译文后重试"}
             finally {working=false}
@@ -386,14 +539,15 @@ import kotlinx.coroutines.*
         if(engine==null)T("在「设置 → 邮件翻译」中添加自己的 AI 服务。",14,c=colors.onSurfaceVariant,lines=3)
         else{
             val languages=remember { TRANSLATION_LANGUAGES }
-            ChoiceRow("翻译服务", engines.map { "${it.name} · ${it.model}" }, selected, !working) { selected=it }
+            ChoiceRow("翻译服务", engines.map { e->"${e.name} · ${selection?.takeIf{it.first.id==e.id}?.second ?: e.model}" },
+                selected, !working) { chooseEngine(it) }
             com.itos.coui.layout.Divider()
             ChoiceRow("目标语言", languages, languages.indexOf(language), !working) { language=languages[it] }
             if(working) T("正在处理…",14,c=colors.onSurfaceVariant)
             else if(output==null) Action("翻译为$language", primary=true){
             working=true;error=""
             scope.launch {
-                try {output=translate(vault,acc.owner,engine,language,source,html,false)}
+                try {output=translate(vault,acc.owner,engine,language,source,html,false,stylePrompt)}
                 catch(e:CancellationException){throw e}
                 catch(e:TranslationHttp){error="服务返回 HTTP ${e.status}，请检查地址、模型、Key 和额度"}
                 catch(e:Exception){error="翻译失败，可能是网络、文本过长、占位符变化或模型未返回预期格式。原文未改变。"}
@@ -500,9 +654,11 @@ private val trashHeaderIcon by lazy{uiStroke("TrashHeader","M3 6H21 M9 6V3H15V6 
             if(detected==language){
                 skipped=true
             }else{
-                val engine=withContext(Dispatchers.IO){Engine.all(vault)}.firstOrNull()
-                if(engine==null)error="在「设置 → 邮件翻译」中添加自己的 AI 服务。"
-                else output=translate(vault,acc.owner,engine,language,source,html,false)
+                val (selection,stylePrompt)=withContext(Dispatchers.IO){
+                    loadCurrentSelection(vault) to loadStylePrompt(vault)
+                }
+                if(selection==null)error="在「设置 → 邮件翻译」中添加自己的 AI 服务。"
+                else output=translate(vault,acc.owner,selection.first.withModel(selection.second),language,source,html,false,stylePrompt)
             }
         }catch(e:CancellationException){throw e}
         catch(e:TranslationHttp){error="服务返回 HTTP ${e.status}，请检查地址、模型、Key 和额度"}

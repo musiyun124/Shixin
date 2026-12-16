@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.49-folder-cache`（versionCode 69），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
-- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.49 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `ce7dd484b4f7bededd8667a02d9f4cb225d8b35213fd4b4510efabe847c15c14`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前源码版本：`0.6.50-translate-style`（versionCode 70），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.50 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `cf6fbd126f4512f817b4ddfc619c0391caf043f2f237e89ed6266b430d5ffa9a`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -44,6 +44,9 @@ bash check-mail.sh
 ## 已验证范围
 
 - `bash check-mail.sh` 离线回归通过。
+- v0.6.50 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
+- v0.6.50 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`（含混合中英文语言检测断言）、`NavSmoke` 在新 APK 上全部通过。
+- v0.6.50 改动：detectLanguage 改按字符占比修复英文夹中文误判；邮件翻译页新增「模型」分组（当前模型跨供应商聚合选择、翻译风格默认/自定义与可编辑提示词卡片），供应商列表显示基础 URL 与协议/模型数摘要、扁平移除按钮，供应商配置页底部红色「移除此服务」；供应商配置顺序调整为默认模型→思考强度→获取并保存模型列表→整行蓝色测试连接；测试短语固定 hello, world；翻译风格提示词与当前模型进入请求和缓存指纹。
 - v0.6.49 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
 - v0.6.49 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`（含 detectLanguage 英语/简体中文断言）、`NavSmoke` 在新 APK 上全部通过。
 - v0.6.49 改动：远程筛选列表去掉顶部栏目名与重复数量；底栏自动隐藏改为上下滑入/滑出；阅读器翻译前检测原文语言同语言跳过并去掉纯文本/显示排版按钮；供应商新增思考强度 7 档（默认/关闭/低/中/高/极高/最高）并接入三种协议请求参数与缓存指纹；删除默认模型数量提示、获取模型成功改 Toast；删除正文字号设置；修复 Gmail 远程列表滑动状态串行（RevealedMail 改为 String 键 + FolderMessage.key）；草稿箱统一卡片并支持点击本地草稿直接编辑、左滑删除、长按多选；回收站新增还原；垃圾箱右滑移回收件箱、左滑星标+删除、去掉已读未读；新增 FolderCache.kt 本地加密缓存（FolderPage 邮件头 + 游标，200 条上限，操作后同步更新）。

@@ -33,7 +33,7 @@ public final class ProviderSmoke {
             check(old.getModels().size() == 1 && old.getModels().get(0).equals("m1") && old.getHeaders().isEmpty());
             String expect = LocalVaultKt.fingerprint("sx-translate-v1", "old-id",
                 "https://example.org/v1/chat/completions", "m1", "简体中文", "hello", "");
-            check(TranslateKt.translationRef(old, "hello", null, "简体中文").equals(expect));
+            check(TranslateKt.translationRef(old, "hello", null, "简体中文", "").equals(expect));
             Engine a = Engine.Companion.create("任意名字", "https://api.anthropic.com/v1", "claude-x", "key-123",
                 "custom", "anthropic", "", (List<String>) null, Collections.emptyList(), "claude-1");
             check(a.getEndpoint().toString().equals("https://api.anthropic.com/v1/messages"));
@@ -41,8 +41,8 @@ public final class ProviderSmoke {
                 "custom", "responses", "", (List<String>) null, Collections.emptyList(), "resp-1");
             check(r.getName().equals("host.example") && r.getEndpoint().toString().equals("https://host.example/v1/responses"));
             check(r.getModelsEndpoint().toString().equals("https://host.example/v1/models"));
-            check(!TranslateKt.translationRef(e, "hello", null, "简体中文")
-                .equals(TranslateKt.translationRef(old, "hello", null, "简体中文")));
+            check(!TranslateKt.translationRef(e, "hello", null, "简体中文", "")
+                .equals(TranslateKt.translationRef(old, "hello", null, "简体中文", "")));
             checkFail(() -> Engine.Companion.create("x", "http://remote.example/v1", "m", "k-123", "custom", "chat", "", (List<String>) null, Collections.emptyList(), "bad-1"));
             checkFail(() -> Engine.Companion.create("x", "https://ok.example/v1", "m", "k-123", "custom", "chat", "", (List<String>) null,
                 Collections.singletonList(new Pair<>("Bad Name", "v")), "bad-2"));
@@ -52,6 +52,8 @@ public final class ProviderSmoke {
                 && TranslateKt.getTRANSLATION_LANGUAGES().contains("葡萄牙语"));
             check("英语".equals(TranslateKt.detectLanguage("hello, world")));
             check("简体中文".equals(TranslateKt.detectLanguage("你好，世界")));
+            check("英语".equals(TranslateKt.detectLanguage("Please review the attached document and let me know your thoughts by Friday. 2026年12月14日 在应用程序中浏览")));
+            check("简体中文".equals(TranslateKt.detectLanguage("请查收附件并回复，谢谢。")));
             System.out.println("ART: provider presets, protocols, multi-model config, encode/decode, legacy migration and cache fingerprint OK");
         } catch (Throwable t) { t.printStackTrace(System.out); System.exit(1); }
     }
