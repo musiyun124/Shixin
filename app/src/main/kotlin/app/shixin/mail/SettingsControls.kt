@@ -161,16 +161,14 @@ private val popupIcon = outline("options", "M3 10L7.5 5.5L12 10 M3 14L7.5 18.5L1
     Box(Modifier.fillMaxWidth()) {
         Item(modifier = Modifier.fillMaxWidth(),
             trailing = {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.couiMenuAnchor(anchor)
+                        .couiButtonFeedback(CouiTheme.isDark, source, true, list = true, hoverLocked = expanded)
+                        .clickable(source, null, true, role = Role.Button) { anchor.open { expanded = true } }
+                        .padding(vertical = 12.dp, horizontal = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
                     Text(text = options[selection], kind = CouiTextKind.ItemValue, color = palette.summary,
                         modifier = Modifier.widthIn(max = 162.dp).padding(start = 16.dp), maxLines = 2,
                         overflow = TextOverflow.Ellipsis)
-                    Box(Modifier.size(40.dp).couiMenuAnchor(anchor)
-                        .couiButtonFeedback(CouiTheme.isDark, source, true, list = true, hoverLocked = expanded)
-                        .clickable(source, null, true, role = Role.Button) { anchor.open { expanded = true } },
-                        contentAlignment = Alignment.Center) {
-                        PreferenceArrow(popup = true)
-                    }
                 }
             }) { Text(text = "加载远程图片", kind = CouiTextKind.ItemTitle, color = palette.title, maxLines = 2) }
         Menu(expanded = expanded, anchor = anchor, onDismissRequest = { expanded = false },

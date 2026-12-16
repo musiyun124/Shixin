@@ -681,17 +681,15 @@ private val trashHeaderIcon by lazy{uiStroke("TrashHeader","M3 6H21 M9 6V3H15V6 
     Box(Modifier.fillMaxWidth()){
         Item(modifier=Modifier.fillMaxWidth(),
             trailing={
-                Row(verticalAlignment=Alignment.CenterVertically){
-                    Text(text=labels[safe],kind=CouiTextKind.ItemValue,
-                        color=if(expanded)colors.accentOnSurface else palette.summary,
-                        modifier=Modifier.widthIn(max=176.dp).padding(start=16.dp),maxLines=2,overflow=TextOverflow.Ellipsis)
-                    Box(Modifier.size(40.dp).couiMenuAnchor(anchor)
+                Row(Modifier.couiMenuAnchor(anchor)
                         .couiButtonFeedback(CouiTheme.isDark,source,true,list=true,hoverLocked=expanded)
                         .clickable(enabled=enabled,interactionSource=source,indication=null,role=Role.Button){
                             if(enabled)anchor.open{expanded=true}
-                        },contentAlignment=Alignment.Center){
-                        PreferenceArrow(popup=true)
-                    }
+                        }.padding(vertical=12.dp,horizontal=4.dp),
+                    verticalAlignment=Alignment.CenterVertically){
+                    Text(text=labels[safe],kind=CouiTextKind.ItemValue,
+                        color=if(expanded)colors.accentOnSurface else palette.summary,
+                        modifier=Modifier.widthIn(max=176.dp).padding(start=16.dp),maxLines=2,overflow=TextOverflow.Ellipsis)
                 }
             }){Text(text=title,kind=CouiTextKind.ItemTitle,color=palette.title,maxLines=2)}
         Menu(expanded=enabled && expanded,anchor=anchor,onDismissRequest={expanded=false},
