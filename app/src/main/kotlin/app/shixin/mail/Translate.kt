@@ -290,6 +290,15 @@ internal fun translateProbe(engine:Engine,stylePrompt:String=""):String{
     require(out.isNotEmpty()){"模型未返回译文"}
     return out
 }
+// Preview used by 译文转换: translate one user-supplied text without touching the cache.
+internal fun translateText(engine:Engine,language:String,text:String,stylePrompt:String=""):String{
+    val value=text.trim()
+    require(value.isNotEmpty()){"请输入要转换的文本"}
+    require(value.length<=8000){"文本过长，请控制在 8000 字以内"}
+    val out=request(engine,language,listOf(value),stylePrompt).singleOrNull()?.trim().orEmpty()
+    require(out.isNotEmpty()){"模型未返回译文"}
+    return out
+}
 internal data class Translated(val text:String,val both:String,val html:String?,val dualHtml:String?)
 internal suspend fun translate(vault:LocalVault,owner:String,engine:Engine,language:String,source:String,
                               html:String?,cacheOnly:Boolean,stylePrompt:String=""):Translated?=withContext(Dispatchers.IO){

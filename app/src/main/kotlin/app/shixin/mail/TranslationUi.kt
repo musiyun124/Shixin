@@ -63,14 +63,8 @@ private fun readTranslationPrompt(vault:LocalVault):String =
 private fun readTranslationSettings(vault:LocalVault)=TranslationSettingsState(
     Engine.all(vault),loadCurrentSelection(vault),readTranslationStyle(vault),readTranslationPrompt(vault)
 )
-@Composable private fun RemoveChip(label:String,enabled:Boolean,click:()->Unit){
-    val shape=RoundedCornerShape(16.dp)
-    Box(Modifier.height(32.dp).background(colors.card,shape).border(1.dp,colors.outlineVariant,shape)
-        .clickable(enabled=enabled,role=Role.Button,onClick=click).padding(horizontal=14.dp),
-        contentAlignment=Alignment.Center){
-        T(label,13,c=colors.onSurfaceVariant)
-    }
-}
+private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper their secrets to the night, I found a little piece of forever. Perhaps some dreams are never meant to fade, and some beautiful moments are meant to live in our hearts, like stardust drifting through eternity."
+
 @Composable internal fun TranslationSettings(vault:LocalVault, onOpenProvider:(Engine?)->Unit){
     val scope=rememberCoroutineScope()
     var configs by remember { mutableStateOf(emptyList<Engine>()) }
@@ -80,11 +74,15 @@ private fun readTranslationSettings(vault:LocalVault)=TranslationSettingsState(
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var clear by remember { mutableStateOf(false) }
-    var deleting by remember { mutableStateOf<Engine?>(null) }
     var modelDialog by remember { mutableStateOf(false) }
     var styleDialog by remember { mutableStateOf(false) }
     var promptDialog by remember { mutableStateOf(false) }
     var promptDraft by remember { mutableStateOf("") }
+    var previewInput by remember { mutableStateOf(PREVIEW_SAMPLE) }
+    var previewOutput by remember { mutableStateOf("") }
+    var previewError by remember { mutableStateOf("") }
+    var previewWorking by remember { mutableStateOf(false) }
+    var previewLanguage by remember { mutableStateOf("简体中文") }
     fun apply(state:TranslationSettingsState){
         configs=state.configs;selection=state.selection;style=state.style;prompt=state.prompt
     }
@@ -98,6 +96,34 @@ private fun readTranslationSettings(vault:LocalVault)=TranslationSettingsState(
         }
     }
     LaunchedEffect(Unit){update{}}
+    LaunchedEffect(Unit){
+        val saved=withContext(Dispatchers.IO){runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_LANGUAGE_KEY)}.getOrNull()}
+        if(saved!=null && saved in TRANSLATION_LANGUAGES)previewLanguage=saved
+    }
+    LaunchedEffect(style,prompt,selection){previewOutput="";previewError=""}
+    fun runPreview(){
+        if(previewWorking || busy)return
+        previewError="";previewOutput=""
+        val text=previewInput.trim()
+        if(text.isEmpty()){previewError="请输入要转换的文本";return}
+        val sel=selection
+        if(sel==null){previewError="请先添加供应商并选择当前模型";return}
+        val promptArg=if(style==TRANSLATION_STYLE_CUSTOM)prompt else ""
+        val language=previewLanguage
+        previewWorking=true
+        scope.launch {
+            try{
+                val result=withContext(Dispatchers.IO){translateText(sel.first.withModel(sel.second),language,text,promptArg)}
+                previewOutput=result
+            }catch(e:TranslationHttp){previewError="转换失败（HTTP ${e.status}），请检查地址、模型、Key 和额度"}
+            catch(e:java.net.ConnectException){previewError="连接失败，请检查网络或服务地址"}
+            catch(e:java.net.SocketTimeoutException){previewError="连接超时，请检查网络"}
+            catch(e:org.json.JSONException){previewError="服务返回格式不兼容，无法解析译文"}
+            catch(e:IllegalArgumentException){previewError=e.message?.takeIf{it.isNotBlank()}?:"请检查配置"}
+            catch(e:Exception){previewError="转换失败，请检查网络或服务配置"}
+            finally{previewWorking=false}
+        }
+    }
     val modelOptions=configs.flatMap{e->e.models.map{e to it}}.distinctBy{it.first.id to it.second}
     val modelLabels=modelOptions.map{(e,m)->"$m · ${e.name}"}
     val selectedIndex=selection?.let{sel->modelOptions.indexOfFirst{it.first.id==sel.first.id && it.second==sel.second}}.let{it?.takeIf{i->i>=0} ?: -1}
@@ -112,12 +138,7 @@ private fun readTranslationSettings(vault:LocalVault)=TranslationSettingsState(
                             T(aiProtocolLabel(e.protocol)+" / ${e.models.size}",13,c=colors.accentOnSurface,lines=1)
                         }
                     },
-                    trailing={
-                        Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(4.dp)){
-                            RemoveChip("移除",!busy){deleting=e}
-                            PreferenceArrow()
-                        }
-                    }) {
+                    trailing={PreferenceArrow()}) {
                     com.itos.coui.text.Text(text=e.name,kind=com.itos.coui.text.CouiTextKind.ItemTitle)
                 }
                 com.itos.coui.layout.Divider()
@@ -162,6 +183,27 @@ private fun readTranslationSettings(vault:LocalVault)=TranslationSettingsState(
                 }
             }
         }
+        val previewShape=RoundedCornerShape(16.dp)
+        Box(Modifier.fillMaxWidth().padding(horizontal=CouiPageDefaults.rowPadding,vertical=8.dp)
+            .background(colors.card,previewShape).padding(horizontal=16.dp,vertical=14.dp)){
+            Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
+                Text(text="译文转换",kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)
+                val fieldShape=RoundedCornerShape(12.dp)
+                Box(Modifier.fillMaxWidth().background(colors.background,fieldShape).padding(horizontal=6.dp,vertical=2.dp)){
+                    com.itos.coui.textfield.TextField(modifier=Modifier.fillMaxWidth(),value=previewInput,onValueChange={previewInput=it},
+                        enabled=!previewWorking,minLines=3,maxLines=6,contentPadding=PaddingValues(horizontal=8.dp,vertical=10.dp),
+                        placeholder="输入要测试翻译的文本")
+                }
+                Action(if(previewWorking)"正在转换…" else "转换",!previewWorking && !busy,primary=true,modifier=Modifier.fillMaxWidth()){runPreview()}
+                if(previewWorking) T("正在转换…",14,c=colors.onSurfaceVariant)
+                else if(previewError.isNotBlank()) T(previewError,14,c=colors.onSurfaceVariant,lines=4)
+                else if(previewOutput.isNotBlank()){
+                    com.itos.coui.layout.Divider()
+                    Text(text="译文 · $previewLanguage",kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)
+                    T(previewOutput,15,c=colors.onSurface,lines=40)
+                }
+            }
+        }
     }
     if(error.isNotBlank()) T(error,14,m=Modifier.padding(horizontal=32.dp,vertical=8.dp),lines=4)
     com.itos.coui.layout.Group {
@@ -198,9 +240,6 @@ private fun readTranslationSettings(vault:LocalVault)=TranslationSettingsState(
     if(clear)Confirm("清除译文？","清除所有账户的本地翻译缓存，不删除邮件、草稿和服务配置。","清除",{clear=false}){
         clear=false;update{vault.clearTranslations()}
     }
-    deleting?.let{e->Confirm("移除 ${e.name}？","将删除这份本地服务配置和 Key。已缓存的译文可使用清除缓存功能删除。","移除",{deleting=null}){
-        deleting=null;update{vault.delete("app",LocalVault.CONFIG,e.id)}
-    }}
 }
 
 @Composable internal fun ProviderEditor(
@@ -392,8 +431,9 @@ private fun readTranslationSettings(vault:LocalVault)=TranslationSettingsState(
                 trailing={PreferenceArrow()}){Text(text="获取并保存模型列表",kind=CouiTextKind.ItemTitle)}
             if(fetchError.isNotBlank())T(fetchError,14,c=colors.onSurfaceVariant,
                 m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=5)
-            Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=6.dp)){
-                Action("测试连接",!busy,primary=true,modifier=Modifier.fillMaxWidth()){test()}
+            com.itos.coui.layout.Divider()
+            com.itos.coui.layout.Item(enabled=!busy,onClick={test()},trailing={PreferenceArrow()}){
+                Text(text="测试连接",kind=CouiTextKind.ItemTitle)
             }
             if(testStatus.isNotBlank())T(testStatus,14,c=colors.accentOnSurface,
                 m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=4)
