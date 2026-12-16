@@ -45,6 +45,7 @@ bash check-mail.sh
 
 - `bash check-mail.sh` 离线回归通过。
 - v0.6.65 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
+- v0.6.65 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过；`Download/Shixin-release.apk` 已同步（SHA-256 一致）。注：Android 终端 identity=root 时曾报“无法启动进程”，改用 identity=user 可正常执行。
 - v0.6.65 改动：返回账号设置后返回我的邮箱不再多退一级（backFrom 中先 pop 再清 accountSlot，仅 account-settings 清理，LaunchedEffect 增加当前路由守卫）；手动配置「账号」「密码」分开展示；账号设置开关保存改为局部异步刷新不整页 busy；译文转换加载时不再重复显示两处「正在转换…」。
 - v0.6.64 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
 - v0.6.64 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
