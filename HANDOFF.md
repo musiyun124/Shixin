@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.61-bar-ghost`（versionCode 81），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
-- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.61 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `bc10ef86be55acdc2a10953618ac2b482aa70255b7411cc1b055a49fe6d47f41`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前源码版本：`0.6.62-account-settings`（versionCode 82），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.62 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `078d61c3b97e3291c844cdc68b6cefa3af99350cd87be79808382177158358ce`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -44,6 +44,9 @@ bash check-mail.sh
 ## 已验证范围
 
 - `bash check-mail.sh` 离线回归通过。
+- v0.6.62 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
+- v0.6.62 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
+- v0.6.62 改动：新增 MailConfig.kt/AccountStore.kt/AccountSettingsUi.kt；我的邮箱点击账户进账号设置页（去筛选跳转与…菜单）；账号名称/发件昵称/发件密送自己/每账户自动缓存正文/手动配置/删除账号；手动配置独立 IMAP/SMTP 配置（SSL/TLS 与 STARTTLS）测试通过才保存；收发信与文件夹按账户配置（MailRouting）；删除新建供应商灰字提示。已知限制：添加新邮箱仍只支持 QQ/163/Gmail 域名入口，手动配置页面向已有账户；IMAP 路径前缀仅作用于 INBOX。
 - v0.6.61 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
 - v0.6.61 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
 - v0.6.61 改动：移除 SlidingBottomBar 外层 Box/clipToBounds 包裹，改为 bottomBarOffset 返回 IntOffset 并通过各底栏组件（NavigationBar、BatchBar、FolderBatchBar、阅读器 Row）的 Modifier.offset 平移，底栏直接位于 Scaffold bottomBar 槽，消除底栏范围虚影。

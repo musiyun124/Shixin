@@ -14,7 +14,7 @@ cp="$cp:$libs/gson-2.13.1.jar"
 {
     echo 'package app.shixin.mail'
     echo 'import java.security.MessageDigest'
-    grep '^internal data class Account(' "$d/Accounts.kt"
+    grep '^internal data class Account @JvmOverloads constructor(' "$d/Accounts.kt"
     grep '^internal data class Letter(' "$d/Cache.kt"
     sed -n '/^internal fun fingerprint/,/^internal val Account.owner/p' "$d/LocalVault.kt"
 } > "$tmp/Models.kt"
@@ -29,7 +29,7 @@ ld.lld -shared -z defs -z max-page-size=16384 -soname libshixin.so "$tmp/core.o"
 sources=("$d/MailContacts.kt" app/src/check/ContactsCheck.kt "$d/MailTabs.kt" app/src/check/MailTabsCheck.kt "$d/InboxSelection.kt" app/src/check/SelectionCheck.kt "$d/MovePlan.kt" app/src/check/MoveCheck.kt "$d/MailLayout.kt" "$d/MailImages.kt" "$d/MailBody.kt" app/src/check/MailLayoutCheck.kt
          "$d/InboxText.kt" "$d/InboxRows.kt" app/src/check/InboxRowsCheck.kt
          "$d/VerifyCode.kt" app/src/check/VerifyCodeCheck.kt
-         "$d/AccountFlow.kt" app/src/check/AccountFlowCheck.kt "$d/Outbox.kt" "$d/AttachmentData.kt" "$d/GoogleFileData.kt"
+         "$d/MailConfig.kt" "$d/AccountFlow.kt" app/src/check/AccountFlowCheck.kt "$d/Outbox.kt" "$d/AttachmentData.kt" "$d/GoogleFileData.kt"
          "$tmp/Models.kt" "$tmp/DraftParts.kt" "$tmp/LocalDraft.kt"
          app/src/check/{TestVault,JsonAdapter,FileFlowCheck,OutboxCheck,AttachmentCheck}.kt)
 if [[ -e app/src/check/TranslationCheck.kt ]]; then sources+=("$d/TextPlan.kt" app/src/check/TranslationCheck.kt); fi

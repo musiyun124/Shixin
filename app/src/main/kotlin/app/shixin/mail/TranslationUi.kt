@@ -145,7 +145,7 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
     val modelLabels=modelOptions.map{(e,m)->"$m · ${e.name}"}
     val selectedIndex=selection?.let{sel->modelOptions.indexOfFirst{it.first.id==sel.first.id && it.second==sel.second}}.let{it?.takeIf{i->i>=0} ?: -1}
     val currentLabel=selection?.second ?: "未选择"
-    com.itos.coui.layout.Group(title="供应商",footer="点击供应商进入配置；翻译时使用下方「模型」中选中的当前模型。") {
+    com.itos.coui.layout.Group(title="供应商") {
         configs.forEach { e->
             key(e.id){
                 com.itos.coui.layout.Item(enabled=!busy,onClick={ if(!busy)onOpenProvider(e) },
@@ -671,7 +671,7 @@ private val eyeOffIcon by lazy{uiStroke("EyeOff","M3 3L21 21 M2 12Q7 6.5 12 6.5Q
 private val trashHeaderIcon by lazy{uiStroke("TrashHeader","M3 6H21 M9 6V3H15V6 M5 6L6 20Q6 21 8 21H16Q18 21 18 20L19 6 M10 10V17 M14 10V17")}
 
 // Right-anchored COUI menu row: current value stays visible, popup opens beside the row.
-@Composable private fun AnchorMenuRow(
+@Composable internal fun AnchorMenuRow(
     title:String, labels:List<String>, selected:Int, enabled:Boolean, onSelect:(Int)->Unit
 ){
     if(labels.isEmpty())return

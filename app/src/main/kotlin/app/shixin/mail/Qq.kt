@@ -2,6 +2,7 @@ package app.shixin.mail
 import javax.mail.*
 import java.util.Properties
 import com.sun.mail.imap.IMAPSSLStore
+import com.sun.mail.imap.IMAPStore
 import com.sun.mail.imap.IMAPFolder
 import org.json.JSONObject
 private fun text(p:Part,depth:Int=0,root:Part=p):MailBody?{
@@ -18,24 +19,30 @@ private fun text(p:Part,depth:Int=0,root:Part=p):MailBody?{
 internal fun <R> withReadInbox(user:String,key:String,action:(IMAPFolder)->R):R = withInbox(user,key,Folder.READ_ONLY,action)
 internal fun <R> withWriteInbox(user:String,key:String,action:(IMAPFolder)->R):R = withInbox(user,key,Folder.READ_WRITE,action)
 internal fun <R> withInbox(user:String,key:String,mode:Int,action:(IMAPFolder)->R):R = withMailStore(user,key) { store ->
- val f=store.getFolder("INBOX") as IMAPFolder
+ val prefix=MailRouting.of(user).imapPrefix
+ val f=store.getFolder(prefix+"INBOX") as IMAPFolder
  f.open(mode)
  try { action(f) } finally { runCatching { f.close(false) } }
 }
-internal fun <R> withMailStore(user:String,key:String,action:(IMAPSSLStore)->R):R {
- val host=when(user.substringAfterLast("@").lowercase()){"qq.com"->"imap.qq.com";"163.com"->"imap.163.com";"gmail.com"->"imap.gmail.com";else->error("unsupported")}
+internal fun <R> withMailStore(user:String,key:String,action:(IMAPStore)->R):R {
+ val cfg=MailRouting.of(user)
+ val host=cfg.imapHost.ifBlank{MailRouting.of(user).imapHost}.ifBlank{AccountSettings.defaults(user).imapHost.ifBlank{error("unsupported")}}
+ val ssl=cfg.imapSecurity==MailSecurity.SSL
+ val prefix=if(ssl) "mail.imaps" else "mail.imap"
  val props=Properties().apply{
-  setProperty("mail.imaps.ssl.checkserveridentity","true")
-  setProperty("mail.imaps.ssl.protocols","TLSv1.3 TLSv1.2")
-  setProperty("mail.imaps.connectiontimeout","12000")
-  setProperty("mail.imaps.timeout","18000")
-  setProperty("mail.imaps.writetimeout","12000")
-  setProperty("mail.imaps.peek","true")
+  setProperty("$prefix.ssl.checkserveridentity","true")
+  setProperty("$prefix.ssl.protocols","TLSv1.3 TLSv1.2")
+  setProperty("$prefix.connectiontimeout","12000")
+  setProperty("$prefix.timeout","18000")
+  setProperty("$prefix.writetimeout","12000")
+  setProperty("$prefix.peek","true")
+  if(!ssl){setProperty("mail.imap.starttls.enable","true");setProperty("mail.imap.starttls.required","true")}
  }
- val store=IMAPSSLStore(Session.getInstance(props),URLName("imaps",host,993,null,null,null))
+ val store:IMAPStore=if(ssl) IMAPSSLStore(Session.getInstance(props),URLName("imaps",host,cfg.imapPort,null,null,null))
+   else IMAPStore(Session.getInstance(props),URLName("imap",host,cfg.imapPort,null,null,null))
  try{
-  store.connect(host,993,user,key)
-  if(host=="imap.163.com" && store.hasCapability("ID"))store.id(mapOf("name" to "Shixin","version" to "0.6.0","vendor" to "Shixin","os" to "Android"))
+  store.connect(host,cfg.imapPort,user,key)
+  if(host.endsWith("163.com",true) && store.hasCapability("ID"))store.id(mapOf("name" to "Shixin","version" to "0.6.0","vendor" to "Shixin","os" to "Android"))
   return action(store)
  }finally{runCatching { store.close() }}
 }

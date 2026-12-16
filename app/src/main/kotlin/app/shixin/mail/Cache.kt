@@ -18,6 +18,7 @@ internal class Cache(ctx:Context,val slot:Int){
  }
  private fun put(id:Long,s:String){val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,key);c.updateAAD(id.toString().toByteArray());db.execSQL("INSERT OR REPLACE INTO entries VALUES(?,?)",arrayOf(id,c.iv+c.doFinal(s.toByteArray())))}
  private fun decode(id:Long,x:ByteArray):String{val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,key,GCMParameterSpec(128,x,0,12));c.updateAAD(id.toString().toByteArray());return String(c.doFinal(x,12,x.size-12),Charsets.UTF_8)}
+ fun putMeta(meta:JSONObject){put(0,meta.toString())}
  fun info()=db.rawQuery("SELECT data FROM entries WHERE id=0",null).use{if(it.moveToFirst())JSONObject(decode(0,it.getBlob(0))) else JSONObject()}
  fun wipe(){db.execSQL("DELETE FROM entries")}
  fun matches(mail:Letter):Boolean {

@@ -53,33 +53,25 @@ private enum class MailboxAction { Update, Remove }
 
 @Composable internal fun AccountList(
     accounts: List<Account>, selectedSlot: Int, enabled: Boolean,
-    openInbox: (Int) -> Unit, add: () -> Unit, update: (Account) -> Unit, remove: (Account) -> Unit
+    onOpen: (Int) -> Unit, add: () -> Unit
 ) {
     val palette = CouiPageDefaults.themeColors()
-    var removing by remember { mutableStateOf<Account?>(null) }
     if (accounts.isNotEmpty()) {
         Group {
             accounts.forEachIndexed { index, account ->
                 key(account.slot, account.address) {
                     if (index > 0) Divider()
-                    val current = selectedSlot == account.slot
                     val unread = remember(account.messages) { account.messages.count { it.unread } }
                     val last = remember(account.last) {
                         if (account.last > 0) "上次刷新 ${stamp(account.last)}" else "尚未刷新"
                     }
-                    Item(modifier = Modifier.semantics { selected = current }, enabled = enabled,
-                        onClick = { openInbox(account.slot) },
+                    Item(enabled = enabled, onClick = { if (enabled) onOpen(account.slot) },
                         summary = {
                             Text(text = "$unread 封未读 · $last", kind = CouiTextKind.ItemSummary,
                                 color = palette.summary, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        },
-                        trailing = {
-                            MailboxMenu(account, enabled, onUpdate = { update(account) },
-                                onRemove = { removing = account })
                         }) {
-                        Text(text = account.address, kind = CouiTextKind.ItemTitle,
-                            color = if (current) colors.accentOnSurface else palette.title,
-                            maxLines = 2, overflow = TextOverflow.Ellipsis)
+                        Text(text = account.accountName.ifBlank { account.address }, kind = CouiTextKind.ItemTitle,
+                            color = palette.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -91,17 +83,6 @@ private enum class MailboxAction { Update, Remove }
                 contentDescription = null, tint = palette.title)
         }, trailing = { PreferenceArrow() }) {
             Text(text = "添加邮箱", kind = CouiTextKind.ItemTitle, color = palette.title)
-        }
-    }
-    removing?.let { target ->
-        if (enabled && accounts.matchingAccount(target) != null) {
-            Confirm("移除账户？", "${target.address}\n仅清除此账户在本机的邮件、登录信息、草稿和译文。服务器上的邮件不受影响。",
-                "确认移除", { removing = null }) {
-                if (removing === target) {
-                    removing = null
-                    remove(target)
-                }
-            }
         }
     }
 }

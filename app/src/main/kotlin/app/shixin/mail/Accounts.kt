@@ -1,7 +1,7 @@
 package app.shixin.mail
 import android.content.Context
 import kotlinx.coroutines.*
-internal data class Account(val slot:Int,val address:String,val more:Boolean,val last:Long,val messages:List<Letter>,val oauth:Boolean=false)
+internal data class Account @JvmOverloads constructor(val slot:Int,val address:String,val more:Boolean,val last:Long,val messages:List<Letter>,val oauth:Boolean=false,val accountName:String="",val senderNick:String="",val bccSelf:Boolean=false,val autoCache:Boolean=true,val settings:AccountSettings=AccountSettings())
 internal class Accounts(private val ctx:Context){
  private val slots=java.util.concurrent.ConcurrentHashMap<Int,Cache>()
  fun db(i:Int)=slots.computeIfAbsent(i){Cache(ctx,it)}
@@ -9,7 +9,11 @@ internal class Accounts(private val ctx:Context){
   val ids=ctx.databaseList().mapNotNull{Regex("mail-([0-9]+)[.]db").matchEntire(it)?.groupValues?.get(1)?.toIntOrNull()}
   return (listOf(0)+ids).distinct().sorted().mapNotNull{i->
    val c=db(i);val meta=c.info();val addr=meta.optString("user")
-   if(addr.isEmpty())null else Account(i,addr,meta.optBoolean("more"),meta.optLong("last"),c.list().map{it.copy(slot=i)},meta.optBoolean("oauth"))
+   if(addr.isEmpty())null else {
+    val oauth=meta.optBoolean("oauth");val cfg=AccountSettings.from(meta,addr,oauth)
+    MailRouting.put(addr,cfg)
+    Account(i,addr,meta.optBoolean("more"),meta.optLong("last"),c.list().map{it.copy(slot=i)},oauth,cfg.accountName,cfg.senderNick,cfg.bccSelf,cfg.autoCache,cfg)
+   }
   }
  }
  suspend fun fetch(targets:List<Account>,secret:String,limit:Int,older:Boolean,full:Boolean,id:Long,mark:Boolean):String=coroutineScope{
@@ -17,7 +21,8 @@ internal class Accounts(private val ctx:Context){
    val name=acc.address.substringAfter('@')
    try{
     val cache=db(acc.slot);val info=cache.info();check(info.optString("user",acc.address)==acc.address)
-    val skipped=if(info.optBoolean("oauth")) GoogleMail.authorized(ctx,acc.address).sync(cache,acc.address,limit,older,full,id,mark) else receive(cache,acc.address,secret.ifEmpty{info.getString("key")},limit,older,full,id,mark)
+    val auto=acc.autoCache
+    val skipped=if(info.optBoolean("oauth")) GoogleMail.authorized(ctx,acc.address).sync(cache,acc.address,limit,older,auto,id,mark) else receive(cache,acc.address,secret.ifEmpty{info.getString("key")},limit,older,auto,id,mark)
     if(skipped>0)"$name：$skipped 封正文暂不支持" else ""
    }catch(e:CancellationException){throw e}
    catch(e:NeedsConsent){"Gmail：请在「设置 → 我的邮箱」中重新授权"}

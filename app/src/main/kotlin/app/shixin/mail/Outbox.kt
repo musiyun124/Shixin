@@ -1,6 +1,7 @@
 package app.shixin.mail
 
 import com.sun.mail.smtp.SMTPSSLTransport
+import com.sun.mail.smtp.SMTPTransport
 import java.io.ByteArrayOutputStream
 import java.util.Date
 import java.util.Properties
@@ -55,10 +56,13 @@ internal fun composeMime(session:Session,from:String,draft:Draft,attachments:Lis
     val d=draft.checked()
     require(attachments.map { it.spec } == d.files)
     return MimeMessage(session).apply {
-        setFrom(InternetAddress(addresses(from).single(),true))
+        val cfg=MailRouting.of(from)
+        val nick=cfg.senderNick.trim()
+        setFrom(if (nick.isNotEmpty()) InternetAddress(addresses(from).single(),nick,"UTF-8") else InternetAddress(addresses(from).single(),true))
         setRecipients(RecipientType.TO, d.to)
         if (d.cc.isNotEmpty()) setRecipients(RecipientType.CC,d.cc)
-        if (d.bcc.isNotEmpty()) setRecipients(RecipientType.BCC,d.bcc)
+        val bcc=when{ d.bcc.isEmpty() && !cfg.bccSelf -> ""; d.bcc.isEmpty() -> from; cfg.bccSelf -> d.bcc+","+from; else -> d.bcc }
+        if (bcc.isNotEmpty()) setRecipients(RecipientType.BCC,bcc)
         setSubject(d.subject,"UTF-8")
         if (Regex("<[!-~]{1,240}@[!-~]{1,240}>").matches(d.parent) && d.parent.count{it=='<'}==1 && d.parent.count{it=='>'}==1) {
             setHeader("In-Reply-To", d.parent);setHeader("References", d.parent)
@@ -90,21 +94,28 @@ internal fun gmailPayload(from:String,draft:Draft,attachments:List<MailFile> = e
     return out.toByteArray()
 }
 internal fun smtpSend(from:String,password:String,draft:Draft,attachments:List<MailFile> = emptyList()){
-    val host=when(from.substringAfterLast('@').lowercase()){
-        "qq.com"->"smtp.qq.com"; "163.com"->"smtp.163.com"; "gmail.com"->"smtp.gmail.com"; else->error("Unsupported mail provider")
-    }
+    smtpSendWith(from,password,from,draft,attachments,MailRouting.of(from))
+}
+
+internal fun smtpSendWith(from:String,password:String,login:String,draft:Draft,attachments:List<MailFile>,cfg:AccountSettings){
+    val host=cfg.smtpHost.ifBlank{AccountSettings.defaults(from).smtpHost.ifBlank{error("Unsupported mail provider")}}
+    val ssl=cfg.smtpSecurity==MailSecurity.SSL
+    val prefix=if(ssl) "mail.smtps" else "mail.smtp"
     val session=Session.getInstance(Properties().apply {
-        setProperty("mail.smtps.ssl.checkserveridentity","true")
-        setProperty("mail.smtps.ssl.protocols","TLSv1.3 TLSv1.2")
-        setProperty("mail.smtps.auth","true")
-        setProperty("mail.smtps.connectiontimeout","15000");setProperty("mail.smtps.timeout","30000")
-        setProperty("mail.smtps.writetimeout","30000");setProperty("mail.smtps.quitwait","false")
-        setProperty("mail.smtps.sendpartial","false")
+        setProperty("$prefix.ssl.checkserveridentity","true")
+        setProperty("$prefix.ssl.protocols","TLSv1.3 TLSv1.2")
+        setProperty("$prefix.auth","true")
+        setProperty("$prefix.connectiontimeout","15000");setProperty("$prefix.timeout","30000")
+        setProperty("$prefix.writetimeout","30000");setProperty("$prefix.quitwait","false")
+        setProperty("$prefix.sendpartial","false")
+        if(!ssl){setProperty("mail.smtp.starttls.enable","true");setProperty("mail.smtp.starttls.required","true")}
     })
     val mail=composeMime(session,from,draft,attachments)
     val envelope=mail.allRecipients
     mail.removeHeader("Bcc")
-    val transport=SMTPSSLTransport(session,URLName("smtps",host,465,null,null,null))
-    try { transport.connect(host,465,from,password); transport.sendMessage(mail,envelope) }
+    val secret=if(cfg.smtpKey.isNotBlank()) cfg.smtpKey else password
+    val transport:SMTPTransport=if(ssl) SMTPSSLTransport(session,URLName("smtps",host,cfg.smtpPort,null,null,null))
+        else SMTPTransport(session,URLName("smtp",host,cfg.smtpPort,null,null,null))
+    try { transport.connect(host,cfg.smtpPort,login,secret); transport.sendMessage(mail,envelope) }
     finally { runCatching { transport.close() } }
 }

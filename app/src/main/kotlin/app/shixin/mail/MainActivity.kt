@@ -80,6 +80,7 @@ class MainActivity: ComponentActivity(){
    var selected by remember{mutableIntStateOf(-1)}
    val scopeSlot=remember(snapshot, selected) { validMailboxScope(accounts, selected) }
    var accountForm by remember { mutableStateOf<AccountFormTarget?>(null) }
+   var accountSlot by remember { mutableStateOf<Int?>(null) }
    var providerEdit by remember { mutableStateOf<Engine?>(null) }
    val visible = remember(snapshot, scopeSlot) { accounts.filter { scopeSlot < 0 || it.slot == scopeSlot } }
    val inboxRows = remember(snapshot, scopeSlot) { snapshot.rowsFor(scopeSlot) }
@@ -235,6 +236,7 @@ class MainActivity: ComponentActivity(){
         "folder"->feed.current=null
         "editor"->editor=null
         "account-form"->accountForm=null
+        "account-settings","manual-config"->accountSlot=null
         "provider"->providerEdit=null
        }
        if(!busy)note=""
@@ -593,8 +595,6 @@ class MainActivity: ComponentActivity(){
                  prefs.edit().putInt("count", value).apply()
              }
              Divider()
-             Setting("自动缓存邮件正文",eager,"关闭后，点开邮件时再下载正文"){eager=it;prefs.edit().putBoolean("eager",it).apply()}
-             Divider()
              var imageMode by remember{mutableIntStateOf(prefs.getInt("remoteImages",2))}
              ImagePreference(imageMode){imageMode=it;prefs.edit().putInt("remoteImages",it).apply()}
              Divider()
@@ -615,22 +615,45 @@ class MainActivity: ComponentActivity(){
        DetailPage("我的邮箱", onBack={if(!busy){note="";pop()}}) {
         if(note.isNotEmpty())T(note,14,c=muted,m=Modifier.padding(horizontal=24.dp,vertical=8.dp),lines=3)
         AccountList(accounts,scopeSlot,!busy,
-            openInbox={slot->if(!busy){choose(slot);search=""}},
-            add={if(!busy){note="";accountForm=AccountFormTarget();push("account-form")}},
-            update={acc->
-                if(!busy && accounts.matchingAccount(acc)!=null){
-                    if(acc.oauth) authorize(acc.address)
-                    else {note="";accountForm=AccountFormTarget(acc);push("account-form")}
-                }
-            },
-            remove={acc->
-                if(!busy && accounts.matchingAccount(acc)!=null){
-                    job("移除中…",done={if(it.isEmpty() && scopeSlot==acc.slot){selected=-1;search=""}}){
-                        check(stores.load().matchingAccount(acc)!=null)
-                        vault.removeAccount(acc.owner);stores.db(acc.slot).wipe();""
+            onOpen={slot->if(!busy){note="";accountSlot=slot;push("account-settings")}},
+            add={if(!busy){note="";accountForm=AccountFormTarget();push("account-form")}})
+       }
+      }
+      "account-settings" -> {
+       val slot=accountSlot
+       val acc=accounts.firstOrNull{it.slot==slot}
+       if(acc==null){LaunchedEffect(Unit){backFrom("account-settings")}}
+       else DetailPage("账号设置", onBack={if(!busy){note="";backFrom("account-settings")}}) {
+        AccountSettingsPage(acc,busy,note,
+            onUpdate={cfg->if(!busy)job("保存中…"){stores.db(acc.slot).saveAccountSettings(acc.address,cfg,acc.oauth);""}},
+            onOpenManual={if(!busy){note="";push("manual-config")}},
+            onDelete={if(!busy)job("删除中…",done={if(it.isEmpty() && scopeSlot==acc.slot){selected=-1;search=""}}){
+                check(stores.load().matchingAccount(acc)!=null)
+                vault.removeAccount(acc.owner);stores.db(acc.slot).wipe();""
+            }})
+       }
+      }
+      "manual-config" -> {
+       val slot=accountSlot
+       val acc=accounts.firstOrNull{it.slot==slot}
+       if(acc==null){LaunchedEffect(Unit){backFrom("manual-config")}}
+       else DetailPage("手动配置", onBack={if(!busy){note="";backFrom("manual-config")}}, ime=true) {
+        ManualConfigPage(acc,busy,note){password,cfg->
+            if(!busy){
+                val meta=stores.db(acc.slot).info()
+                val stored=meta.optString("key")
+                val secret=if(password.isNotEmpty()) password else stored
+                job("正在验证…", done={ if(it.startsWith("已保存")){} }){
+                    testAccountSettings(acc.address,secret,cfg,checkSmtp=!acc.oauth)
+                    val db=stores.db(acc.slot)
+                    if(!acc.oauth && password.isNotEmpty()){
+                        val m=db.info();m.put("key",password);db.putMeta(m)
                     }
+                    db.saveAccountSettings(acc.address,cfg,acc.oauth)
+                    "已保存配置"
                 }
-            })
+            }
+        }
        }
       }
       "account-form" -> {
