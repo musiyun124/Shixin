@@ -13,6 +13,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -44,6 +45,7 @@ import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.icon.Icon
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Item
+import com.itos.coui.menu.CouiMenuDefaults
 import com.itos.coui.menu.CouiMenuItem
 import com.itos.coui.menu.Menu
 import com.itos.coui.menu.couiMenuAnchor
@@ -678,21 +680,28 @@ private val trashHeaderIcon by lazy{uiStroke("TrashHeader","M3 6H21 M9 6V3H15V6 
     val source=remember{MutableInteractionSource()}
     val palette=CouiPageDefaults.themeColors()
     var expanded by remember{mutableStateOf(false)}
+    val pressed by source.collectIsPressedAsState()
+    val active=pressed || expanded
+    val buttonShape=RoundedCornerShape(18.dp)
     Box(Modifier.fillMaxWidth()){
         Item(modifier=Modifier.fillMaxWidth(),
             trailing={
                 Row(Modifier.couiMenuAnchor(anchor)
-                        .couiButtonFeedback(CouiTheme.isDark,source,true,list=true,hoverLocked=expanded)
+                        .clip(buttonShape)
+                        .background(if(active) colors.accentOnSurface.copy(alpha=.12f) else Color.Transparent,buttonShape)
                         .clickable(enabled=enabled,interactionSource=source,indication=null,role=Role.Button){
                             if(enabled)anchor.open{expanded=true}
-                        }.padding(vertical=12.dp,horizontal=4.dp),
-                    verticalAlignment=Alignment.CenterVertically){
+                        }.padding(horizontal=12.dp,vertical=8.dp),
+                    verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.Center){
                     Text(text=labels[safe],kind=CouiTextKind.ItemValue,
-                        color=if(expanded)colors.accentOnSurface else palette.summary,
-                        modifier=Modifier.widthIn(max=176.dp).padding(start=16.dp),maxLines=2,overflow=TextOverflow.Ellipsis)
+                        color=if(enabled) colors.accentOnSurface else palette.summary.copy(alpha=.38f),
+                        modifier=Modifier.widthIn(max=168.dp),maxLines=2,overflow=TextOverflow.Ellipsis)
+                    PreferenceArrow(popup=true)
                 }
             }){Text(text=title,kind=CouiTextKind.ItemTitle,color=palette.title,maxLines=2)}
-        Menu(expanded=enabled && expanded,anchor=anchor,onDismissRequest={expanded=false},
+        val baseStyle=CouiMenuDefaults.style(CouiTheme.isDark)
+        val menuStyle=baseStyle.copy(itemTextStyle=baseStyle.itemTextStyle.copy(color=colors.accentOnSurface))
+        Menu(expanded=enabled && expanded,anchor=anchor,style=menuStyle,onDismissRequest={expanded=false},
             items=labels.mapIndexed{i,label->CouiMenuItem(i,label,selected=i==safe)},
             onItemClick={ item-> expanded=false; onSelect(item.value) })
     }

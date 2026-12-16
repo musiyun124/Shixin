@@ -3,6 +3,7 @@ package app.shixin.mail
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -11,6 +12,7 @@ import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
@@ -158,20 +160,27 @@ private val popupIcon = outline("options", "M3 10L7.5 5.5L12 10 M3 14L7.5 18.5L1
     val source = remember { MutableInteractionSource() }
     val palette = CouiPageDefaults.themeColors()
     var expanded by remember { mutableStateOf(false) }
+    val pressed by source.collectIsPressedAsState()
+    val active = pressed || expanded
+    val buttonShape = RoundedCornerShape(18.dp)
     Box(Modifier.fillMaxWidth()) {
         Item(modifier = Modifier.fillMaxWidth(),
             trailing = {
                 Row(Modifier.couiMenuAnchor(anchor)
-                        .couiButtonFeedback(CouiTheme.isDark, source, true, list = true, hoverLocked = expanded)
+                        .clip(buttonShape)
+                        .background(if (active) colors.accentOnSurface.copy(alpha = .12f) else Color.Transparent, buttonShape)
                         .clickable(source, null, true, role = Role.Button) { anchor.open { expanded = true } }
-                        .padding(vertical = 12.dp, horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically) {
-                    Text(text = options[selection], kind = CouiTextKind.ItemValue, color = palette.summary,
-                        modifier = Modifier.widthIn(max = 162.dp).padding(start = 16.dp), maxLines = 2,
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                    Text(text = options[selection], kind = CouiTextKind.ItemValue, color = colors.accentOnSurface,
+                        modifier = Modifier.widthIn(max = 154.dp), maxLines = 2,
                         overflow = TextOverflow.Ellipsis)
+                    PreferenceArrow(popup = true)
                 }
             }) { Text(text = "加载远程图片", kind = CouiTextKind.ItemTitle, color = palette.title, maxLines = 2) }
-        Menu(expanded = expanded, anchor = anchor, onDismissRequest = { expanded = false },
+        val baseStyle = CouiMenuDefaults.style(CouiTheme.isDark)
+        val menuStyle = baseStyle.copy(itemTextStyle = baseStyle.itemTextStyle.copy(color = colors.accentOnSurface))
+        Menu(expanded = expanded, anchor = anchor, style = menuStyle, onDismissRequest = { expanded = false },
             items = remember(selection) { options.mapIndexed { i, label ->
                 CouiMenuItem(i, label, selected = i == selection)
             } },
