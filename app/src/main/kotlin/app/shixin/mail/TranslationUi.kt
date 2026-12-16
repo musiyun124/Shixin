@@ -19,6 +19,7 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -56,7 +57,7 @@ private data class TranslationSettingsState(
 )
 private fun readTranslationStyle(vault:LocalVault):String =
     runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_STYLE_KEY)}.getOrNull()
-        ?.takeIf{it==TRANSLATION_STYLE_CUSTOM} ?: TRANSLATION_STYLE_DEFAULT
+        ?.takeIf{it==TRANSLATION_STYLE_CUSTOM || TRANSLATION_STYLE_PRESETS.any{p->p.first==it}} ?: TRANSLATION_STYLE_DEFAULT
 private fun readTranslationPrompt(vault:LocalVault):String =
     runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_PROMPT_KEY)}.getOrNull()
         ?.trim()?.takeIf{it.isNotEmpty()} ?: DEFAULT_TRANSLATION_PROMPT
@@ -70,12 +71,12 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
     var configs by remember { mutableStateOf(emptyList<Engine>()) }
     var selection by remember { mutableStateOf<Pair<Engine,String>?>(null) }
     var style by remember { mutableStateOf(TRANSLATION_STYLE_DEFAULT) }
+    var thinking by remember { mutableStateOf("default") }
     var prompt by remember { mutableStateOf(DEFAULT_TRANSLATION_PROMPT) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var clear by remember { mutableStateOf(false) }
     var modelDialog by remember { mutableStateOf(false) }
-    var styleDialog by remember { mutableStateOf(false) }
     var promptDraft by remember { mutableStateOf("") }
     var previewInput by remember { mutableStateOf(PREVIEW_SAMPLE) }
     var previewOutput by remember { mutableStateOf("") }
@@ -86,11 +87,17 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
         if(promptDraft.isBlank() || promptDraft==prompt) promptDraft=state.prompt
         configs=state.configs;selection=state.selection;style=state.style;prompt=state.prompt
     }
+    fun currentStylePrompt():String = when(style){
+        TRANSLATION_STYLE_DEFAULT -> ""
+        TRANSLATION_STYLE_CUSTOM -> prompt
+        else -> translationPresetPrompt(style).orEmpty()
+    }
     fun update(action:()->Unit){
         if(busy)return
         busy=true;error=""
         scope.launch {
-            try {apply(withContext(Dispatchers.IO){action();readTranslationSettings(vault)})}
+            try {apply(withContext(Dispatchers.IO){action();readTranslationSettings(vault)})
+                thinking=withContext(Dispatchers.IO){loadThinking(vault)}}
             catch(e:Exception){error="操作失败，请检查配置或本机存储"}
             finally {busy=false}
         }
@@ -116,7 +123,7 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
         if(text.isEmpty()){previewError="请输入要转换的文本";return}
         val sel=selection
         if(sel==null){previewError="请先添加供应商并选择当前模型";return}
-        val promptArg=if(style==TRANSLATION_STYLE_CUSTOM)prompt else ""
+        val promptArg=currentStylePrompt()
         val language=previewLanguage
         previewWorking=true
         scope.launch {
@@ -169,15 +176,16 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
             Text(text="当前模型",kind=CouiTextKind.ItemTitle)
         }
         com.itos.coui.layout.Divider()
-        com.itos.coui.layout.Item(enabled=!busy,onClick={ if(!busy)styleDialog=true },
-            trailing={
-                Row(verticalAlignment=Alignment.CenterVertically){
-                    Text(text=if(style==TRANSLATION_STYLE_CUSTOM)"自定义" else "默认",kind=CouiTextKind.ItemValue,
-                        color=colors.onSurfaceVariant,modifier=Modifier.padding(start=16.dp))
-                    PreferenceArrow()
-                }
-            }){
-            Text(text="翻译风格",kind=CouiTextKind.ItemTitle)
+        AnchorMenuRow("思考强度",THINKING_LEVELS.map{it.second},
+            THINKING_LEVELS.indexOfFirst{it.first==thinking}.coerceAtLeast(0),!busy){ idx->
+            update{vault.write("app",LocalVault.SETTINGS,TRANSLATION_THINKING_KEY,THINKING_LEVELS[idx].first)}
+        }
+        com.itos.coui.layout.Divider()
+        val styleOptions=listOf(TRANSLATION_STYLE_DEFAULT)+TRANSLATION_STYLE_PRESETS.map{it.first}+listOf(TRANSLATION_STYLE_CUSTOM)
+        val styleLabels=styleOptions.map{styleLabel(it)}
+        val styleIndex=styleOptions.indexOf(style).let{if(it<0)0 else it}
+        AnchorMenuRow("翻译风格",styleLabels,styleIndex,!busy){ idx->
+            update{vault.write("app",LocalVault.SETTINGS,TRANSLATION_STYLE_KEY,styleOptions[idx])}
         }
         if(style==TRANSLATION_STYLE_CUSTOM){
             val cardShape=RoundedCornerShape(16.dp)
@@ -189,6 +197,19 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
                     com.itos.coui.textfield.TextField(modifier=Modifier.fillMaxWidth(),value=promptDraft,
                         onValueChange={promptDraft=it},enabled=!busy,minLines=2,maxLines=8,
                         contentPadding=PaddingValues(0.dp),placeholder=DEFAULT_TRANSLATION_PROMPT)
+                }
+            }
+        }else{
+            val preset=translationPresetPrompt(style)
+            if(preset!=null){
+                val cardShape=RoundedCornerShape(16.dp)
+                Box(Modifier.fillMaxWidth().padding(horizontal=CouiPageDefaults.rowPadding,vertical=8.dp)
+                    .background(colors.card,cardShape).border(1.dp,colors.outlineVariant,cardShape)
+                    .padding(horizontal=16.dp,vertical=14.dp)){
+                    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
+                        Text(text="翻译提示词",kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)
+                        T(preset,15,c=colors.onSurface,lines=6)
+                    }
                 }
             }
         }
@@ -226,11 +247,6 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
             update{vault.write("app",LocalVault.SETTINGS,TRANSLATION_MODEL_KEY,e.id+"\u0000"+m)}
         }
     }
-    MailChoices(visible=styleDialog && !busy,title="翻译风格",labels=listOf("默认","自定义"),
-        selected=if(style==TRANSLATION_STYLE_CUSTOM)1 else 0,close={styleDialog=false}){ idx->
-        val value=if(idx==1) TRANSLATION_STYLE_CUSTOM else TRANSLATION_STYLE_DEFAULT
-        update{vault.write("app",LocalVault.SETTINGS,TRANSLATION_STYLE_KEY,value)}
-    }
     if(clear)Confirm("清除译文？","清除所有账户的本地翻译缓存，不删除邮件、草稿和服务配置。","清除",{clear=false}){
         clear=false;update{vault.clearTranslations()}
     }
@@ -243,7 +259,6 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
     val context=LocalContext.current
     var current by remember { mutableStateOf(initial) }
     var preset by remember { mutableStateOf(initial?.preset ?: "custom") }
-    var thinking by remember { mutableStateOf(normalizeThinking(initial?.thinking ?: "default")) }
     var name by remember { mutableStateOf(initial?.name.orEmpty()) }
     var protocol by remember { mutableStateOf(initial?.protocol ?: AI_CHAT) }
     var base by remember { mutableStateOf(initial?.base.orEmpty()) }
@@ -282,9 +297,10 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
     }
     fun buildEngine():Engine{
         val hdr=currentHeaders()
-        return Engine.create(name.trim(),base.trim(),model.trim(),effectiveKey.trim(),
+        val chosen=model.takeIf{it in models} ?: models.firstOrNull().orEmpty()
+        return Engine.create(name.trim(),base.trim(),chosen,effectiveKey.trim(),
             preset=preset,protocol=protocol,modelsUrl=modelsUrl.trim(),models=models,headers=hdr,
-            id=current?.id ?: java.util.UUID.randomUUID().toString(),thinking=thinking)
+            id=current?.id ?: java.util.UUID.randomUUID().toString())
     }
     fun save(close:Boolean){
         if(busy)return
@@ -343,18 +359,19 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
     fun test(){
         if(busy)return
         testStatus="";testError=""
-        val engine=try{buildEngine()}catch(e:IllegalArgumentException){
-            testError=e.message?.takeIf{it.isNotBlank()}?:"请先补全配置，再测试连接";return
-        }
+        val b=base.trim();val k=effectiveKey.trim()
+        if(b.isEmpty()){testError="请填写基础 URL";return}
+        if(k.isEmpty()){testError="请填写 API Key";return}
+        val hdr=try{currentHeaders()}catch(e:IllegalArgumentException){testError=e.message?:"自定义请求头格式错误";return}
         busy=true
         scope.launch {
             try{
-                val translated=withContext(Dispatchers.IO){translateProbe(engine,loadStylePrompt(vault))}
-                testStatus="连接成功 · 译文：$translated"
-            }catch(e:TranslationHttp){testError="测试失败（HTTP ${e.status}），请检查地址、协议、Key 与默认模型"}
+                val list=withContext(Dispatchers.IO){fetchModels(b,k,protocol,modelsUrl.trim(),hdr)}
+                testStatus="连接成功 · 检测到 ${list.size} 个模型"
+            }catch(e:TranslationHttp){testError="测试失败（HTTP ${e.status}），请检查地址、协议、Key 与模型列表端点"}
             catch(e:java.net.ConnectException){testError="连接失败，请检查网络或服务地址"}
             catch(e:java.net.SocketTimeoutException){testError="连接超时，请检查网络"}
-            catch(e:org.json.JSONException){testError="服务返回格式不兼容，无法解析翻译结果"}
+            catch(e:org.json.JSONException){testError="服务返回格式不兼容，无法解析模型列表"}
             catch(e:IllegalArgumentException){testError=e.message?.takeIf{it.isNotBlank()}?:"请检查地址、协议和 API Key"}
             catch(e:Exception){testError="测试连接失败，请检查网络或服务配置"}
             finally{busy=false}
@@ -407,24 +424,6 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
                 summary={Text(text=if(current!=null)"保存在本地。留空会保留已保存的密钥。" else "保存在本地，不会写入译文缓存或导出。",
                     kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
                 trailing={PreferenceArrow()}){Text(text="API Key",kind=CouiTextKind.ItemTitle)}
-        }
-        MailForm("供应商模型") {
-            if(models.isNotEmpty()){
-                AnchorMenuRow("默认模型",models,models.indexOf(model).coerceAtLeast(0),!busy){ model=models[it];status="";error="" }
-            }else{
-                T("请先获取并保存模型列表。",13,c=colors.onSurfaceVariant,
-                    m=Modifier.padding(horizontal=16.dp,vertical=10.dp),lines=2)
-            }
-            AnchorMenuRow("思考强度",THINKING_LEVELS.map{it.second},
-                THINKING_LEVELS.indexOfFirst{it.first==thinking}.coerceAtLeast(0),!busy){ idx->
-                thinking=THINKING_LEVELS[idx].first;status="";error="";clearTest()
-            }
-            com.itos.coui.layout.Divider()
-            Item(enabled=!busy,onClick={fetch(true)},
-                summary={Text(text="获取模型列表并写入当前配置",kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
-                trailing={PreferenceArrow()}){Text(text="获取并保存模型列表",kind=CouiTextKind.ItemTitle)}
-            if(fetchError.isNotBlank())T(fetchError,14,c=colors.onSurfaceVariant,
-                m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=5)
             com.itos.coui.layout.Divider()
             com.itos.coui.layout.Item(enabled=!busy,onClick={test()},trailing={PreferenceArrow()}){
                 Text(text="测试连接",kind=CouiTextKind.ItemTitle)
@@ -433,6 +432,35 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
                 m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=4)
             if(testError.isNotBlank())T(testError,14,c=colors.onSurfaceVariant,
                 m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=5)
+            com.itos.coui.layout.Divider()
+            Item(enabled=!busy,onClick={fetch(true)},
+                summary={Text(text="获取模型列表并写入当前配置",kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
+                trailing={PreferenceArrow()}){Text(text="获取并保存模型列表",kind=CouiTextKind.ItemTitle)}
+            if(fetchError.isNotBlank())T(fetchError,14,c=colors.onSurfaceVariant,
+                m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=5)
+        }
+        MailForm("供应商模型") {
+            if(models.isNotEmpty()){
+                models.forEachIndexed { idx, m ->
+                    if(idx>0) com.itos.coui.layout.Divider()
+                    Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){
+                        T(m,15,c=colors.onSurface,m=Modifier.weight(1f),lines=1)
+                        Box(Modifier.clip(RoundedCornerShape(14.dp)).clickable(enabled=!busy,role=Role.Button){
+                            if(!busy){
+                                val next=models.filterNot{it==m}
+                                models=next
+                                if(model==m)model=next.firstOrNull().orEmpty()
+                                status="";error="";clearTest()
+                            }
+                        }.padding(horizontal=10.dp,vertical=6.dp)){
+                            T("删除",13,c=Color(0xFFF34848))
+                        }
+                    }
+                }
+            }else{
+                T("请先获取并保存模型列表。",13,c=colors.onSurfaceVariant,
+                    m=Modifier.padding(horizontal=16.dp,vertical=10.dp),lines=2)
+            }
         }
         MailForm("高级") {
             FoldRow("模型列表 URL","可选。留空时使用该协议默认的模型列表端点。",modelsUrlOpen,!busy,onToggle={ if(!modelsUrlOpen){modelsUrlEdit=modelsUrl;modelsUrlOpen=true}else{modelsUrlOpen=false;modelsUrlEdit=modelsUrl};status="";error="" }){
@@ -530,13 +558,14 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
     var selected by remember {mutableIntStateOf(0)}
     var selection by remember {mutableStateOf<Pair<Engine,String>?>(null)}
     var stylePrompt by remember {mutableStateOf("")}
+    var thinking by remember {mutableStateOf("default")}
     var language by remember {mutableStateOf(defaultLanguage)}
     var output by remember {mutableStateOf<Translated?>(null)}
     var both by remember {mutableStateOf(false)};var plain by remember {mutableStateOf(false)}
     var working by remember {mutableStateOf(false)}
     var replace by remember {mutableStateOf(false)};var error by remember {mutableStateOf("")}
-    val engine=remember(engines,selected,selection){
-        engines.getOrNull(selected)?.let{e->selection?.takeIf{it.first.id==e.id}?.let{e.withModel(it.second)} ?: e}
+    val engine=remember(engines,selected,selection,thinking){
+        engines.getOrNull(selected)?.let{e->selection?.takeIf{it.first.id==e.id}?.let{e.withModel(it.second,thinking)} ?: e.withModel(e.model,thinking)}
     }
     fun chooseEngine(idx:Int){
         if(working)return
@@ -555,6 +584,7 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
                 Triple(Engine.all(vault),loadCurrentSelection(vault),loadStylePrompt(vault))
             }
             engines=data.first;selection=data.second;stylePrompt=data.third
+            thinking=withContext(Dispatchers.IO){loadThinking(vault)}
             selected=data.second?.let{sel->data.first.indexOfFirst{it.id==sel.first.id}}.let{it?.takeIf{i->i>=0} ?: 0}
         }catch(e:Exception){error="无法读取翻译配置"}
     }

@@ -15,7 +15,7 @@ internal class Engine(
 ){
     val endpoint get()=aiEndpoint(base,protocol)
     val modelsEndpoint get()=aiModelsEndpoint(base,modelsUrl)
-    fun withModel(model:String)=Engine(id,name,base,model,key,preset,protocol,modelsUrl,models,headers,thinking)
+    fun withModel(model:String,thinking:String=this.thinking)=Engine(id,name,base,model,key,preset,protocol,modelsUrl,models,headers,thinking)
     fun encode():String {
         val h=JSONArray()
         headers.forEach{h.put(JSONArray().put(it.first).put(it.second))}
@@ -33,7 +33,7 @@ internal class Engine(
             aiModelsEndpoint(base,modelsUrl)
             require(THINKING_LEVELS.any{it.first==thinking}) { "不支持的思考强度：$thinking" }
             val defaultModel=model.trim()
-            require(defaultModel.isNotEmpty() && defaultModel.length<=240 && defaultModel.none(Char::isISOControl)) { "请选择或手动添加默认模型" }
+            require(defaultModel.isNotEmpty() && defaultModel.length<=240 && defaultModel.none(Char::isISOControl)) { "请先获取并保存模型列表" }
             val modelList=cleanAiModels((models?:emptyList())+defaultModel)
             require(defaultModel in modelList) { "默认模型不合法" }
             require(key.isNotBlank() && key.all{it.code in 33..126}) { "API Key 不能为空，且只能包含可见 ASCII 字符" }
@@ -89,13 +89,31 @@ internal const val TRANSLATION_LANGUAGE_KEY="translation-language"
 internal const val TRANSLATION_STYLE_KEY="translation-style"
 internal const val TRANSLATION_PROMPT_KEY="translation-prompt"
 internal const val TRANSLATION_MODEL_KEY="translation-model"
+internal const val TRANSLATION_THINKING_KEY="translation-thinking"
+internal val TRANSLATION_STYLE_PRESETS=listOf("simple" to "简洁直译","natural" to "口语自然","humor" to "幽默轻松","game" to "游戏风格","anime" to "二次元")
+internal fun translationPresetPrompt(style:String):String?=when(style){
+    "simple"->"简洁直接，忠于原文结构，不增删信息，尽量保持原句顺序"
+    "natural"->"使用自然流畅的日常口语表达，像母语者平时说话"
+    "humor"->"语气轻松幽默，适度俏皮，但保留原意"
+    "game"->"使用游戏文案、任务提示、系统公告式的表达，带一点中二感"
+    "anime"->"使用轻快活泼的动漫对白口吻，可带少量语气词"
+    else->null
+}
+internal fun styleLabel(value:String):String=when(value){
+    TRANSLATION_STYLE_CUSTOM->"自定义"
+    TRANSLATION_STYLE_DEFAULT->"默认"
+    else->TRANSLATION_STYLE_PRESETS.firstOrNull{it.first==value}?.second ?: "默认"
+}
+internal fun loadThinking(vault:LocalVault):String=
+    normalizeThinking(runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_THINKING_KEY)}.getOrNull().orEmpty())
 internal const val TRANSLATION_STYLE_DEFAULT="default"
 internal const val TRANSLATION_STYLE_CUSTOM="custom"
 internal const val DEFAULT_TRANSLATION_PROMPT="准确、自然、忠实，通顺地翻译原文，保持原意和语气，不添加原文没有的内容"
 
 // Global style prompt used by translation requests; default style appends nothing.
 internal fun loadStylePrompt(vault:LocalVault):String {
-    val style=runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_STYLE_KEY)}.getOrNull()
+    val style=runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_STYLE_KEY)}.getOrNull().orEmpty()
+    translationPresetPrompt(style)?.let{return it}
     if(style!=TRANSLATION_STYLE_CUSTOM)return ""
     val saved=runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_PROMPT_KEY)}.getOrNull()
     return saved?.trim()?.takeIf{it.isNotEmpty()} ?: DEFAULT_TRANSLATION_PROMPT
@@ -105,6 +123,7 @@ internal fun loadStylePrompt(vault:LocalVault):String {
 internal fun loadCurrentSelection(vault:LocalVault):Pair<Engine,String>? {
     val engines=Engine.all(vault)
     if(engines.isEmpty())return null
+    val thinking=loadThinking(vault)
     val saved=runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_MODEL_KEY)}.getOrNull()
     if(!saved.isNullOrBlank()){
         val sep=saved.indexOf('\u0000')
@@ -113,12 +132,12 @@ internal fun loadCurrentSelection(vault:LocalVault):Pair<Engine,String>? {
             val model=saved.substring(sep+1).trim()
             val engine=engines.firstOrNull{it.id==id}
             if(engine!=null && model.isNotEmpty() && model in engine.models)
-                return engine to model
+                return engine.withModel(model,thinking) to model
         }
     }
     val first=engines.first()
     val model=first.model.takeIf{it.isNotBlank() && it in first.models} ?: first.models.firstOrNull().orEmpty()
-    return first to model
+    return first.withModel(model,thinking) to model
 }
 
 internal fun translationRef(engine:Engine,source:String,html:String?,language:String,stylePrompt:String=""):String {
