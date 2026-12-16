@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.70-predictive-list`（versionCode 90），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
-- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.70 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `4338e2d7e096082d9c73f70c578d6060c9c59138bbbe4d0644ee75a098b3b99e`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前源码版本：`0.6.71-back-067-full`（versionCode 91），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.71 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `b263e69c9631ff644742f8ea7f4a6f180420cc1db5a68dac5cd5419f57dfa1f6`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -44,6 +44,9 @@ bash check-mail.sh
 ## 已验证范围
 
 - `bash check-mail.sh` 离线回归通过。
+- v0.6.71 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
+- v0.6.71 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
+- v0.6.71 改动：外观页完整回退到 v0.6.67（返回手势分组：预测性返回手势开关，开启时显示「返回效果」菜单：跟手平移 / 系统默认），不再保留 v0.6.69 的界面切换动画效果拆分。
 - v0.6.70 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
 - v0.6.70 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
 - v0.6.70 改动：按要求将预测性返回行为回退到 v0.6.67——`rememberDecoratedNavEntries` 改回 `entries = stack.map{...}` 重载；外观页保留 v0.6.69 的「预测性返回手势」开关与「界面切换动画效果 AOSP/ChatGPT」分离。
