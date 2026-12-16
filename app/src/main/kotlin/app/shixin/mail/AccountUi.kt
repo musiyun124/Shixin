@@ -144,23 +144,7 @@ private enum class MailboxAction { Update, Remove }
     }
     MailForm(title = if (target.isNew) "输入邮箱地址" else null) {
         if (target.isNew) {
-            val at = address.indexOf('@')
-            Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp)) {
-                Row(Modifier.fillMaxWidth().background(colors.card, shape).border(1.dp, colors.outlineVariant, shape)
-                    .padding(horizontal = 14.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
-                        if (address.isEmpty()) T("输入邮箱地址", 17, c = palette.summary)
-                        BasicTextField(value = address, onValueChange = { address = it; code = "" }, enabled = !busy,
-                            singleLine = true, textStyle = TextStyle(fontSize = 17.sp, color = colors.onSurface),
-                            cursorBrush = SolidColor(colors.accentOnSurface), modifier = Modifier.fillMaxWidth())
-                    }
-                    if (address.isNotEmpty()) {
-                        Box(Modifier.size(36.dp).clickable(enabled = !busy) { address = ""; code = "" }, contentAlignment = Alignment.Center) {
-                            T("×", 20, c = palette.summary)
-                        }
-                    }
-                }
-            }
+            Field("邮箱地址", address, !busy, keyboard = KeyboardType.Email) { address = it; code = "" }
             if (suggestions.isNotEmpty()) {
                 MailForm {
                     suggestions.take(48).forEachIndexed { index, suffix ->
@@ -168,10 +152,9 @@ private enum class MailboxAction { Update, Remove }
                         Item(enabled = !busy, onClick = {
                             val prefix = address.substringBefore('@').trim()
                             address = if (prefix.isEmpty()) "" else "$prefix@$suffix"
-                        }, summary = {
-                            Text(text = address.substringBefore('@') + "@" + suffix, kind = CouiTextKind.ItemSummary, color = palette.summary, maxLines = 1)
                         }) {
-                            Text(text = "@" + suffix, kind = CouiTextKind.ItemTitle, color = palette.title)
+                            val preview = address.substringBefore('@').trim() + "@" + suffix
+                            Text(text = preview, kind = CouiTextKind.ItemTitle, color = palette.title, maxLines = 1)
                         }
                     }
                 }

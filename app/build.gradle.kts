@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 92
-  versionName = "0.6.72-back-labels"
+  versionCode = 93
+  versionName = "0.6.73-add-email-ui"
  }
  buildFeatures { compose = true }
  packaging {

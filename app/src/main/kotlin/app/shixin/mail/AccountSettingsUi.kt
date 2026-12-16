@@ -174,7 +174,7 @@ import com.itos.coui.theme.CouiTheme
             }
             Divider()
             Item(enabled=!busy,onClick={ if(!busy)advanced=!advanced }){
-                Text(text=if(advanced) "收起高级配置" else "高级配置",kind=CouiTextKind.ItemTitle,color=colors.accentOnSurface)
+                T(if(advanced) "收起配置" else "高级配置",15,c=colors.accentOnSurface)
             }
         }
         if(advanced){
