@@ -18,6 +18,18 @@ public final class GoogleAndroidSmoke {
         verify("1".equals(uri.getQueryParameter("dj")));
         verify("t".equals(uri.getQueryParameter("dt")));
         verify("UTF-8".equals(uri.getQueryParameter("ie")));
+        Uri fallback = GoogleTranslateKt.googleFallbackRequestUri(text);
+        verify("https".equals(fallback.getScheme()));
+        verify("clients5.google.com".equals(fallback.getHost()));
+        verify("/translate_a/t".equals(fallback.getPath()));
+        verify(text.equals(fallback.getQueryParameter("q")));
+        verify("dict-chrome-ex".equals(fallback.getQueryParameter("client")));
+        verify("auto".equals(fallback.getQueryParameter("sl")));
+        verify("zh-CN".equals(fallback.getQueryParameter("tl")));
+        verify("备用译文".equals(GoogleTranslateKt.parseGoogleFallback("[[\"备用译文\",\"en\"]]")));
+        boolean fallbackMalformed = false;
+        try { GoogleTranslateKt.parseGoogleFallback("{}"); } catch (Exception expected) { fallbackMalformed = expected instanceof GoogleTranslationException; }
+        verify(fallbackMalformed);
         boolean malformed = false;
         try { GoogleTranslateKt.parseGoogleTranslation("{}"); } catch (Exception expected) { malformed = expected instanceof GoogleTranslationException; }
         verify(malformed);

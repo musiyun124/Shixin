@@ -16,7 +16,7 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.79-google-inline-progress`（versionCode 99），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 当前源码版本：`0.6.80-google-toast-fallback`（versionCode 100），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
 - 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.79 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
 - 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `fd5d261e1933123e29a1c7eae29ea0919469bdee58753f3a0f674ad3fcfa8b7e`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
@@ -309,3 +309,14 @@ git push origin main
 - GoogleTranslationUi：去掉「翻译期间隐藏原文」的行为，仅展示主题译文（有变化时）、正文译文、进度、部分译文提示、错误与取消/重试/查看原文按钮；空译文不渲染「正文译文」标题。
 - 排查「没翻译成功」：GoogleTranslate 增加脱敏日志（仅异常类名/HTTP 状态/分块数，不含原文与 URL），并在缓存写入失败时记录；修复点：解析异常统一归为 MALFORMED 并提示重试，避免静默。
 - 验证：check-mail 全部离线测试通过；Release 构建、Lint Vital、v3 签名、zipalign、ZIP 完整性、badging versionCode 99 通过；ART 10 项（含 GoogleAndroidSmoke）通过；APK 已同步 Download。
+
+
+
+## v0.6.80 Google 翻译失败改 Toast + 备用端点
+
+- 用户反馈截图只显示「当前为部分译文」与大量【尚未翻译】占位；实测手机网络访问主端点 `translate.googleapis.com/translate_a/single?client=gtx` 返回 HTTP 429（Google 限流页），导致第一块即失败。
+- GoogleTranslationUi：移除邮件内全部提示文字（标题说明、进度、部分译文提示、失败说明、已暂停说明、主题译文/正文译文标题）；翻译区只渲染已完成的译文与取消/重试/查看原文按钮；失败/异常通过 Toast 提示具体原因。
+- GoogleTranslate：`googleResult` 不再插入【尚未翻译】…【原文结束】占位，未译块留空；新增 Google 直接备用端点 `clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=zh-CN&q=…`（`googleFallbackRequestUri` / `googleFallbackHttpRequest` / `parseGoogleFallback`），`googleTranslateRequest` 在主端点 429/非 2xx/网络异常时自动尝试备用端点，成功解析 `[["译文","lang"]]`。仍是 Google 直连，不引入代理、中转或付费服务。
+- 测试：check-mail 全部通过（新增备用解析/备用响应断言、去掉占位断言）；JsonAdapter 补齐测试用 JSONArray(String)/opt/optString 重载；GoogleAndroidSmoke 增加备用端点 URI 与解析断言。
+- 验证：Release 构建、v3 签名证书、zipalign、ZIP 完整性、badging versionCode 100 通过；ART 10 项（含 GoogleAndroidSmoke）全部通过；APK 已同步 Download。Linux 实测备用端点返回 HTTP 200（hello → 你好）。
+- 未验证：真机点击翻译后的完整 UI/Toast 交互、长邮件多分块限流表现、备用端点长期可用性。

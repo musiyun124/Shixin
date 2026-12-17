@@ -1,9 +1,11 @@
 package app.shixin.mail
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.*
 
@@ -27,6 +29,7 @@ internal fun readReaderTranslationEngine(vault: LocalVault): String =
     vault: LocalVault, cache: Cache, account: Account, mail: Letter, size: Int,
     active: Boolean, onOriginal: () -> Unit
 ) {
+    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var consent by remember { mutableStateOf<Boolean?>(null) }
     var requested by remember { mutableStateOf(true) }
@@ -46,8 +49,9 @@ internal fun readReaderTranslationEngine(vault: LocalVault): String =
         if (!active || !requested || consent != true) return@LaunchedEffect
         running = true
         localError = ""
+        var toastMessage: String? = null
         try {
-            withContext(Dispatchers.IO) {
+            val outcome = withContext(Dispatchers.IO) {
                 val generation = synchronized(GoogleCacheLock) { GoogleCacheLock.generation }
                 val plan = googleTextPlan(mail.title, mail.body.orEmpty(), mail.html)
                 ensureActive()
@@ -56,7 +60,7 @@ internal fun readReaderTranslationEngine(vault: LocalVault): String =
                     decodeGoogleResult(plan, vault.read(account.owner, LocalVault.TRANSLATION, ref))
                 }.getOrNull()
                 val context = currentCoroutineContext()
-                result = googleTranslate(plan, previous, onProgress = { progress ->
+                val finished = googleTranslate(plan, previous, onProgress = { progress ->
                     context.ensureActive()
                     result = progress
                     if (progress.completed > 0) {
@@ -68,37 +72,31 @@ internal fun readReaderTranslationEngine(vault: LocalVault): String =
                         if (!ok) android.util.Log.w("GoogleGTX", "cache write skipped for chunk")
                     }
                 })
-                if (result?.failure == GoogleFailure.MALFORMED) {
-                    android.util.Log.w("GoogleGTX", "malformed response, total chunks=" + (result?.total ?: 0))
-                }
+                finished
             }
+            if (outcome.failure == GoogleFailure.MALFORMED) {
+                android.util.Log.w("GoogleGTX", "malformed response, total chunks=" + outcome.total)
+            }
+            if (outcome.failure != null) toastMessage = outcome.failure.message
         } catch (e: CancellationException) { throw e }
-        catch (e: GoogleUnsafeHtmlException) { localError = e.message.orEmpty() }
-        catch (e: GoogleTranslationException) { localError = e.failure.message }
-        catch (_: Exception) { localError = "无法准备或保存译文，请检查本机存储后重试" }
+        catch (e: GoogleUnsafeHtmlException) { localError = e.message.orEmpty(); toastMessage = localError }
+        catch (e: GoogleTranslationException) { localError = e.failure.message; toastMessage = localError }
+        catch (_: Exception) { localError = "无法准备或保存译文，请检查本机存储后重试"; toastMessage = localError }
         finally { running = false }
+        if (toastMessage != null) {
+            Toast.makeText(context, toastMessage, Toast.LENGTH_LONG).show()
+        }
     }
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        T("Google 在线翻译 · 简体中文", 15, true)
-        T("译文仅供参考，可随时查看原文。链接、邮箱地址及可识别的代码保留原样。", 13, c = colors.onSurfaceVariant, lines = 5)
         val current = result
-        if (running) {
-            T("正在翻译… 已完成 ${current?.completed ?: 0}/${current?.total ?: 0} 块", 14, c = colors.onSurfaceVariant, lines = 3)
-        }
         if (current != null) {
-            if (!current.complete) T("当前为部分译文；【尚未翻译】标记内保留原文，未冒充全文完成。", 14, c = colors.onSurfaceVariant, lines = 5)
             if (current.subject.isNotBlank() && current.subject != mail.title) {
-                T("主题译文", 14, true)
                 SelectionContainer { T(current.subject, 22, true, lines = Int.MAX_VALUE) }
             }
             if (current.body.isNotBlank()) {
-                T("正文译文", 14, true)
                 SelectionContainer { T(current.body, size, lines = Int.MAX_VALUE) }
             }
-            current.failure?.let { T(it.message, 14, c = colors.onSurfaceVariant, lines = 5) }
         }
-        if (localError.isNotEmpty()) T(localError, 14, c = colors.onSurfaceVariant, lines = 5)
-        if (!requested) T("翻译已暂停，成功分块已保留。继续翻译需要再次点击。", 14, c = colors.onSurfaceVariant, lines = 4)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (running) Action("取消", true) { requested = false }
             else if (active && (result?.complete != true)) Action(if (result?.failure != null || localError.isNotEmpty()) "重试" else "继续翻译", consent != null) {

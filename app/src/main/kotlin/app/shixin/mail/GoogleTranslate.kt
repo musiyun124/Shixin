@@ -30,7 +30,7 @@ internal enum class GoogleFailure(val message: String) {
     EMPTY("Google 翻译未返回译文，请重试")
 }
 internal class GoogleTranslationException(val failure: GoogleFailure) : Exception(failure.message)
-internal data class GoogleHttpResponse(val status: Int, val body: String = "", val retryAfter: String? = null)
+internal data class GoogleHttpResponse(val status: Int, val body: String = "", val retryAfter: String? = null, val fallback: Boolean = false)
 
 /** Only successful chunks are stored. The signature prevents cross-document reuse. */
 internal data class GoogleResult(
@@ -64,7 +64,6 @@ private fun googleResult(plan: GooglePlan, chunks: Map<Int, String>, failure: Go
             else {
                 val text = chunks[index++]
                 if (text != null) append(text)
-                else append("【尚未翻译】").append(piece.text).append("【原文结束】")
             }
         }
     }
@@ -100,6 +99,12 @@ internal fun googleRequestUri(text: String): Uri = Uri.Builder()
     .appendQueryParameter("dt", "t").appendQueryParameter("ie", "UTF-8")
     .appendQueryParameter("q", text).build()
 
+/** Direct Google fallback endpoint used only when the primary endpoint is throttled. */
+internal fun googleFallbackRequestUri(text: String): Uri = Uri.Builder()
+    .scheme("https").authority("clients5.google.com").path("/translate_a/t")
+    .appendQueryParameter("client", "dict-chrome-ex").appendQueryParameter("sl", "auto")
+    .appendQueryParameter("tl", "zh-CN").appendQueryParameter("q", text).build()
+
 internal fun parseGoogleTranslation(raw: String): String {
     if (raw.length > 262144) { android.util.Log.w("GoogleGTX", "response too large"); throw GoogleTranslationException(GoogleFailure.MALFORMED) }
     try {
@@ -124,11 +129,65 @@ internal fun parseGoogleTranslation(raw: String): String {
     }
 }
 
+/** Fallback endpoint returns rows like [["译文","en"]]; keep only translated text. */
+internal fun parseGoogleFallback(raw: String): String {
+    if (raw.length > 262144) { android.util.Log.w("GoogleGTX", "fallback response too large"); throw GoogleTranslationException(GoogleFailure.MALFORMED) }
+    try {
+        val root = JSONArray(raw)
+        val translated = buildString {
+            for (i in 0 until root.length()) {
+                when (val row = root.opt(i)) {
+                    is JSONArray -> {
+                        val text = row.optString(0, "")
+                        if (text.isNotEmpty()) append(text)
+                    }
+                    is JSONObject -> {
+                        val text = row.optString("trans", "")
+                        if (text.isNotEmpty()) append(text)
+                    }
+                    is String -> if (row.isNotEmpty()) append(row)
+                }
+            }
+        }
+        if (translated.isBlank()) throw GoogleTranslationException(GoogleFailure.EMPTY)
+        return translated
+    } catch (e: GoogleTranslationException) { throw e }
+    catch (e: Exception) {
+        android.util.Log.w("GoogleGTX", "fallback parse failed: " + e.javaClass.simpleName)
+        throw GoogleTranslationException(GoogleFailure.MALFORMED)
+    }
+}
+
 /** No logging: the URI contains private mail text. Never attach it to public errors. */
-internal suspend fun googleHttpRequest(text: String): GoogleHttpResponse = withContext(Dispatchers.IO) {
-    currentCoroutineContext().ensureActive()
+internal suspend fun googleHttpRequest(text: String): GoogleHttpResponse {
     require(googleEncodedLength(text) <= 1800)
-    val uri = googleRequestUri(text)
+    return googleGet(googleRequestUri(text), fallback = false)
+}
+
+internal suspend fun googleFallbackHttpRequest(text: String): GoogleHttpResponse {
+    require(googleEncodedLength(text) <= 1800)
+    return googleGet(googleFallbackRequestUri(text), fallback = true)
+}
+
+/** Primary endpoint first; when it is throttled/unavailable try Google's other direct endpoint. */
+internal suspend fun googleTranslateRequest(text: String): GoogleHttpResponse {
+    val primary = try { googleHttpRequest(text) }
+    catch (e: CancellationException) { throw e }
+    catch (_: GoogleTranslationException) { null }
+    if (primary != null && primary.status in 200..299) return primary
+    val fallback = try { googleFallbackHttpRequest(text) }
+    catch (e: CancellationException) { throw e }
+    catch (e: GoogleTranslationException) { if (primary == null) throw e else return primary }
+    if (fallback.status in 200..299) return fallback
+    return when {
+        primary?.status == 429 -> primary
+        fallback.status == 429 -> fallback
+        else -> primary ?: fallback
+    }
+}
+
+private suspend fun googleGet(uri: Uri, fallback: Boolean): GoogleHttpResponse = withContext(Dispatchers.IO) {
+    currentCoroutineContext().ensureActive()
     require(uri.toString().length <= 2200) // internal conservative complete-URL budget, not an API limit
     val connection = URL(uri.toString()).openConnection() as HttpsURLConnection
     connection.requestMethod = "GET"
@@ -155,8 +214,8 @@ internal suspend fun googleHttpRequest(text: String): GoogleHttpResponse = withC
                     }
                     out.toString("UTF-8")
                 } else "" // Do not expose or persist service error bodies.
-                if (status !in 200..299) android.util.Log.w("GoogleGTX", "http status " + status)
-                if (continuation.isActive) continuation.resume(GoogleHttpResponse(status, body, retry))
+                if (status !in 200..299) android.util.Log.w("GoogleGTX", (if (fallback) "fallback" else "primary") + " http status " + status)
+                if (continuation.isActive) continuation.resume(GoogleHttpResponse(status, body, retry, fallback))
             }
         } catch (e: Exception) {
             if (continuation.isActive) continuation.resumeWithException(when (e) {
@@ -180,7 +239,7 @@ internal fun googleRetryAfterMillis(value: String?, nowMillis: Long = System.cur
 internal suspend fun googleTranslate(
     plan: GooglePlan,
     previous: GoogleResult? = null,
-    transport: suspend (String) -> GoogleHttpResponse = ::googleHttpRequest,
+    transport: suspend (String) -> GoogleHttpResponse = ::googleTranslateRequest,
     sleeper: suspend (Long) -> Unit = { delay(it) },
     onProgress: (GoogleResult) -> Unit = {}
 ): GoogleResult {
@@ -199,7 +258,7 @@ internal suspend fun googleTranslate(
                 val response = transport(piece.text)
                 when {
                     response.status in 200..299 -> {
-                        saved[index] = parseGoogleTranslation(response.body)
+                        saved[index] = if (response.fallback) parseGoogleFallback(response.body) else parseGoogleTranslation(response.body)
                         failure = null
                     }
                     response.status == 429 -> {

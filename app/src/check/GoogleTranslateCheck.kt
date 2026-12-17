@@ -25,6 +25,8 @@ fun main() = runBlocking {
     check(requests == listOf("Hello", "First paragraph", "Second paragraph"))
     check(progress == listOf(0, 1, 2, 3))
     check(parseGoogleTranslation("""{"sentences":[{"trans":"你"},{"trans":""},{"trans":"好"}]}""") == "你好")
+    check(parseGoogleFallback("""[["你好","en"]]""") == "你好")
+    check(parseGoogleFallback("""[["我们的条款和隐私政策的更新\n我们写信是为了让您了解这些变化。","en"]]""") == "我们的条款和隐私政策的更新\n我们写信是为了让您了解这些变化。")
 
     val decoded = decodeGoogleResult(plan, result.encode())!!
     var cacheCalls = 0
@@ -42,7 +44,8 @@ fun main() = runBlocking {
         if (calls == 1) response("你好") else GoogleHttpResponse(503)
     }, sleeper = { waits += it })
     check(!partial.complete && partial.completed == 1 && partial.failure == GoogleFailure.HTTP)
-    check(partial.subject == "你好" && partial.body.contains("【尚未翻译】First paragraph"))
+    check(partial.subject == "你好" && partial.body == "\n\n https://example.org a@example.org `code()`")
+    check(!partial.body.contains("【尚未翻译】"))
     check(calls == 4 && waits == listOf(500L, 1000L))
     val retryRequests = mutableListOf<String>()
     val retried = googleTranslate(plan, partial, transport = { retryRequests += it; response("恢复") })
@@ -63,6 +66,10 @@ fun main() = runBlocking {
     fails(GoogleFailure.MALFORMED) { GoogleHttpResponse(200, "x".repeat(262145)) }
     fails(GoogleFailure.HTTP) { GoogleHttpResponse(403) }
     fails(GoogleFailure.HTTP) { GoogleHttpResponse(302) }
+    fails(GoogleFailure.MALFORMED) { GoogleHttpResponse(200, "not-json", fallback = true) }
+    fails(GoogleFailure.EMPTY) { GoogleHttpResponse(200, "[]", fallback = true) }
+    val fallbackOk = googleTranslate(single, transport = { GoogleHttpResponse(200, """[["备用译文","en"]]""", fallback = true) }, sleeper = {})
+    check(fallbackOk.complete && fallbackOk.subject == "备用译文")
 
     calls = 0
     waits.clear()
