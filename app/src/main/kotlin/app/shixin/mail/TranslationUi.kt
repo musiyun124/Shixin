@@ -55,7 +55,7 @@ import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import kotlinx.coroutines.*
 private data class TranslationSettingsState(
-    val configs:List<Engine>,val selection:Pair<Engine,String>?,val style:String,val prompt:String
+    val configs:List<Engine>,val selection:Pair<Engine,String>?,val style:String,val prompt:String,val readerEngine:String
 )
 private fun readTranslationStyle(vault:LocalVault):String =
     runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_STYLE_KEY)}.getOrNull()
@@ -64,12 +64,13 @@ private fun readTranslationPrompt(vault:LocalVault):String =
     runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_PROMPT_KEY)}.getOrNull()
         ?.trim()?.takeIf{it.isNotEmpty()} ?: DEFAULT_TRANSLATION_PROMPT
 private fun readTranslationSettings(vault:LocalVault)=TranslationSettingsState(
-    Engine.all(vault),loadCurrentSelection(vault),readTranslationStyle(vault),readTranslationPrompt(vault)
+    Engine.all(vault),loadCurrentSelection(vault),readTranslationStyle(vault),readTranslationPrompt(vault),readReaderTranslationEngine(vault)
 )
 private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper their secrets to the night, I found a little piece of forever. Perhaps some dreams are never meant to fade, and some beautiful moments are meant to live in our hearts, like stardust drifting through eternity."
 
 @Composable internal fun TranslationSettings(vault:LocalVault, onOpenProvider:(Engine?)->Unit){
     val scope=rememberCoroutineScope()
+    var readerEngine by remember { mutableStateOf<String?>(null) }
     var configs by remember { mutableStateOf(emptyList<Engine>()) }
     var selection by remember { mutableStateOf<Pair<Engine,String>?>(null) }
     var style by remember { mutableStateOf(TRANSLATION_STYLE_DEFAULT) }
@@ -87,7 +88,7 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
     var previewLanguage by remember { mutableStateOf("简体中文") }
     fun apply(state:TranslationSettingsState){
         if(promptDraft.isBlank() || promptDraft==prompt) promptDraft=state.prompt
-        configs=state.configs;selection=state.selection;style=state.style;prompt=state.prompt
+        configs=state.configs;selection=state.selection;style=state.style;prompt=state.prompt;readerEngine=state.readerEngine
     }
     fun currentStylePrompt():String = when(style){
         TRANSLATION_STYLE_DEFAULT -> ""
@@ -100,6 +101,7 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
         scope.launch {
             try {apply(withContext(Dispatchers.IO){action();readTranslationSettings(vault)})
                 thinking=withContext(Dispatchers.IO){loadThinking(vault)}}
+            catch(e:CancellationException){throw e}
             catch(e:Exception){error="操作失败，请检查配置或本机存储"}
             finally {busy=false}
         }
@@ -145,6 +147,17 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
     val modelLabels=modelOptions.map{(e,m)->"$m · ${e.name}"}
     val selectedIndex=selection?.let{sel->modelOptions.indexOfFirst{it.first.id==sel.first.id && it.second==sel.second}}.let{it?.takeIf{i->i>=0} ?: -1}
     val currentLabel=selection?.second ?: "未选择"
+    com.itos.coui.layout.Group(title="阅读页翻译") {
+        AnchorMenuRow("翻译引擎",listOf("Google 在线翻译","AI 模型"),
+            if(readerEngine=="ai")1 else 0,!busy && readerEngine!=null){ idx->
+            update{vault.write("app",LocalVault.SETTINGS,READER_TRANSLATION_ENGINE_KEY,if(idx==1)"ai" else "google")}
+        }
+        if(readerEngine=="google") {
+            T("免 Key，直接由手机请求 Google，目标为简体中文。使用非正式 GTX 端点，不属于 Google Cloud Translation；可用性和限流可能变化。首次翻译前需同意发送选中的邮件内容。",13,
+                c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=16.dp,vertical=10.dp),lines=10)
+        }
+    }
+    if(readerEngine=="ai") {
     com.itos.coui.layout.Group(title="供应商") {
         configs.forEach { e->
             key(e.id){
@@ -231,6 +244,7 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
             }
         }
     }
+    } // AI provider/model/style/preview settings remain unchanged.
     if(error.isNotBlank()) T(error,14,m=Modifier.padding(horizontal=32.dp,vertical=8.dp),lines=4)
     com.itos.coui.layout.Group {
         com.itos.coui.layout.Item(enabled=!busy,onClick={clear=true}) {

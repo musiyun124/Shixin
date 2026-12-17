@@ -80,5 +80,8 @@ internal class LocalVault private constructor(ctx:Context) : SQLiteOpenHelper(ct
     }
     fun removeKind(owner: String, kind: String) = writableDatabase.delete("local_data", "owner=? AND kind=?", arrayOf(owner, kind))
     fun removeAccount(owner:String) = writableDatabase.delete("local_data","owner=?",arrayOf(owner))
-    fun clearTranslations() = writableDatabase.delete("local_data","kind=?",arrayOf(TRANSLATION))
+    fun clearTranslations() = synchronized(GoogleCacheLock) {
+        GoogleCacheLock.generation++
+        writableDatabase.delete("local_data","kind=?",arrayOf(TRANSLATION))
+    }
 }

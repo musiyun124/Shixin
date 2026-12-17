@@ -1,0 +1,101 @@
+package app.shixin.mail
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
+import java.net.ConnectException
+import java.net.SocketTimeoutException
+
+/** Offline synthetic fixtures only. No real mail, credentials or external requests. */
+fun main() = runBlocking {
+    fun response(text: String) = GoogleHttpResponse(200, JSONObjectFixture(text))
+    val plan = GooglePlan(listOf(GooglePiece("Hello", true)), listOf(GooglePiece("First paragraph", true), GooglePiece("\n\n", false), GooglePiece("Second paragraph", true), GooglePiece(" https://example.org a@example.org `code()`", false)))
+    val requests = mutableListOf<String>()
+    val progress = mutableListOf<Int>()
+    val result = googleTranslate(plan, transport = { text ->
+        requests += text
+        response(when (text) { "Hello" -> "你好"; "First paragraph" -> "第一段"; else -> "第二段" })
+    }, onProgress = { progress += it.completed })
+    check(result.complete && result.completed == 3 && result.total == 3)
+    check(result.subject == "你好")
+    check(result.body == "第一段\n\n第二段 https://example.org a@example.org `code()`")
+    check(requests == listOf("Hello", "First paragraph", "Second paragraph"))
+    check(progress == listOf(0, 1, 2, 3))
+    check(parseGoogleTranslation("""{"sentences":[{"trans":"你"},{"trans":""},{"trans":"好"}]}""") == "你好")
+
+    val decoded = decodeGoogleResult(plan, result.encode())!!
+    var cacheCalls = 0
+    check(googleTranslate(plan, decoded, transport = { cacheCalls++; error("Cache must not request") }).complete)
+    check(cacheCalls == 0)
+    val changed = plan.copy(body = listOf(GooglePiece("Changed", true)))
+    check(decodeGoogleResult(changed, result.encode()) == null)
+    check(decodeGoogleResult(plan, "not json") == null)
+    check(decodeGoogleResult(plan, """{"signature":"${result.signature}","chunks":[{"index":900,"text":"bad"}]}""") == null)
+
+    var calls = 0
+    val waits = mutableListOf<Long>()
+    val partial = googleTranslate(plan, transport = {
+        calls++
+        if (calls == 1) response("你好") else GoogleHttpResponse(503)
+    }, sleeper = { waits += it })
+    check(!partial.complete && partial.completed == 1 && partial.failure == GoogleFailure.HTTP)
+    check(partial.subject == "你好" && partial.body.contains("【尚未翻译】First paragraph"))
+    check(calls == 4 && waits == listOf(500L, 1000L))
+    val retryRequests = mutableListOf<String>()
+    val retried = googleTranslate(plan, partial, transport = { retryRequests += it; response("恢复") })
+    check(retried.complete && retried.subject == "你好")
+    check(retryRequests == listOf("First paragraph", "Second paragraph"))
+
+    val single = GooglePlan(listOf(GooglePiece("Only test text", true)), emptyList())
+    suspend fun fails(expected: GoogleFailure, transport: suspend (String) -> GoogleHttpResponse) {
+        val failed = googleTranslate(single, transport = transport, sleeper = {})
+        check(failed.failure == expected && failed.completed == 0 && !failed.complete)
+    }
+    fails(GoogleFailure.NETWORK) { throw ConnectException("must not leak private URL") }
+    fails(GoogleFailure.TIMEOUT) { throw SocketTimeoutException("must not leak body") }
+    fails(GoogleFailure.MALFORMED) { GoogleHttpResponse(200, "not-json") }
+    fails(GoogleFailure.MALFORMED) { GoogleHttpResponse(200, "{}") }
+    fails(GoogleFailure.EMPTY) { GoogleHttpResponse(200, """{"sentences":[]}""") }
+    fails(GoogleFailure.EMPTY) { GoogleHttpResponse(200, """{"sentences":[{"trans":""}]}""") }
+    fails(GoogleFailure.MALFORMED) { GoogleHttpResponse(200, "x".repeat(262145)) }
+    fails(GoogleFailure.HTTP) { GoogleHttpResponse(403) }
+    fails(GoogleFailure.HTTP) { GoogleHttpResponse(302) }
+
+    calls = 0
+    waits.clear()
+    val limited = googleTranslate(single, transport = { calls++; GoogleHttpResponse(429, retryAfter = "120") }, sleeper = { waits += it })
+    check(limited.failure == GoogleFailure.RATE && calls == 1 && waits.isEmpty())
+    calls = 0
+    val shortLimit = googleTranslate(single, transport = { calls++; GoogleHttpResponse(429, retryAfter = "2") }, sleeper = { waits += it })
+    check(shortLimit.failure == GoogleFailure.RATE && calls == 3 && waits == listOf(2000L, 2000L))
+    check(googleRetryAfterMillis("Thu, 01 Jan 1970 00:00:05 GMT", 1000) == 4000L)
+    check(googleRetryAfterMillis("-1") == null)
+    check(googleRetryAfterMillis("oops") == null)
+
+    // An active request and retry backoff both propagate cancellation, no final success.
+    val started = CompletableDeferred<Unit>()
+    val blocked = async {
+        googleTranslate(single, transport = { started.complete(Unit); delay(60000); response("No") })
+    }
+    started.await()
+    blocked.cancelAndJoin()
+    check(blocked.isCancelled)
+    var cancellationEscaped = false
+    try { googleTranslate(single, transport = { throw CancellationException("Cancelled") }) }
+    catch (_: CancellationException) { cancellationEscaped = true }
+    check(cancellationEscaped)
+    val waiting = CompletableDeferred<Unit>()
+    val backoff = async {
+        googleTranslate(single, transport = { GoogleHttpResponse(503) }, sleeper = { waiting.complete(Unit); delay(60000) })
+    }
+    waiting.await()
+    backoff.cancelAndJoin()
+    check(backoff.isCancelled)
+    check(GoogleFailure.entries.none { it.message.contains("http") || it.message.contains("Only test") })
+    println("Google GTX: ordered title/body, partial resume/cache signature, failures/retries/Retry-After and cancellation passed")
+}
+
+private fun JSONObjectFixture(text: String): String = org.json.JSONObject().put("sentences", org.json.JSONArray().put(org.json.JSONObject().put("trans", text))).toString()

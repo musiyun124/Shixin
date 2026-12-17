@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.76-order-provider-fixes`（versionCode 96），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
-- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.76 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `1c817b6f13617697b97d6ca5fc5c2510a8225d006f0f86165a9f839a58290e08`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前源码版本：`0.6.77-google-translate`（versionCode 97），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.77 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `f7e465215066c250553587697e20abaef63622a2043905caab9f80de1d6a0120`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -283,3 +283,12 @@ git push origin main
 - 切换供应商预设同步基础URL和模型列表URL已展开编辑草稿。
 - 离线check-mail、Release构建/lintVital、v3签名证书、zipalign、ZIP完整性、非debuggable、9项ART测试均通过。新增模型替换/失效选择和排序身份测试。
 - 未自动安装，未使用真实Key请求，未完成真机UI拖拽/展开交互验证，不宣称已测手感。跨屏边缘自动滚动暂未实现，可分次拖动。
+
+
+## v0.6.77 Google 在线翻译
+
+- 新增 GoogleTextPlan.kt、GoogleTranslate.kt、GoogleCacheKey.kt、GoogleCache.kt、GoogleTranslationUi.kt；修改 MainActivity/TranslationUi/LocalVault/Cache/MailBody/版本、check-mail 及测试。
+- 默认引擎 Google，可在邮件翻译设置切回 AI。固定 zh-CN；首次同意后才上传，请求仅由用户点击且当前阅读页可见时触发。仅当前可见页、非滚动、栈顶 reader 才可继续，开始翻页/离开/覆盖取消并退出翻译模式；重建后不自动续传。安全纯文本主题和正文分开展示；部分结果保留并标记。
+- GTX 通过 Android Uri.Builder 编码 HTTPS 请求，无 Key、不跟随重定向、无代理、正常 TLS；独立 HttpsURLConnection IO + 取消断连。串行、有限重试指数退避、429 Retry-After，固定中文分型错误不泄露 URL/原文。正文计划保守编码预算分块，URL/邮箱/代码 literal 不上传，HTML jsoup 离线提取；隐藏 CSS 不确定时拒绝整封翻译。移除 MailBody 64K 静默截断。
+- LocalVault.TRANSLATION 加密缓存，账户/邮件/内容隔离，邮件删除和账户清理及清除缓存 generation 防回写。未引入 HTTP 正文日志或外部中转。
+- 已验证：check-mail 全部离线测试（GoogleTextPlan/GoogleTranslate/GoogleCacheKey），Release 构建/Lint、v3签名证书、zipalign/ZIP/badging/version 97；ART 旧 9 项 + GoogleAndroidSmoke Uri编码与错误JSON检查通过；Linux 用无敏感短文本 Hello, world! 请求非正式 GTX 端点返回 HTTP200/你好世界！，未验证真实邮件网络、UI 快速滑动/旋转/断连与 SQLite/Keystore 缓存端到端。不是 Google 官方 Cloud API，无永久无限量保证。

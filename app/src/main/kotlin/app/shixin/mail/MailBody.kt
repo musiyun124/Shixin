@@ -28,7 +28,7 @@ private fun dangerousUrl(value:String):Boolean {
 // mail the way its author wrote it. Only dangerous elements, scripts, event handlers
 // and script URLs are removed; pictures are still handled by retainPictures.
 internal fun parseBody(raw:String,isHtml:Boolean,inline:(String)->String?={null}):MailBody{
- if(!isHtml)return MailBody(raw.trim().take(64000),"")
+ if(!isHtml)return MailBody(raw.trim(),"")
  if(raw.isBlank())return MailBody("",MAIL_HTML_VERSION)
  val doc=Jsoup.parse(raw);doc.outputSettings().prettyPrint(false)
  doc.select(unsafeTags).remove()
@@ -54,7 +54,7 @@ internal fun parseBody(raw:String,isHtml:Boolean,inline:(String)->String?={null}
  for(sheet in headStyles.asReversed())doc.body().prependChild(sheet)
  retainPictures(doc,inline)
  val plain=doc.body().clone().also{b->b.select("img[alt]").forEach{it.before(org.jsoup.nodes.TextNode(it.attr("alt").take(150)))}}
-   .wholeText().trim().take(64000)
+   .wholeText().trim()
  var html=doc.body().html()
  if(html.toByteArray().size>780000){
   doc.select("style").remove()

@@ -8,7 +8,7 @@ cp=$(find "$libs" -name 'kotlin-stdlib-[0-9]*.jar' | head -1):$(find "$root/com.
 mkdir -p output
 tmp=$(mktemp -d output/checkmail.XXXXXX)
 trap 'rm -f -- "$tmp"/{test.jar,libshixin.so,core.o,Models.kt,DraftParts.kt,LocalDraft.kt}; rmdir "$tmp"' EXIT
-cp="$cp:$libs/gson-2.13.1.jar"
+cp="$cp:$libs/gson-2.13.1.jar:$(find "$root/org.jetbrains.kotlinx/kotlinx-coroutines-core-jvm/1.9.0" -name "*.jar" | head -1):.tools/sdk/platforms/android-37.1/android.jar"
 # Use the production data classes, account hash, draft format and file chunk operations.
 # Android's ContentResolver, Keystore/SQLite and networking are deliberately not run here.
 {
@@ -33,6 +33,7 @@ sources=("$d/MailContacts.kt" app/src/check/ContactsCheck.kt "$d/MailTabs.kt" ap
          "$tmp/Models.kt" "$tmp/DraftParts.kt" "$tmp/LocalDraft.kt"
          app/src/check/{TestVault,JsonAdapter,FileFlowCheck,OutboxCheck,AttachmentCheck}.kt)
 if [[ -e app/src/check/TranslationCheck.kt ]]; then sources+=("$d/TextPlan.kt" app/src/check/TranslationCheck.kt); fi
+sources+=("$d/GoogleTextPlan.kt" "$d/GoogleTranslate.kt" "$d/GoogleCacheKey.kt" app/src/check/GoogleTextPlanCheck.kt app/src/check/GoogleTranslateCheck.kt app/src/check/GoogleCacheKeyCheck.kt)
 java -Xmx420m -cp "$libs/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -classpath "$cp" -d "$tmp/test.jar" "${sources[@]}"
 java -cp "$tmp/test.jar:$cp" app.shixin.mail.ContactsCheckKt
 java -cp "$tmp/test.jar:$cp" app.shixin.mail.MailTabsCheckKt
@@ -46,3 +47,7 @@ java -cp "$tmp/test.jar:$cp" app.shixin.mail.OutboxCheckKt
 java -Djava.library.path="$tmp" -cp "$tmp/test.jar:$cp" app.shixin.mail.AttachmentCheckKt
 java -Djava.library.path="$tmp" -cp "$tmp/test.jar:$cp" app.shixin.mail.FileFlowCheckKt
 if [[ -e app/src/check/TranslationCheck.kt ]]; then java -cp "$tmp/test.jar:$cp" app.shixin.mail.TranslationCheckKt; fi
+
+java -cp "$tmp/test.jar:$cp" app.shixin.mail.GoogleTextPlanCheckKt
+java -cp "$tmp/test.jar:$cp" app.shixin.mail.GoogleTranslateCheckKt
+java -cp "$tmp/test.jar:$cp" app.shixin.mail.GoogleCacheKeyCheckKt

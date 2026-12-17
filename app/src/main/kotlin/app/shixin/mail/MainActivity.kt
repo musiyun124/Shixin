@@ -723,6 +723,19 @@ class MainActivity: ComponentActivity(){
        else {
         val pagerState=rememberPagerState(initialPage=startIndex,pageCount={mailList.value.size})
         val translatingIds=remember{mutableStateListOf<Long>()}
+        var readerTranslationEngine by remember{mutableStateOf<String?>(null)}
+        LaunchedEffect(Unit){
+            readerTranslationEngine=withContext(Dispatchers.IO){
+                runCatching{readReaderTranslationEngine(vault)}.getOrNull()
+            }
+        }
+        // A previously opened pager page is not authorization to start a new request.
+        // Clear Google mode as soon as swiping/covering begins; a new explicit click
+        // restores successful cached chunks without silently resuming upload.
+        LaunchedEffect(pagerState.isScrollInProgress,stack.lastOrNull(),readerTranslationEngine){
+            if(readerTranslationEngine=="google" &&
+                (pagerState.isScrollInProgress || stack.lastOrNull()!="reader"))translatingIds.clear()
+        }
         var translationLanguage by remember{mutableStateOf("简体中文")}
         var languagePicker by remember{mutableStateOf(false)}
         LaunchedEffect(Unit){
@@ -757,11 +770,13 @@ class MainActivity: ComponentActivity(){
          com.itos.coui.layout.Scaffold(
           modifier=Modifier.nestedScroll(readerBarScroll),
           topBar={com.itos.coui.topappbar.TopAppBar(title={
-           if(translating)Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){
+           if(translating && readerTranslationEngine=="ai")Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){
             Row(Modifier.clip(RoundedCornerShape(18.dp)).clickable{languagePicker=true}.padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
              T(translationLanguage,15,true,lines=1)
              com.itos.coui.icon.Icon(Modifier.size(16.dp),detailChevron,contentDescription="切换翻译语言",tint=colors.onSurfaceVariant)
             }
+           } else if(translating && readerTranslationEngine=="google") {
+            T("Google · 简体中文",15,true,lines=1)
            }
           },
            colors=com.itos.coui.topappbar.CouiTopAppBarDefaults.colors(backgroundColor=Color.Transparent),
@@ -802,7 +817,16 @@ class MainActivity: ComponentActivity(){
              }else if(needsMailLayout(markup) && downloading){
               T("正在更新排版…",14,c=muted)
              }else if(pageTranslating){
-              ReaderTranslation(vault,pageAcc,mail.body,markup,size,translationLanguage)
+              when(readerTranslationEngine){
+               "google"->GoogleReaderTranslation(vault,stores.db(pageAcc.slot),pageAcc,mail,size,
+                   active=stack.lastOrNull()=="reader" && page==pagerState.currentPage && !pagerState.isScrollInProgress,
+                   onOriginal={translatingIds.remove(mail.identity)})
+               "ai"->ReaderTranslation(vault,pageAcc,mail.body,markup,size,translationLanguage)
+               else->{
+                T("正在读取翻译设置…",14,c=muted)
+                Action("查看原文",true){translatingIds.remove(mail.identity)}
+               }
+              }
              }else{
               if(!markup.isNullOrBlank())HtmlReader(markup,size,pageAcc.owner,vault){ }
               else androidx.compose.foundation.text.selection.SelectionContainer{T(mail.body,size,lines=Int.MAX_VALUE)}
@@ -812,7 +836,7 @@ class MainActivity: ComponentActivity(){
            }
           }
          }
-         MailChoices(languagePicker,"翻译语言",TRANSLATION_LANGUAGES,TRANSLATION_LANGUAGES.indexOf(translationLanguage),{languagePicker=false}){ idx->
+         MailChoices(languagePicker && readerTranslationEngine=="ai","翻译语言",TRANSLATION_LANGUAGES,TRANSLATION_LANGUAGES.indexOf(translationLanguage),{languagePicker=false}){ idx->
           val picked=TRANSLATION_LANGUAGES[idx]
           translationLanguage=picked;languagePicker=false
           scope.launch(Dispatchers.IO){runCatching{vault.write("app",LocalVault.SETTINGS,TRANSLATION_LANGUAGE_KEY,picked)}}
