@@ -65,6 +65,8 @@ class MainActivity: ComponentActivity(){
   }
   val stores=Accounts(applicationContext)
   val vault=LocalVault.get(applicationContext)
+  // Read local cache before the first frame so cold start never flashes the "no mailbox" empty state.
+  val initialAccounts=runCatching{stores.load()}.getOrNull()
   setContent { MailWindow {
    val a=colors.accentOnSurface;val muted=colors.onSurfaceVariant
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -77,7 +79,8 @@ class MainActivity: ComponentActivity(){
    val contactState=com.itos.coui.search.rememberCouiSearchBarState(contactSearching)
    val contactList=androidx.compose.foundation.lazy.rememberLazyListState()
    var open by remember{mutableLongStateOf(0L)}
-   var snapshot by remember { mutableStateOf(InboxSnapshot(emptyList())) }
+   var snapshot by remember { mutableStateOf(InboxSnapshot(initialAccounts ?: emptyList())) }
+   var ready by remember { mutableStateOf(initialAccounts != null) }
    val orderMutex = remember { Mutex() }
    val accounts = snapshot.accounts
    var selected by remember{mutableIntStateOf(-1)}
@@ -116,15 +119,19 @@ class MainActivity: ComponentActivity(){
          action() to InboxSnapshot(stores.load())
      }
      snapshot = result.second
+     ready = true
      note = result.first
      done(result.first)
     }catch(e:kotlinx.coroutines.CancellationException){throw e}
     catch(e:MoveProblem){note=e.hint}
     catch(e:NeedsConsent){note="Gmail 写入权限不足，请在「设置 → 我的邮箱」中重新授权"}
     catch(e:javax.mail.AuthenticationFailedException){note="登录失败，请在「设置 → 我的邮箱」中更新授权码"}
-    catch(e:Exception){note="操作失败，请检查网络、授权码或缓存后重试"}finally{busy=false}}
+    catch(e:Exception){note="操作失败，请检查网络、授权码或缓存后重试"}finally{busy=false;ready=true}}
    }
-   LaunchedEffect(Unit){busy=false;job("读取缓存…"){""}}
+   LaunchedEffect(Unit){
+    busy=false
+    if(initialAccounts!=null) ready=true else job("读取缓存…"){""}
+   }
    var loadingOlder by remember{mutableStateOf(false)}
    fun finishGoogle(token:String?){
     busy=false
@@ -542,7 +549,7 @@ class MainActivity: ComponentActivity(){
                         onAction={item,act->folderTray=null;requestFolderAction(listOf(item),act)},
                         openItem={item->feed.current=item;push("folder")}){editor=it;push("editor")}
                 }else{
-                if (groups.isEmpty()) item(key = "inbox-empty", contentType = "empty") {
+                if (groups.isEmpty() && ready) item(key = "inbox-empty", contentType = "empty") {
                     T(if (user.isEmpty()) "请到「设置 → 我的邮箱」添加邮箱。" else "暂无匹配的本地邮件",
                         15, c = muted, m = Modifier.padding(18.dp))
                 }

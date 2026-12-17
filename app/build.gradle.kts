@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 100
-  versionName = "0.6.80-google-toast-fallback"
+  versionCode = 101
+  versionName = "0.6.81-cold-start-inbox"
  }
  buildFeatures { compose = true }
  packaging {

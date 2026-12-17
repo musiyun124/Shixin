@@ -16,7 +16,7 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.80-google-toast-fallback`（versionCode 100），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 当前源码版本：`0.6.81-cold-start-inbox`（versionCode 101），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
 - 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.79 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
 - 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `fd5d261e1933123e29a1c7eae29ea0919469bdee58753f3a0f674ad3fcfa8b7e`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
@@ -320,3 +320,11 @@ git push origin main
 - 测试：check-mail 全部通过（新增备用解析/备用响应断言、去掉占位断言）；JsonAdapter 补齐测试用 JSONArray(String)/opt/optString 重载；GoogleAndroidSmoke 增加备用端点 URI 与解析断言。
 - 验证：Release 构建、v3 签名证书、zipalign、ZIP 完整性、badging versionCode 100 通过；ART 10 项（含 GoogleAndroidSmoke）全部通过；APK 已同步 Download。Linux 实测备用端点返回 HTTP 200（hello → 你好）。
 - 未验证：真机点击翻译后的完整 UI/Toast 交互、长邮件多分块限流表现、备用端点长期可用性。
+
+
+
+## v0.6.81 冷启动不再闪现空邮箱提示
+
+- 用户反馈完全退出应用后重新打开，会一瞬间闪过「收件箱 / 请到「设置 → 我的邮箱」添加邮箱。」再显示邮件。原因：首帧使用空 InboxSnapshot(emptyList())，账户与本地缓存在 LaunchedEffect 中异步读取，读取完成前被当成无账户渲染空状态。
+- MainActivity：在 setContent 前同步 runCatching{stores.load()} 读取本地缓存，首帧直接以真实账户/邮件初始化 snapshot；若首帧前读取失败则保持原有异步「读取缓存…」流程。新增 ready 状态，空状态提示仅在缓存读取完成后显示，job 完成/失败 finally 均置 ready=true，避免异步刷新时再次误闪。
+- 验证：check-mail 离线测试通过；Release 构建、v3 签名、zipalign、ZIP 完整性、badging versionCode 101 通过；ART 10 项冒烟通过；APK 已同步 Download。
