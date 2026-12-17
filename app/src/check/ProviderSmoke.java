@@ -54,6 +54,19 @@ public final class ProviderSmoke {
             check("简体中文".equals(TranslateKt.detectLanguage("你好，世界")));
             check("英语".equals(TranslateKt.detectLanguage("Please review the attached document and let me know your thoughts by Friday. 2026年12月14日 在应用程序中浏览")));
             check("简体中文".equals(TranslateKt.detectLanguage("请查收附件并回复，谢谢。")));
+            // Replacing a key's models must not resurrect the old default during encoding.
+            Pair<List<String>,String> replacement = TextPlanKt.replaceAiModels(Arrays.asList("new-only"), "old-model");
+            Engine refreshed = Engine.Companion.create("Changed key", "https://api.openai.com/v1", replacement.getSecond(),
+                "new-key", "openai", "chat", "", replacement.getFirst(), Collections.emptyList(), "changed-provider");
+            Engine decoded = Engine.Companion.decode(refreshed.getId(), new JSONObject(refreshed.encode()));
+            check(decoded.getModels().equals(Collections.singletonList("new-only")));
+            List<Engine> providers = Arrays.asList(e, decoded);
+            Pair<Engine,String> selected = TranslateKt.resolveCurrentSelection(providers, "changed-provider\u0000old-model", "high");
+            check(selected.getFirst().getId().equals("changed-provider") && selected.getSecond().equals("new-only"));
+            check(selected.getFirst().getThinking().equals("high"));
+            check(TranslateKt.resolveCurrentSelection(providers, "engine-1\u0000gpt-4o", "default").getSecond().equals("gpt-4o"));
+            check(TranslateKt.resolveCurrentSelection(providers, "removed-provider\u0000x", "default").getFirst().getId().equals("engine-1"));
+            check(TranslateKt.resolveCurrentSelection(Collections.emptyList(), null, "default") == null);
             System.out.println("ART: provider presets, protocols, multi-model config, encode/decode, legacy migration and cache fingerprint OK");
         } catch (Throwable t) { t.printStackTrace(System.out); System.exit(1); }
     }

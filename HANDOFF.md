@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.75-mailbox-names`（versionCode 95），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
-- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.75 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `3484debcfea9792504e66cc44d557877340bb97aa8da46c5983b020654e1dc50`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前源码版本：`0.6.76-order-provider-fixes`（versionCode 96），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.76 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `1c817b6f13617697b97d6ca5fc5c2510a8225d006f0f86165a9f839a58290e08`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -274,3 +274,12 @@ git push origin main
 ```
 
 发布 GitHub Release 前，先递增版本号并完成构建、签名、Lint、离线回归和必要的 Android ART 冒烟验证。不要提交 `.signing/`、`output/`、`.tools/`、`local.properties`、`app/src/main/jniLibs/`、APK 或真实邮箱数据。未经用户明确要求，不创建新标签、不发布 Release、不上传 APK。
+
+## v0.6.76 本次交付
+
+- 我的邮箱右侧手柄拖拽排序，独立 mailbox-order 偏好持久保存 slot:address 身份，不修改数据库槽位或邮件归属。收件箱菜单固定全部邮箱在首，随后用户顺序，选中项不再提到第二位；新增末尾、删除清理。支持无障碍上移/下移。
+- 稳定拖拽 State，排序写入 Mutex 串行化，Accounts.load/reorder 同步避免归一化写回竞态。
+- 获取模型成功完整覆盖旧列表，空/失败不替换；旧默认失效回退新首项；全局当前模型失效保持同供应商。
+- 切换供应商预设同步基础URL和模型列表URL已展开编辑草稿。
+- 离线check-mail、Release构建/lintVital、v3签名证书、zipalign、ZIP完整性、非debuggable、9项ART测试均通过。新增模型替换/失效选择和排序身份测试。
+- 未自动安装，未使用真实Key请求，未完成真机UI拖拽/展开交互验证，不宣称已测手感。跨屏边缘自动滚动暂未实现，可分次拖动。

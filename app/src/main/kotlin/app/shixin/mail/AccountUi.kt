@@ -1,5 +1,13 @@
 package app.shixin.mail
 
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -62,25 +70,99 @@ private enum class MailboxAction { Update, Remove }
 
 @Composable internal fun AccountList(
     accounts: List<Account>, selectedSlot: Int, enabled: Boolean,
-    onOpen: (Int) -> Unit, add: () -> Unit
+    onOpen: (Int) -> Unit, add: () -> Unit, onReorder: (List<Account>) -> Unit
 ) {
     val palette = CouiPageDefaults.themeColors()
-    if (accounts.isNotEmpty()) {
+    var ordered by remember { mutableStateOf(accounts) }
+    var dragging by remember { mutableStateOf<Int?>(null) }
+    var dragOffset by remember { mutableFloatStateOf(0f) }
+    LaunchedEffect(accounts) {
+        if (dragging == null) ordered = accounts
+        else ordered = orderedAccounts(accounts, ordered.map { it.orderKey })
+    }
+    val heights = remember { mutableMapOf<Int, Int>() }
+    val latestReorder by rememberUpdatedState(onReorder)
+    fun move(slot: Int, direction: Int): Boolean {
+        val current = ordered
+        val from = current.indexOfFirst { it.slot == slot }
+        val to = from + direction
+        if (!enabled || from < 0 || to !in current.indices) return false
+        ordered = current.toMutableList().apply { add(to, removeAt(from)) }
+        return true
+    }
+    fun finishDrag() {
+        dragging = null
+        dragOffset = 0f
+        latestReorder(ordered)
+    }
+    if (ordered.isNotEmpty()) {
         Group {
-            accounts.forEachIndexed { index, account ->
+            ordered.forEachIndexed { index, account ->
                 key(account.slot, account.address) {
+                    Column(Modifier.onSizeChanged { heights[account.slot] = it.height }
+                        .zIndex(if (dragging == account.slot) 1f else 0f)
+                        .graphicsLayer { translationY = if (dragging == account.slot) dragOffset else 0f }) {
                     if (index > 0) Divider()
                     val unread = remember(account.messages) { account.messages.count { it.unread } }
                     val last = remember(account.last) {
                         if (account.last > 0) "上次刷新 ${stamp(account.last)}" else "尚未刷新"
                     }
-                    Item(enabled = enabled, onClick = { if (enabled) onOpen(account.slot) },
+                    Item(enabled = enabled, onClick = { if (enabled && dragging == null) onOpen(account.slot) },
+                        trailing = {
+                            Box(Modifier.size(48.dp)
+                                .semantics {
+                                    contentDescription = "拖拽排序，${account.accountName.ifBlank { account.address }}"
+                                    customActions = buildList {
+                                        if (enabled && index > 0) add(CustomAccessibilityAction("上移") {
+                                            move(account.slot, -1).also { if (it) latestReorder(ordered) }
+                                        })
+                                        if (enabled && index < ordered.lastIndex) add(CustomAccessibilityAction("下移") {
+                                            move(account.slot, 1).also { if (it) latestReorder(ordered) }
+                                        })
+                                    }
+                                }
+                                .pointerInput(account.slot, enabled) {
+                                    if (enabled) detectDragGestures(
+                                        onDragStart = { dragging = account.slot; dragOffset = 0f },
+                                        onDragEnd = { finishDrag() },
+                                        onDragCancel = { finishDrag() }
+                                    ) { change, delta ->
+                                        change.consume()
+                                        dragOffset += delta.y
+                                        // Use actual row heights, including wrapping text and font scale.
+                                        while (true) {
+                                            val current = ordered
+                                            val from = current.indexOfFirst { it.slot == account.slot }
+                                            val direction = if (dragOffset > 0f) 1 else -1
+                                            val to = from + direction
+                                            if (from < 0 || to !in current.indices) break
+                                            val ownHeight = heights[account.slot]?.toFloat() ?: break
+                                            val neighborHeight = heights[current[to].slot]?.toFloat() ?: break
+                                            val distance = (ownHeight + neighborHeight) / 2f
+                                            if (kotlin.math.abs(dragOffset) < distance) break
+                                            if (!move(account.slot, direction)) break
+                                            dragOffset -= direction * neighborHeight
+                                            // Avoid oscillating back across the same midpoint.
+                                            if (dragOffset * direction < 0f) break
+                                        }
+                                    }
+                                }, contentAlignment = Alignment.Center) {
+                                Icon(Modifier.size(22.dp), imageVector = remember {
+                                    androidx.compose.ui.graphics.vector.ImageVector.Builder("ReorderMailbox", 24.dp, 24.dp, 24f, 24f).addPath(
+                                        pathData = androidx.compose.ui.graphics.vector.PathParser().parsePathString("M5 7H19M5 12H19M5 17H19").toNodes(),
+                                        stroke = SolidColor(androidx.compose.ui.graphics.Color.Black), strokeLineWidth = 1.8f,
+                                        strokeLineCap = androidx.compose.ui.graphics.StrokeCap.Round
+                                    ).build()
+                                }, contentDescription = null, tint = palette.summary)
+                            }
+                        },
                         summary = {
                             Text(text = "$unread 封未读 · $last", kind = CouiTextKind.ItemSummary,
                                 color = palette.summary, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }) {
                         Text(text = account.accountName.ifBlank { account.address }, kind = CouiTextKind.ItemTitle,
                             color = palette.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    }
                     }
                 }
             }

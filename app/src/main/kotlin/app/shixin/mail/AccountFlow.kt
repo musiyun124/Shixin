@@ -38,13 +38,18 @@ internal fun scopeTabLabel(accounts: List<Account>, slot: Int): String =
 internal fun validMailboxScope(accounts: List<Account>, slot: Int): Int =
     if (slot < 0 || accounts.any { it.slot == slot }) slot else -1
 
-// "-1" is all mailboxes. A single account needs no switch. Keep the current
-// scope visible directly below the all-mailboxes entry so switching is simple.
-internal fun mailboxScopeChoices(accounts: List<Account>, selectedSlot: Int): List<Int> {
-    if (accounts.size < 2) return emptyList()
-    val active = validMailboxScope(accounts, selectedSlot)
-    val slots = accounts.map { it.slot }.filter { it != active }
-    return if (active < 0) listOf(-1) + slots else listOf(-1, active) + slots
+// All mailboxes stays first; selection never changes the user-defined order.
+internal fun mailboxScopeChoices(accounts: List<Account>, selectedSlot: Int): List<Int> =
+    if (accounts.size < 2) emptyList() else listOf(-1) + accounts.map { it.slot }
+
+internal val Account.orderKey: String get() = "$slot:$address"
+
+// Persist identities rather than database slots: a newly added account can reuse a slot.
+internal fun orderedAccounts(accounts: List<Account>, keys: List<String>): List<Account> {
+    val byKey = accounts.associateBy { it.orderKey }
+    val known = keys.distinct().mapNotNull { byKey[it] }
+    val used = known.map { it.orderKey }.toSet()
+    return known + accounts.filter { it.orderKey !in used }
 }
 
 internal val Account.updateLabel: String get() = when {

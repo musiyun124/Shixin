@@ -3,11 +3,24 @@ import android.content.Context
 import kotlinx.coroutines.*
 internal data class Account @JvmOverloads constructor(val slot:Int,val address:String,val more:Boolean,val last:Long,val messages:List<Letter>,val oauth:Boolean=false,val accountName:String="",val senderNick:String="",val bccSelf:Boolean=false,val autoCache:Boolean=true,val settings:AccountSettings=AccountSettings())
 internal class Accounts(private val ctx:Context){
+ private val orderPrefs=ctx.getSharedPreferences("mailbox-order",Context.MODE_PRIVATE)
+ private fun readOrder():List<String> = runCatching {
+  val json=org.json.JSONArray(orderPrefs.getString("identities","[]"))
+  (0 until json.length()).map { json.getString(it) }
+ }.getOrDefault(emptyList())
+ private fun saveOrder(accounts:List<Account>){
+  orderPrefs.edit().putString("identities",org.json.JSONArray(accounts.map { it.orderKey }).toString()).apply()
+ }
+ @Synchronized fun reorder(accounts:List<Account>):List<Account>{
+  val next=orderedAccounts(load(),accounts.map { it.orderKey })
+  saveOrder(next)
+  return next
+ }
  private val slots=java.util.concurrent.ConcurrentHashMap<Int,Cache>()
  fun db(i:Int)=slots.computeIfAbsent(i){Cache(ctx,it)}
- fun load():List<Account>{
+ @Synchronized fun load():List<Account>{
   val ids=ctx.databaseList().mapNotNull{Regex("mail-([0-9]+)[.]db").matchEntire(it)?.groupValues?.get(1)?.toIntOrNull()}
-  return (listOf(0)+ids).distinct().sorted().mapNotNull{i->
+  val loaded=(listOf(0)+ids).distinct().sorted().mapNotNull{i->
    val c=db(i);val meta=c.info();val addr=meta.optString("user")
    if(addr.isEmpty())null else {
     val oauth=meta.optBoolean("oauth");val cfg=AccountSettings.from(meta,addr,oauth)
@@ -15,6 +28,9 @@ internal class Accounts(private val ctx:Context){
     Account(i,addr,meta.optBoolean("more"),meta.optLong("last"),c.list().map{it.copy(slot=i)},oauth,cfg.accountName,cfg.senderNick,cfg.bccSelf,cfg.autoCache,cfg)
    }
   }
+  val ordered=orderedAccounts(loaded,readOrder())
+  saveOrder(ordered) // Normalizes deleted identities and appends newly created accounts.
+  return ordered
  }
  suspend fun fetch(targets:List<Account>,secret:String,limit:Int,older:Boolean,full:Boolean,id:Long,mark:Boolean):String=coroutineScope{
   targets.chunked(3).flatMap{batch->batch.map{acc->async(Dispatchers.IO){

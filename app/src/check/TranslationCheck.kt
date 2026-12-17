@@ -62,5 +62,10 @@ fun main(){
     check(validAiHeaderName("X-Ok_1") && !validAiHeaderName("X:bad"))
     check(validAiHeaderValue("plain value") && !validAiHeaderValue("a\nb"))
     check(cleanAiModels(listOf(" a ","a","b\nc","", "x".repeat(241),"ok"))==listOf("a","ok"))
+    val replacement=replaceAiModels(listOf(" new-only ","new-only"),"old-default")
+    check(replacement.first==listOf("new-only") && replacement.second=="new-only")
+    check(replaceAiModels(listOf("first","keep"),"keep").second=="keep")
+    check(runCatching{replaceAiModels(emptyList(),"old-default")}.isFailure)
+    check(runCatching{replaceAiModels(listOf("", "bad\nmodel"),"old-default")}.isFailure)
     println("Translation checks OK (offline): endpoints, presets, headers, redaction, HTML")
 }

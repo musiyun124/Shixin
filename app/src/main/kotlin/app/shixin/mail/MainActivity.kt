@@ -8,6 +8,8 @@ import com.itos.coui.navigation.CouiNavigationBarDefaults
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.geometry.Offset
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ensureActive
@@ -76,6 +78,7 @@ class MainActivity: ComponentActivity(){
    val contactList=androidx.compose.foundation.lazy.rememberLazyListState()
    var open by remember{mutableLongStateOf(0L)}
    var snapshot by remember { mutableStateOf(InboxSnapshot(emptyList())) }
+   val orderMutex = remember { Mutex() }
    val accounts = snapshot.accounts
    var selected by remember{mutableIntStateOf(-1)}
    val scopeSlot=remember(snapshot, selected) { validMailboxScope(accounts, selected) }
@@ -625,7 +628,16 @@ class MainActivity: ComponentActivity(){
         if(note.isNotEmpty())T(note,14,c=muted,m=Modifier.padding(horizontal=24.dp,vertical=8.dp),lines=3)
         AccountList(accounts,scopeSlot,!busy,
             onOpen={slot->if(!busy){note="";accountSlot=slot;push("account-settings")}},
-            add={if(!busy){note="";accountForm=AccountFormTarget();push("account-form")}})
+            add={if(!busy){note="";accountForm=AccountFormTarget();push("account-form")}},
+            onReorder={ordered->if(!busy) scope.launch {
+                orderMutex.withLock {
+                    try {
+                        val next=withContext(Dispatchers.IO){InboxSnapshot(stores.reorder(ordered))}
+                        snapshot=next
+                    } catch(e:CancellationException){throw e}
+                    catch(e:Exception){note="排序保存失败，请重试"}
+                }
+            }})
        }
       }
       "account-settings" -> {

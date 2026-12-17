@@ -17,7 +17,7 @@ public final class ScopeSmoke {
             verify(AccountFlowKt.validMailboxScope(accounts,9)==-1);
             verify(AccountFlowKt.mailboxScopeChoices(Collections.singletonList(one),0).isEmpty());
             verify(AccountFlowKt.mailboxScopeChoices(accounts,-1).equals(Arrays.asList(-1,0,2)));
-            verify(AccountFlowKt.mailboxScopeChoices(accounts,2).equals(Arrays.asList(-1,2,0)));
+            verify(AccountFlowKt.mailboxScopeChoices(accounts,2).equals(Arrays.asList(-1,0,2)));
             verify(AccountFlowKt.compactMailboxLabel("short@example.com",18).equals("short@example.com"));
             verify(AccountFlowKt.compactMailboxLabel("very.long.mailbox.name@example.com",18).equals("very.…@example.com"));
             verify(AccountFlowKt.compactMailboxLabel("a.very.long.mailbox.name@example.org",18).equals("a.ver…@example.org"));

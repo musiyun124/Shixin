@@ -291,11 +291,11 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
         }
         return hdr
     }
-    fun buildEngine():Engine{
+    fun buildEngine(choices:List<String> = models, preferred:String = model):Engine{
         val hdr=currentHeaders()
-        val chosen=model.takeIf{it in models} ?: models.firstOrNull().orEmpty()
+        val chosen=preferred.takeIf{it in choices} ?: choices.firstOrNull().orEmpty()
         return Engine.create(name.trim(),base.trim(),chosen,effectiveKey.trim(),
-            preset=preset,protocol=protocol,modelsUrl=modelsUrl.trim(),models=models,headers=hdr,
+            preset=preset,protocol=protocol,modelsUrl=modelsUrl.trim(),models=choices,headers=hdr,
             id=current?.id ?: java.util.UUID.randomUUID().toString())
     }
     fun save(close:Boolean){
@@ -329,20 +329,22 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
         scope.launch {
             try{
                 val fetched=withContext(Dispatchers.IO){fetchModels(b,k,protocol,modelsUrl.trim(),hdr)}
-                if(fetched.isEmpty()){fetchError="服务未返回可用模型";return@launch}
-                models=cleanAiModels(models+fetched)
-                if(model !in models)model=models.first()
+                // A successful fetch is a complete snapshot for this key, never an append.
+                // Validate/save first: failed requests or persistence leave the old list intact.
+                val (nextModels,nextModel)=replaceAiModels(fetched,model)
                 if(saveAfter){
-                    val engine=try{buildEngine()}catch(e:IllegalArgumentException){null}
-                    if(engine!=null){
-                        val list=withContext(Dispatchers.IO){
-                            vault.write("app",LocalVault.CONFIG,engine.id,engine.encode())
-                            Engine.all(vault)
-                        }
-                        current=engine;key="";onChanged(list)
-                        Toast.makeText(context,"已获取并保存 ${fetched.size} 个模型",Toast.LENGTH_SHORT).show()
-                    }else Toast.makeText(context,"已获取 ${fetched.size} 个模型，请补全默认模型和 Key 后保存配置",Toast.LENGTH_SHORT).show()
-                }else Toast.makeText(context,"已获取 ${fetched.size} 个模型",Toast.LENGTH_SHORT).show()
+                    val engine=buildEngine(nextModels,nextModel)
+                    val list=withContext(Dispatchers.IO){
+                        vault.write("app",LocalVault.CONFIG,engine.id,engine.encode())
+                        Engine.all(vault)
+                    }
+                    models=nextModels;model=nextModel
+                    current=engine;key="";onChanged(list)
+                    Toast.makeText(context,"已获取并保存 ${nextModels.size} 个模型",Toast.LENGTH_SHORT).show()
+                }else{
+                    models=nextModels;model=nextModel
+                    Toast.makeText(context,"已获取 ${nextModels.size} 个模型",Toast.LENGTH_SHORT).show()
+                }
             }catch(e:TranslationHttp){fetchError="模型列表请求失败（HTTP ${e.status}），请检查地址、协议、Key 与模型列表端点"}
             catch(e:java.net.ConnectException){fetchError="连接失败，请检查网络或服务地址"}
             catch(e:java.net.SocketTimeoutException){fetchError="连接超时，请检查网络"}
@@ -400,6 +402,8 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
                 val p=AI_PRESETS[idx];preset=p.id
                 if(p.id!="custom"){
                     protocol=p.protocol;base=p.base;modelsUrl=p.modelsUrl
+                    // Expanded inputs have independent confirmation drafts; sync both now.
+                    baseEdit=p.base;modelsUrlEdit=p.modelsUrl
                     if(name.isBlank()||AI_PRESETS.any{it.label==name})name=p.label
                 }
                 status="";error="";clearTest()
@@ -430,7 +434,7 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
                 m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=5)
             com.itos.coui.layout.Divider()
             Item(enabled=!busy,onClick={fetch(true)},
-                summary={Text(text="获取模型列表并写入当前配置",kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
+                summary={Text(text="获取模型列表并覆盖当前配置中的旧模型",kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
                 trailing={PreferenceArrow()}){Text(text="获取并保存模型列表",kind=CouiTextKind.ItemTitle)}
             if(fetchError.isNotBlank())T(fetchError,14,c=colors.onSurfaceVariant,
                 m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=5)

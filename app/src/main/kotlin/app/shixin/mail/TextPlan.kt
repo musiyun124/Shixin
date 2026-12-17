@@ -89,6 +89,14 @@ internal fun parseAiHeaders(raw: String): List<AiHeader> {
 internal fun cleanAiModels(models: List<String>): List<String> = models.map { it.trim() }
     .filter { it.length in 1..240 && it.none(Char::isISOControl) }.distinct()
 
+// Keep the old default only if the new snapshot still offers it. Empty/invalid
+// snapshots are failures, so callers must not change their persisted or UI list.
+internal fun replaceAiModels(fetched: List<String>, preferred: String): Pair<List<String>, String> {
+    val models = cleanAiModels(fetched)
+    require(models.isNotEmpty()) { "服务未返回可用模型" }
+    return models to (preferred.takeIf { it in models } ?: models.first())
+}
+
 // URLs, addresses and common numeric codes stay local, not in the translation prompt.
 private val privateText=Regex("""(?i)https?://[^\s<>"']+|[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,128}@[a-z0-9.-]{1,253}|(?<![0-9])[0-9]{4,}(?![0-9])""")
 private val marker=Regex("""⟦SX[0-9]+⟧""")

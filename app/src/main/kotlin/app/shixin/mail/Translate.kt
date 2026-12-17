@@ -119,26 +119,24 @@ internal fun loadStylePrompt(vault:LocalVault):String {
     return saved?.trim()?.takeIf{it.isNotEmpty()} ?: DEFAULT_TRANSLATION_PROMPT
 }
 
-// Global current selection: stored provider id + model, falling back to the first provider.
-internal fun loadCurrentSelection(vault:LocalVault):Pair<Engine,String>? {
-    val engines=Engine.all(vault)
+// Resolve on every load so a replaced model list cannot retain a stale global
+// model, or unexpectedly switch to another provider when only the model vanished.
+internal fun resolveCurrentSelection(engines:List<Engine>,saved:String?,thinking:String):Pair<Engine,String>? {
     if(engines.isEmpty())return null
-    val thinking=loadThinking(vault)
-    val saved=runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_MODEL_KEY)}.getOrNull()
-    if(!saved.isNullOrBlank()){
-        val sep=saved.indexOf('\u0000')
-        if(sep>0){
-            val id=saved.substring(0,sep)
-            val model=saved.substring(sep+1).trim()
-            val engine=engines.firstOrNull{it.id==id}
-            if(engine!=null && model.isNotEmpty() && model in engine.models)
-                return engine.withModel(model,thinking) to model
-        }
-    }
-    val first=engines.first()
-    val model=first.model.takeIf{it.isNotBlank() && it in first.models} ?: first.models.firstOrNull().orEmpty()
-    return first.withModel(model,thinking) to model
+    val sep=saved?.indexOf('\u0000') ?: -1
+    val savedEngine=if(sep>0)engines.firstOrNull{it.id==saved!!.substring(0,sep)} else null
+    val engine=savedEngine ?: engines.first()
+    val savedModel=if(savedEngine!=null)saved!!.substring(sep+1).trim() else ""
+    val model=savedModel.takeIf{it.isNotBlank() && it in engine.models}
+        ?: engine.model.takeIf{it.isNotBlank() && it in engine.models}
+        ?: engine.models.firstOrNull().orEmpty()
+    return engine.withModel(model,thinking) to model
 }
+internal fun loadCurrentSelection(vault:LocalVault):Pair<Engine,String>? = resolveCurrentSelection(
+    Engine.all(vault),
+    runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_MODEL_KEY)}.getOrNull(),
+    loadThinking(vault)
+)
 
 internal fun translationRef(engine:Engine,source:String,html:String?,language:String,stylePrompt:String=""):String {
     val base=if(engine.protocol==AI_CHAT && engine.headers.isEmpty())
