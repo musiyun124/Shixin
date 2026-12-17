@@ -101,7 +101,7 @@ internal fun googleRequestUri(text: String): Uri = Uri.Builder()
     .appendQueryParameter("q", text).build()
 
 internal fun parseGoogleTranslation(raw: String): String {
-    if (raw.length > 262144) throw GoogleTranslationException(GoogleFailure.MALFORMED)
+    if (raw.length > 262144) { android.util.Log.w("GoogleGTX", "response too large"); throw GoogleTranslationException(GoogleFailure.MALFORMED) }
     try {
         val root = JSONObject(raw)
         val sentences = root.optJSONArray("sentences") ?: throw GoogleTranslationException(GoogleFailure.MALFORMED)
@@ -117,7 +117,11 @@ internal fun parseGoogleTranslation(raw: String): String {
         if (translated.isBlank()) throw GoogleTranslationException(GoogleFailure.EMPTY)
         return translated
     } catch (e: GoogleTranslationException) { throw e }
-    catch (_: Exception) { throw GoogleTranslationException(GoogleFailure.MALFORMED) }
+    catch (e: Exception) {
+        // 记录脱敏的异常类型，便于定位返回解析问题（不记录原文或译文）。
+        android.util.Log.w("GoogleGTX", "parse failed: " + e.javaClass.simpleName)
+        throw GoogleTranslationException(GoogleFailure.MALFORMED)
+    }
 }
 
 /** No logging: the URI contains private mail text. Never attach it to public errors. */
@@ -151,6 +155,7 @@ internal suspend fun googleHttpRequest(text: String): GoogleHttpResponse = withC
                     }
                     out.toString("UTF-8")
                 } else "" // Do not expose or persist service error bodies.
+                if (status !in 200..299) android.util.Log.w("GoogleGTX", "http status " + status)
                 if (continuation.isActive) continuation.resume(GoogleHttpResponse(status, body, retry))
             }
         } catch (e: Exception) {

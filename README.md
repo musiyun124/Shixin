@@ -2,7 +2,7 @@
 
 拾信是一款在 Android 手机上开发和编译的多账户邮箱客户端，界面基于 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)。应用采用本地缓存优先的方式：打开先看已缓存邮件，下拉才手动刷新；没有邮件推送、常驻收信服务或定时轮询。
 
-当前开发基线为 `0.6.78-google-css-best-effort`（versionCode 98）· Android 12 及以上 · ARM64 · Release 测试版。每次构建交付前递增 versionCode 与 versionName。
+当前开发基线为 `0.6.79-google-inline-progress`（versionCode 99）· Android 12 及以上 · ARM64 · Release 测试版。每次构建交付前递增 versionCode 与 versionName。
 
 ## 功能
 
@@ -110,7 +110,7 @@ printf 'sdk.dir=%s/.tools/sdk\n' "$PWD" > local.properties
 ## Google 在线翻译（v0.6.77）
 
 - 设置 → 邮件翻译 → 阅读页翻译可切换「Google 在线翻译 / AI 模型」，默认 Google，无 Key。Google 固定简体中文；原 AI 服务配置和流程保留。
-- 阅读器底栏「翻译」仅在用户点击后工作。首次请求前必须同意把选中的邮件内容发送给 Google；取消不上传，同意本机保存。
+- 阅读器底栏「翻译」仅在用户点击后工作；Google 翻译期间原文正文保持显示，译文分块完成后在正文下方逐步追加（不屏蔽原邮件），切换「原文」隐藏译文。首次请求前必须同意把选中的邮件内容发送给 Google；取消不上传，同意本机保存。
 - 使用手机直连 `https://translate.googleapis.com/translate_a/single` 的 GTX `client=gtx&sl=auto&tl=zh-CN&dj=1&dt=t&ie=UTF-8&q=…` 非正式免 Key 端点，不是官方 Cloud Translation API，不承诺永久免费无限量；可用性、限流、条款可能变化。不接付费云翻译、ML Kit、自建中转、代理轮换或 IP 轮换。
 - 主题和正文分开翻译，译文为安全纯文本、仅供参考，可切回原文。切页、离开阅读器或旋转/重建不会自动续传，需再次点击；取消或部分失败保留成功块并明确标记未译内容。
 - 邮箱地址、链接、可识别代码不上传，以 literal 保留；jsoup 离线提取可见正文并排除脚本、样式、图片、表单、隐藏内容等。CSS 采用尽力而为策略：本地能识别的隐藏规则会移除对应元素，@media/@supports/@import、外部样式表、CSS 转义、var()/calc()、transform 等无法离线判定的样式会被忽略，不再拒绝整封邮件翻译（不是浏览器级样式引擎，极少数被复杂 CSS 隐藏的内容可能被一并翻译）。上游纯文本正文的 64,000 字符静默截断已移除；仍有响应/资源上限，过大返回会显式报错。

@@ -62,9 +62,15 @@ internal fun readReaderTranslationEngine(vault: LocalVault): String =
                     if (progress.completed > 0) {
                         // Called synchronously on IO after each completed chunk. The cache layer
                         // must validate the account/message still exists before committing.
-                        vault.writeGoogleTranslation(account, mail, cache, ref, progress.encode(), generation)
+                        val ok = runCatching {
+                            vault.writeGoogleTranslation(account, mail, cache, ref, progress.encode(), generation)
+                        }.getOrDefault(false)
+                        if (!ok) android.util.Log.w("GoogleGTX", "cache write skipped for chunk")
                     }
                 })
+                if (result?.failure == GoogleFailure.MALFORMED) {
+                    android.util.Log.w("GoogleGTX", "malformed response, total chunks=" + (result?.total ?: 0))
+                }
             }
         } catch (e: CancellationException) { throw e }
         catch (e: GoogleUnsafeHtmlException) { localError = e.message.orEmpty() }
@@ -76,13 +82,19 @@ internal fun readReaderTranslationEngine(vault: LocalVault): String =
         T("Google 在线翻译 · 简体中文", 15, true)
         T("译文仅供参考，可随时查看原文。链接、邮箱地址及可识别的代码保留原样。", 13, c = colors.onSurfaceVariant, lines = 5)
         val current = result
-        if (running) T("正在翻译… 已完成 ${current?.completed ?: 0}/${current?.total ?: 0} 块", 14, c = colors.onSurfaceVariant, lines = 3)
+        if (running) {
+            T("正在翻译… 已完成 ${current?.completed ?: 0}/${current?.total ?: 0} 块", 14, c = colors.onSurfaceVariant, lines = 3)
+        }
         if (current != null) {
             if (!current.complete) T("当前为部分译文；【尚未翻译】标记内保留原文，未冒充全文完成。", 14, c = colors.onSurfaceVariant, lines = 5)
-            T("主题译文", 14, true)
-            SelectionContainer { T(current.subject, 22, true, lines = Int.MAX_VALUE) }
-            T("正文译文", 14, true)
-            SelectionContainer { T(current.body, size, lines = Int.MAX_VALUE) }
+            if (current.subject.isNotBlank() && current.subject != mail.title) {
+                T("主题译文", 14, true)
+                SelectionContainer { T(current.subject, 22, true, lines = Int.MAX_VALUE) }
+            }
+            if (current.body.isNotBlank()) {
+                T("正文译文", 14, true)
+                SelectionContainer { T(current.body, size, lines = Int.MAX_VALUE) }
+            }
             current.failure?.let { T(it.message, 14, c = colors.onSurfaceVariant, lines = 5) }
         }
         if (localError.isNotEmpty()) T(localError, 14, c = colors.onSurfaceVariant, lines = 5)
@@ -99,7 +111,6 @@ internal fun readReaderTranslationEngine(vault: LocalVault): String =
         Confirm("Google 在线翻译",
             "在线翻译会将选中的邮件内容发送给 Google。请勿翻译不愿向第三方提供的敏感信息。",
             "同意并翻译", { requested = false; latestOriginal() }) {
-            // No network until local consent persistence has succeeded.
             consent = null
             scope.launch {
                 try {

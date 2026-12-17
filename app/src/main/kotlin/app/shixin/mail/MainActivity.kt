@@ -816,20 +816,19 @@ class MainActivity: ComponentActivity(){
               if(downloading)T("正在下载正文…",14,c=muted) else Action("下载正文",!busy){sync(id=mail.uid)}
              }else if(needsMailLayout(markup) && downloading){
               T("正在更新排版…",14,c=muted)
-             }else if(pageTranslating){
-              when(readerTranslationEngine){
-               "google"->GoogleReaderTranslation(vault,stores.db(pageAcc.slot),pageAcc,mail,size,
-                   active=stack.lastOrNull()=="reader" && page==pagerState.currentPage && !pagerState.isScrollInProgress,
-                   onOriginal={translatingIds.remove(mail.identity)})
-               "ai"->ReaderTranslation(vault,pageAcc,mail.body,markup,size,translationLanguage)
-               else->{
-                T("正在读取翻译设置…",14,c=muted)
-                Action("查看原文",true){translatingIds.remove(mail.identity)}
-               }
-              }
+             }else if(pageTranslating && readerTranslationEngine=="ai"){
+              ReaderTranslation(vault,pageAcc,mail.body,markup,size,translationLanguage)
+             }else if(pageTranslating && readerTranslationEngine==null){
+              T("正在读取翻译设置…",14,c=muted)
+              Action("查看原文",true){translatingIds.remove(mail.identity)}
              }else{
               if(!markup.isNullOrBlank())HtmlReader(markup,size,pageAcc.owner,vault){ }
               else androidx.compose.foundation.text.selection.SelectionContainer{T(mail.body,size,lines=Int.MAX_VALUE)}
+              if(pageTranslating && readerTranslationEngine=="google"){
+               GoogleReaderTranslation(vault,stores.db(pageAcc.slot),pageAcc,mail,size,
+                   active=stack.lastOrNull()=="reader" && page==pagerState.currentPage && !pagerState.isScrollInProgress,
+                   onOriginal={translatingIds.remove(mail.identity)})
+              }
              }
              IncomingFiles(pageAcc,mail,stores,!busy)
             }

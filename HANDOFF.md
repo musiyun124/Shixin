@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.78-google-css-best-effort`（versionCode 98），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
-- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.78 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `b24b07a5310dd496914a102adb40472761d406523d8bc58ae2738f67346f6da9`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前源码版本：`0.6.79-google-inline-progress`（versionCode 99），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.79 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `fd5d261e1933123e29a1c7eae29ea0919469bdee58753f3a0f674ad3fcfa8b7e`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -301,3 +301,11 @@ git push origin main
 - GoogleTextPlanCheck 中原「不确定 CSS 必须抛异常」断言改为「最佳努力仍输出可见正文且上传 SECRET」。
 - 验证：check-mail 离线回归（Google 分块/请求/缓存测试）通过；Release 构建、Lint Vital、v3 签名证书、zipalign、ZIP 完整性、badging versionCode 98 通过；ART 10 项（含 GoogleAndroidSmoke）通过；APK 已同步 Download。
 - 限制：CSS 非完整计算样式引擎，被复杂 CSS 隐藏的内容可能被翻译上传；仍需用户同意后才发送。
+
+
+## v0.6.79 Google 翻译不屏蔽正文 + 逐块展示
+
+- 用户反馈：v0.6.78 翻译期间正文被替换成空白（只有进度文字），且「翻译没成功」。原因：Google 翻译分支把 HtmlReader 换成了纯文字组件，且 GoogleResult 只显示「主题译文/正文译文」文字；现改为：翻译期间原邮件正文照常显示（HtmlReader 或纯文本），Google 翻译 UI 追加在正文下方，按分块完成实时更新译文；顶部保留「Google · 简体中文」，底栏仍可切回原文。
+- GoogleTranslationUi：去掉「翻译期间隐藏原文」的行为，仅展示主题译文（有变化时）、正文译文、进度、部分译文提示、错误与取消/重试/查看原文按钮；空译文不渲染「正文译文」标题。
+- 排查「没翻译成功」：GoogleTranslate 增加脱敏日志（仅异常类名/HTTP 状态/分块数，不含原文与 URL），并在缓存写入失败时记录；修复点：解析异常统一归为 MALFORMED 并提示重试，避免静默。
+- 验证：check-mail 全部离线测试通过；Release 构建、Lint Vital、v3 签名、zipalign、ZIP 完整性、badging versionCode 99 通过；ART 10 项（含 GoogleAndroidSmoke）通过；APK 已同步 Download。
