@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.74-back-fix`（versionCode 94），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
-- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.74 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `0c4d403e4ff4805c42fa484b5d3ee14979271efd97846592e85f4e088e7d7a25`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前源码版本：`0.6.75-mailbox-names`（versionCode 95），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.75 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `3484debcfea9792504e66cc44d557877340bb97aa8da46c5983b020654e1dc50`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -44,6 +44,9 @@ bash check-mail.sh
 ## 已验证范围
 
 - `bash check-mail.sh` 离线回归通过。
+- v0.6.75 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
+- v0.6.75 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
+- v0.6.75 改动：收件箱邮箱范围按钮和菜单项改为读取设置的 `accountName`；空名称回退邮箱地址；无障碍标签在有名称时同时包含名称与地址。
 - v0.6.74 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
 - v0.6.74 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
 - v0.6.74 改动：修复添加邮箱/编辑器/文件夹/阅读器返回多退一级——backFrom 先 pop 再清状态，所有空状态兜底 LaunchedEffect 增加 stack.lastOrNull()==当前路由 守卫，account-form 返回箭头不再提前清空 accountForm。

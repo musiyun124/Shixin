@@ -4,7 +4,12 @@ internal enum class SettingsPage(val title:String?) { ROOT(null), MAILBOXES("我
 
 internal const val ALL_MAILBOXES = "全部邮箱"
 internal fun mailboxScopeName(accounts: List<Account>, slot: Int): String =
-    if (slot < 0) ALL_MAILBOXES else accounts.firstOrNull { it.slot == slot }?.address ?: ALL_MAILBOXES
+    if (slot < 0) ALL_MAILBOXES else accounts.firstOrNull { it.slot == slot }?.let { it.accountName.trim().ifEmpty { it.address } } ?: ALL_MAILBOXES
+
+internal fun mailboxScopeAccessibilityName(accounts: List<Account>, slot: Int): String =
+    if (slot < 0) ALL_MAILBOXES else accounts.firstOrNull { it.slot == slot }?.let { acc ->
+        acc.accountName.trim().takeIf(String::isNotEmpty)?.let { "$it，${acc.address}" } ?: acc.address
+    } ?: ALL_MAILBOXES
 
 // The pill keeps the domain recognizable without stretching the header. Menus
 // and accessibility descriptions still use the complete address.
@@ -21,7 +26,7 @@ internal fun compactMailboxLabel(address: String, limit: Int = 18): String {
 
 internal fun mailboxScopeLabel(accounts: List<Account>, slot: Int): String =
     if (slot < 0) ALL_MAILBOXES else accounts.firstOrNull { it.slot == slot }?.let {
-        compactMailboxLabel(it.address, 16)
+        compactMailboxLabel(it.accountName.trim().ifEmpty { it.address }, 16)
     } ?: ALL_MAILBOXES
 
 // With a single mailbox there is nothing to switch. With several, the first

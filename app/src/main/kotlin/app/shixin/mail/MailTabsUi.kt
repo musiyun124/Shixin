@@ -81,7 +81,7 @@ private fun ScopeTab(
     val choices = remember(accounts, slot) { mailboxScopeChoices(accounts, slot) }
     val label = scopeTabLabel(accounts, slot)
     val source = remember { MutableInteractionSource() }
-    val fullLabel = mailboxScopeName(accounts, slot)
+    val fullLabel = mailboxScopeAccessibilityName(accounts, slot)
     if (choices.isEmpty()) {
         // Single mailbox: static entry with no menu arrow, same icon/text metrics.
         val tint = colors.onSurfaceVariant
@@ -106,7 +106,7 @@ private fun ScopeTab(
     val bySlot = remember(accounts) { accounts.associateBy { it.slot } }
     val items = remember(choices, slot, bySlot) {
         choices.map { id ->
-            CouiMenuItem(id, if (id < 0) ALL_MAILBOXES else bySlot.getValue(id).address, selected = id == slot)
+            CouiMenuItem(id, if (id < 0) ALL_MAILBOXES else bySlot.getValue(id).accountName.trim().ifEmpty { bySlot.getValue(id).address }, selected = id == slot)
         }
     }
     // COUI ButtonMenuSample: the popup and trigger share a small Box.
