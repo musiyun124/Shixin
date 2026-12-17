@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.77-google-translate`（versionCode 97），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
-- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.77 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `f7e465215066c250553587697e20abaef63622a2043905caab9f80de1d6a0120`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前源码版本：`0.6.78-google-css-best-effort`（versionCode 98），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.78 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `b24b07a5310dd496914a102adb40472761d406523d8bc58ae2738f67346f6da9`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -292,3 +292,12 @@ git push origin main
 - GTX 通过 Android Uri.Builder 编码 HTTPS 请求，无 Key、不跟随重定向、无代理、正常 TLS；独立 HttpsURLConnection IO + 取消断连。串行、有限重试指数退避、429 Retry-After，固定中文分型错误不泄露 URL/原文。正文计划保守编码预算分块，URL/邮箱/代码 literal 不上传，HTML jsoup 离线提取；隐藏 CSS 不确定时拒绝整封翻译。移除 MailBody 64K 静默截断。
 - LocalVault.TRANSLATION 加密缓存，账户/邮件/内容隔离，邮件删除和账户清理及清除缓存 generation 防回写。未引入 HTTP 正文日志或外部中转。
 - 已验证：check-mail 全部离线测试（GoogleTextPlan/GoogleTranslate/GoogleCacheKey），Release 构建/Lint、v3签名证书、zipalign/ZIP/badging/version 97；ART 旧 9 项 + GoogleAndroidSmoke Uri编码与错误JSON检查通过；Linux 用无敏感短文本 Hello, world! 请求非正式 GTX 端点返回 HTTP200/你好世界！，未验证真实邮件网络、UI 快速滑动/旋转/断连与 SQLite/Keystore 缓存端到端。不是 Google 官方 Cloud API，无永久无限量保证。
+
+
+## v0.6.78 Google 翻译 CSS 尽力而为
+
+- 用户反馈 v0.6.77 对含媒体查询等复杂 CSS 的邮件一律拒绝翻译。GoogleTextPlan.kt 改为不再抛 GoogleUnsafeHtmlException：googleCssWithoutComments 容错（转义原样保留、未闭合注释/引号不抛错）；googleStyleHidden 不再对 var()/calc()/transform/filter/clip 未知值抛错，仅识别明确隐藏值；googleTopLevelRules 跳过 @-规则（含无花括号的 @import 分号形式）与畸形块；外部样式表 link 直接忽略不下载；带状态伪类选择器或无效选择器跳过。
+- 明确隐藏规则（hidden、aria-hidden、display:none 含注释写法、visibility:hidden、opacity:0、mso-hide:all、零宽高、clip:rect(0..)、clip-path:inset(50%/100%)、屏幕外 left/top/text-indent、关闭的 details 仅 summary）仍会移除，不发送隐藏跟踪内容。
+- GoogleTextPlanCheck 中原「不确定 CSS 必须抛异常」断言改为「最佳努力仍输出可见正文且上传 SECRET」。
+- 验证：check-mail 离线回归（Google 分块/请求/缓存测试）通过；Release 构建、Lint Vital、v3 签名证书、zipalign、ZIP 完整性、badging versionCode 98 通过；ART 10 项（含 GoogleAndroidSmoke）通过；APK 已同步 Download。
+- 限制：CSS 非完整计算样式引擎，被复杂 CSS 隐藏的内容可能被翻译上传；仍需用户同意后才发送。

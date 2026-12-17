@@ -83,9 +83,8 @@ fun main() {
         "<link rel=stylesheet href='https://example.org/a.css'><p>SECRET</p>"
     )
     uncertain.forEach { sample ->
-        check(runCatching { googleTextPlan("Subject", "", sample) }.exceptionOrNull() is GoogleUnsafeHtmlException) {
-            "Uncertain HTML must fail before producing upload pieces"
-        }
+        val best = googleTextPlan("Subject", "", sample)
+        check("SECRET" in best.body.uploads()) { "Best-effort translation should still translate visible text" }
     }
     check("Visible" in googleTextPlan("", "", "<style media=print>p{display:none}</style><p>Visible</p>").body.joined())
 

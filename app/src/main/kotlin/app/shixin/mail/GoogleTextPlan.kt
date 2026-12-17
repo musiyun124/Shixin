@@ -107,7 +107,7 @@ private class GooglePieces {
     }
 }
 
-/** Fail closed rather than uploading content whose visibility we cannot safely determine. */
+/** Kept for compatibility; extraction is best-effort and no longer refuses mail on complex CSS. */
 internal class GoogleUnsafeHtmlException : IllegalArgumentException(
     "邮件含无法安全判断可见性的复杂样式，未发送正文；请查看原文"
 )
@@ -118,35 +118,40 @@ private fun googleCssWithoutComments(css: String): String {
     var at = 0
     while (at < css.length) {
         val ch = css[at]
-        if (ch == '\\') throw GoogleUnsafeHtmlException() // CSS escapes need a full CSS parser.
         if (quote != null) {
             out.append(ch)
             if (ch == quote) quote = null
             at++
-        } else if (ch == '\'' || ch == '"') {
-            quote = ch; out.append(ch); at++
-        } else if (css.startsWith("/*", at)) {
-            val end = css.indexOf("*/", at + 2)
-            if (end < 0) throw GoogleUnsafeHtmlException()
-            at = end + 2
-        } else { out.append(ch); at++ }
+            continue
+        }
+        when {
+            ch == '\\' -> {
+                // Keep escape sequences verbatim; they are not decoded (best effort).
+                out.append(ch)
+                if (at + 1 < css.length) { out.append(css[at + 1]); at += 2 } else at++
+            }
+            ch == '\'' || ch == '"' -> { quote = ch; out.append(ch); at++ }
+            css.startsWith("/*", at) -> {
+                val close = css.indexOf("*/", at + 2)
+                at = if (close < 0) css.length else close + 2
+            }
+            else -> { out.append(ch); at++ }
+        }
     }
-    if (quote != null) throw GoogleUnsafeHtmlException()
     return out.toString()
 }
 
+/** Best-effort: obvious hidden declarations are detected; unknown or dynamic values are ignored. */
 private fun googleStyleHidden(raw: String): Boolean {
     val style = googleCssWithoutComments(raw)
-    val declarations = style.split(';').filter { it.isNotBlank() }.map { declaration ->
+    val declarations = style.split(';').mapNotNull { declaration ->
         val colon = declaration.indexOf(':')
-        if (colon <= 0) throw GoogleUnsafeHtmlException()
-        declaration.substring(0, colon).trim().lowercase() to
-            declaration.substring(colon + 1).replace(Regex("(?i)!\\s*important\\s*$"), "").trim().lowercase()
+        if (colon <= 0) null else
+            declaration.substring(0, colon).trim().lowercase() to
+                declaration.substring(colon + 1).replace(Regex("(?i)!\\s*important\\s*$"), "").trim().lowercase()
     }
     fun zero(value: String) = value.matches(Regex("[+-]?(?:0+(?:\\.0*)?|\\.0+)(?:px|em|rem|%|pt)?"))
     return declarations.any { (property, value) ->
-        if ((property in setOf("display", "visibility", "opacity", "width", "height", "max-height", "max-width", "font-size", "clip", "clip-path", "transform", "position", "left", "top") &&
-                ("var(" in value || "calc(" in value)) || property.startsWith("--")) throw GoogleUnsafeHtmlException()
         when (property) {
             "display" -> value == "none"
             "visibility" -> value == "hidden" || value == "collapse"
@@ -154,26 +159,15 @@ private fun googleStyleHidden(raw: String): Boolean {
             "opacity" -> zero(value)
             "mso-hide" -> value == "all"
             "width", "height", "max-height", "max-width", "font-size" -> zero(value)
-            "clip" -> when {
-                value == "auto" -> false
-                value.matches(Regex("rect\\(\\s*0(?:px)?(?:[ ,]+0(?:px)?){3}\\s*\\)")) -> true
-                else -> throw GoogleUnsafeHtmlException()
-            }
-            "clip-path" -> when (value.replace(" ", "")) {
-                "none" -> false
-                "inset(50%)", "inset(100%)" -> true
-                else -> throw GoogleUnsafeHtmlException()
-            }
-            "filter", "-webkit-filter", "mask", "mask-image", "-webkit-mask", "animation", "animation-name" ->
-                if (value != "none") throw GoogleUnsafeHtmlException() else false
+            "clip" -> value.matches(Regex("rect\\(\\s*0(?:px)?(?:[ ,]+0(?:px)?){3}\\s*\\)"))
+            "clip-path" -> value.replace(" ", "") in setOf("inset(50%)", "inset(100%)")
             "left", "top", "text-indent" -> value.matches(Regex("-[1-9][0-9]{2,}(?:px|em|rem|pt)"))
-            "transform" -> if (value != "none") throw GoogleUnsafeHtmlException() else false
             else -> false
         }
     }
 }
 
-/** Only top-level ordinary rules are applied; conditional rules are never promoted. */
+/** Best-effort: only top-level ordinary rules are collected; conditional or malformed blocks are skipped. */
 private fun googleTopLevelRules(raw: String): List<Pair<String, String>> {
     val css = googleCssWithoutComments(raw)
     val rules = mutableListOf<Pair<String, String>>()
@@ -182,7 +176,9 @@ private fun googleTopLevelRules(raw: String): List<Pair<String, String>> {
         while (at < css.length && css[at].isWhitespace()) at++
         if (at == css.length) break
         val open = css.indexOf('{', at)
-        if (open < 0) throw GoogleUnsafeHtmlException()
+        val semi = css.indexOf(';', at)
+        if (semi in 0 until (if (open < 0) Int.MAX_VALUE else open)) { at = semi + 1; continue }
+        if (open < 0) break
         val selector = css.substring(at, open).trim()
         var depth = 1
         var quote: Char? = null
@@ -197,13 +193,9 @@ private fun googleTopLevelRules(raw: String): List<Pair<String, String>> {
             }
             end++
         }
-        if (depth != 0 || quote != null) throw GoogleUnsafeHtmlException()
+        if (depth != 0) break
         val body = css.substring(open + 1, end - 1)
-        if (selector.startsWith("@")) {
-            // Print-only CSS cannot affect the on-screen body. Other conditions are unknown.
-            if (!selector.matches(Regex("(?i)@media\\s+(?:only\\s+)?print"))) throw GoogleUnsafeHtmlException()
-        } else {
-            if ('{' in body || '}' in body || '@' in selector || ';' in selector || selector.isBlank()) throw GoogleUnsafeHtmlException()
+        if (!selector.startsWith("@") && selector.isNotBlank() && '{' !in body && '}' !in body && ';' !in selector) {
             rules += selector to body
         }
         at = end
@@ -223,18 +215,15 @@ private val googleUnsafeTags = "head,script,style,template,noscript,iframe,objec
 private fun googleVisibleHtml(html: String): List<GooglePiece> {
     // parse() is deliberately offline. Never fetch external CSS, images, or link targets.
     val doc = Jsoup.parse(html)
-    // Never fetch external styles; their visibility effects cannot be established offline.
-    if (doc.select("link[rel=stylesheet]").isNotEmpty()) throw GoogleUnsafeHtmlException()
+    // External stylesheets are ignored (never fetched); only local top-level hiding rules are applied.
     doc.select("style").toList().forEach { sheet ->
         val media = sheet.attr("media").trim().lowercase()
         if (media == "print" || media == "only print") return@forEach
-        if (media.isNotEmpty() && media != "all" && media != "screen") throw GoogleUnsafeHtmlException()
+        if (media.isNotEmpty() && media != "all" && media != "screen") return@forEach
         googleTopLevelRules(sheet.data()).forEach { (selector, declarations) ->
             if (googleStyleHidden(declarations)) {
-                // Stateful selectors are not determinable by an offline text extractor.
-                if (Regex("(?i):(?:hover|focus|active|visited|target|checked|before|after)").containsMatchIn(selector)) throw GoogleUnsafeHtmlException()
-                try { doc.select(selector).remove() }
-                catch (_: org.jsoup.select.Selector.SelectorParseException) { throw GoogleUnsafeHtmlException() }
+                if (Regex("(?i):(?:hover|focus|active|visited|target|checked|before|after)").containsMatchIn(selector)) return@forEach
+                runCatching { doc.select(selector).remove() }
             }
         }
     }
