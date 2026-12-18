@@ -2,7 +2,6 @@ package app.shixin.mail
 
 import android.widget.Toast
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -14,30 +13,43 @@ internal const val GOOGLE_TRANSLATION_CONSENT_KEY = "google_" + "online_translat
 internal fun readReaderTranslationEngine(vault: LocalVault): String =
     vault.read("app", LocalVault.SETTINGS, READER_TRANSLATION_ENGINE_KEY)?.takeIf { it == "ai" } ?: "google"
 
+/** Display state hoisted so the reader header/body can show Google translations in place. */
+internal class GoogleReaderState {
+    var plan by mutableStateOf<GooglePlan?>(null)
+    var result by mutableStateOf<GoogleResult?>(null)
+    var running by mutableStateOf(false)
+    var localError by mutableStateOf("")
+}
+
 /** Only a user-opened, currently visible reader may enter the request effect. */
 @Composable internal fun GoogleReaderTranslation(
-    vault: LocalVault, cache: Cache, account: Account, mail: Letter, size: Int,
-    active: Boolean, onOriginal: () -> Unit
+    vault: LocalVault, cache: Cache, account: Account, mail: Letter,
+    active: Boolean, onOriginal: () -> Unit, state: GoogleReaderState
 ) {
     // Full source identity, not a pager index: no state can migrate to another message.
     key(account.owner, mail.identity, mail.messageId, mail.title, mail.body, mail.html) {
-        GoogleTranslationContent(vault, cache, account, mail, size, active, onOriginal)
+        GoogleTranslationContent(vault, cache, account, mail, active, onOriginal, state)
     }
 }
 
 @Composable private fun GoogleTranslationContent(
-    vault: LocalVault, cache: Cache, account: Account, mail: Letter, size: Int,
-    active: Boolean, onOriginal: () -> Unit
+    vault: LocalVault, cache: Cache, account: Account, mail: Letter,
+    active: Boolean, onOriginal: () -> Unit, state: GoogleReaderState
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var consent by remember { mutableStateOf<Boolean?>(null) }
     var requested by remember { mutableStateOf(true) }
     var attempt by remember { mutableIntStateOf(0) }
-    var running by remember { mutableStateOf(false) }
-    var result by remember { mutableStateOf<GoogleResult?>(null) }
-    var localError by remember { mutableStateOf("") }
     val latestOriginal by rememberUpdatedState(onOriginal)
+    DisposableEffect(Unit) {
+        onDispose {
+            state.plan = null
+            state.result = null
+            state.running = false
+            state.localError = ""
+        }
+    }
     LaunchedEffect(vault) {
         consent = withContext(Dispatchers.IO) {
             runCatching { vault.read("app", LocalVault.SETTINGS, GOOGLE_TRANSLATION_CONSENT_KEY) == "agreed" }.getOrDefault(false)
@@ -47,22 +59,23 @@ internal fun readReaderTranslationEngine(vault: LocalVault): String =
     LaunchedEffect(active) { if (!active) requested = false }
     LaunchedEffect(active, requested, consent, attempt) {
         if (!active || !requested || consent != true) return@LaunchedEffect
-        running = true
-        localError = ""
+        state.running = true
+        state.localError = ""
         var toastMessage: String? = null
         try {
             val outcome = withContext(Dispatchers.IO) {
                 val generation = synchronized(GoogleCacheLock) { GoogleCacheLock.generation }
                 val plan = googleTextPlan(mail.title, mail.body.orEmpty(), mail.html)
+                state.plan = plan
                 ensureActive()
                 val ref = googleCacheRef(account.owner, mail)
-                val previous = result ?: runCatching {
+                val previous = state.result ?: runCatching {
                     decodeGoogleResult(plan, vault.read(account.owner, LocalVault.TRANSLATION, ref))
                 }.getOrNull()
                 val context = currentCoroutineContext()
-                val finished = googleTranslate(plan, previous, onProgress = { progress ->
+                googleTranslate(plan, previous, onProgress = { progress ->
                     context.ensureActive()
-                    result = progress
+                    state.result = progress
                     if (progress.completed > 0) {
                         // Called synchronously on IO after each completed chunk. The cache layer
                         // must validate the account/message still exists before committing.
@@ -72,34 +85,39 @@ internal fun readReaderTranslationEngine(vault: LocalVault): String =
                         if (!ok) android.util.Log.w("GoogleGTX", "cache write skipped for chunk")
                     }
                 })
-                finished
             }
             if (outcome.failure == GoogleFailure.MALFORMED) {
                 android.util.Log.w("GoogleGTX", "malformed response, total chunks=" + outcome.total)
             }
             if (outcome.failure != null) toastMessage = outcome.failure.message
         } catch (e: CancellationException) { throw e }
-        catch (e: GoogleUnsafeHtmlException) { localError = e.message.orEmpty(); toastMessage = localError }
-        catch (e: GoogleTranslationException) { localError = e.failure.message; toastMessage = localError }
-        catch (_: Exception) { localError = "无法准备或保存译文，请检查本机存储后重试"; toastMessage = localError }
-        finally { running = false }
+        catch (e: GoogleUnsafeHtmlException) { state.localError = e.message.orEmpty(); toastMessage = state.localError }
+        catch (e: GoogleTranslationException) { state.localError = e.failure.message; toastMessage = state.localError }
+        catch (_: Exception) { state.localError = "无法准备或保存译文，请检查本机存储后重试"; toastMessage = state.localError }
+        finally {
+            state.running = false
+            if (!requested) {
+                state.result = null
+                state.localError = ""
+            }
+        }
         if (toastMessage != null) {
             Toast.makeText(context, toastMessage, Toast.LENGTH_LONG).show()
         }
     }
+    // Translation replaces the reader body in place; this row only carries the controls.
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        val current = result
-        if (current != null) {
-            if (current.subject.isNotBlank() && current.subject != mail.title) {
-                SelectionContainer { T(current.subject, 22, true, lines = Int.MAX_VALUE) }
-            }
-            if (current.body.isNotBlank()) {
-                SelectionContainer { T(current.body, size, lines = Int.MAX_VALUE) }
-            }
-        }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (running) Action("取消", true) { requested = false }
-            else if (active && (result?.complete != true)) Action(if (result?.failure != null || localError.isNotEmpty()) "重试" else "继续翻译", consent != null) {
+            if (state.running) Action("取消", true) {
+                requested = false
+                state.running = false
+                state.result = null
+                state.localError = ""
+            }
+            else if (active && (state.result?.complete != true)) Action(
+                if (state.result?.failure != null || state.localError.isNotEmpty()) "重试" else "继续翻译",
+                consent != null
+            ) {
                 requested = true; attempt++
             }
             Action("查看原文", true) { requested = false; latestOriginal() }
@@ -115,7 +133,7 @@ internal fun readReaderTranslationEngine(vault: LocalVault): String =
                     withContext(Dispatchers.IO) { vault.write("app", LocalVault.SETTINGS, GOOGLE_TRANSLATION_CONSENT_KEY, "agreed") }
                     consent = true
                 } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { consent = false; requested = false; localError = "无法保存同意设置，请重试" }
+                catch (_: Exception) { consent = false; requested = false; state.localError = "无法保存同意设置，请重试" }
             }
         }
     }

@@ -5,9 +5,24 @@ import org.jsoup.nodes.Element
 import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
 
+/** A slice of a visible source TextNode; offsets are UTF-16 indices, end exclusive. */
+internal data class GoogleTextSlice(val node: Int, val start: Int, val end: Int)
+
 /** Literal pieces never leave the device. No placeholder needs to survive translation. */
-internal data class GooglePiece(val text: String, val translate: Boolean)
-internal data class GooglePlan(val subject: List<GooglePiece>, val body: List<GooglePiece>)
+internal data class GooglePiece(
+    val text: String,
+    val translate: Boolean,
+    val slices: List<GoogleTextSlice> = emptyList()
+)
+/**
+ * [nodeCount] is null for plain-text bodies; otherwise it is the full TextNode count of the
+ * parsed source body so write-back can reject mismatched structures before touching text.
+ */
+internal data class GooglePlan(
+    val subject: List<GooglePiece>,
+    val body: List<GooglePiece>,
+    val nodeCount: Int? = null
+)
 
 /** Conservative percent-encoded UTF-8 budget; a local strategy, not a service limit. */
 internal fun googleEncodedLength(text: String): Int {
@@ -69,37 +84,76 @@ private val googleProtectedText = Regex(
 )
 
 private class GooglePieces {
+    private data class PendingSegment(val start: Int, val end: Int, val node: Int, val nodeStart: Int)
     private val result = mutableListOf<GooglePiece>()
     private val pending = StringBuilder()
+    private val pendingMap = mutableListOf<PendingSegment>()
+    private var mapped = false
     val pieces: List<GooglePiece> get() { flush(); return result.toList() }
-    private fun add(text: String, translate: Boolean) {
+    private fun add(text: String, translate: Boolean, slices: List<GoogleTextSlice> = emptyList()) {
         if (text.isEmpty()) return
-        result += GooglePiece(text, translate && text.isNotBlank())
+        result += GooglePiece(text, translate && text.isNotBlank(), slices)
     }
     fun literal(text: String) { flush(); add(text, false) }
-    fun text(text: String) { pending.append(text) }
+    fun boundary() { flush() }
+    fun text(text: String, node: Int = -1, nodeStart: Int = 0) {
+        if (text.isEmpty()) return
+        val start = pending.length
+        pending.append(text)
+        if (node >= 0) {
+            mapped = true
+            pendingMap += PendingSegment(start, pending.length, node, nodeStart)
+        }
+    }
+    private fun slices(map: List<PendingSegment>, start: Int, end: Int): List<GoogleTextSlice> {
+        if (!mapped || end <= start) return emptyList()
+        val out = mutableListOf<GoogleTextSlice>()
+        for (segment in map) {
+            if (segment.end <= start) continue
+            if (segment.start >= end) break
+            val from = maxOf(start, segment.start) - segment.start
+            val to = minOf(end, segment.end) - segment.start
+            if (to > from) out += GoogleTextSlice(segment.node, segment.nodeStart + from, segment.nodeStart + to)
+        }
+        return out
+    }
     private fun flush() {
         if (pending.isEmpty()) return
         val text = pending.toString()
+        val map = pendingMap.toList()
         pending.setLength(0)
+        pendingMap.clear()
         var at = 0
         googleProtectedText.findAll(text).forEach { match ->
-            translatable(text.substring(at, match.range.first))
-            literal(match.value)
+            translatable(text, at, match.range.first, map)
+            add(text.substring(match.range.first, match.range.last + 1), false,
+                slices(map, match.range.first, match.range.last + 1))
             at = match.range.last + 1
         }
-        translatable(text.substring(at))
+        translatable(text, at, text.length, map)
     }
-    private fun translatable(text: String) {
+    private fun translatable(text: String, start: Int, end: Int, map: List<PendingSegment>) {
+        if (end <= start) return
         // Keep layout outside network responses: the service may normalize whitespace.
         val whitespace = Regex("[\\r\\n]+|^[ \\t]+|[ \\t]+$")
+        val part = text.substring(start, end)
         var at = 0
-        whitespace.findAll(text).forEach { match ->
-            googleSplitText(text.substring(at, match.range.first)).forEach { add(it, true) }
-            literal(match.value)
+        whitespace.findAll(part).forEach { match ->
+            emitTranslatable(text, start + at, start + match.range.first, map)
+            add(text.substring(start + match.range.first, start + match.range.last + 1), false,
+                slices(map, start + match.range.first, start + match.range.last + 1))
             at = match.range.last + 1
         }
-        googleSplitText(text.substring(at)).forEach { add(it, true) }
+        emitTranslatable(text, start + at, end, map)
+    }
+    private fun emitTranslatable(text: String, start: Int, end: Int, map: List<PendingSegment>) {
+        if (end <= start) return
+        val part = text.substring(start, end)
+        var cursor = start
+        googleSplitText(part).forEach { chunk ->
+            add(chunk, true, slices(map, cursor, cursor + chunk.length))
+            cursor += chunk.length
+        }
     }
     fun newline() {
         flush()
@@ -210,11 +264,24 @@ private fun googleSafeLiteralHref(raw: String): String? {
     return if (scheme in setOf("javascript", "vbscript", "data", "file", "blob", "intent")) null else href
 }
 
-private val googleUnsafeTags = "head,script,style,template,noscript,iframe,object,embed,applet,form,input,button,select,textarea,base,link,meta,svg,math,audio,video,canvas,img,picture,source"
+private val googleUnsafeTags = "head,title,script,style,template,noscript,iframe,object,embed,applet,form,input,button,select,textarea,base,link,meta,svg,math,audio,video,canvas,img,picture,source"
 
-private fun googleVisibleHtml(html: String): List<GooglePiece> {
-    // parse() is deliberately offline. Never fetch external CSS, images, or link targets.
-    val doc = Jsoup.parse(html)
+private fun googleVisibleHtml(html: String): Pair<List<GooglePiece>, Int> {
+    // parseBodyFragment matches pictures()/render output, and is deliberately offline.
+    // Never fetch external CSS, images, or link targets.
+    val doc = Jsoup.parseBodyFragment(html)
+    val allTextNodes = mutableListOf<TextNode>()
+    fun collectTextNodes(node: Node) {
+        for (child in node.childNodes()) {
+            when (child) {
+                is TextNode -> allTextNodes += child
+                is Element -> collectTextNodes(child)
+            }
+        }
+    }
+    collectTextNodes(doc.body())
+    val nodeIndex = java.util.IdentityHashMap<TextNode, Int>()
+    allTextNodes.forEachIndexed { index, textNode -> nodeIndex[textNode] = index }
     // External stylesheets are ignored (never fetched); only local top-level hiding rules are applied.
     doc.select("style").toList().forEach { sheet ->
         val media = sheet.attr("media").trim().lowercase()
@@ -237,7 +304,7 @@ private fun googleVisibleHtml(html: String): List<GooglePiece> {
     val out = GooglePieces()
     fun visit(node: Node) {
         when (node) {
-            is TextNode -> out.text(node.wholeText)
+            is TextNode -> out.text(node.wholeText, nodeIndex[node] ?: -1, 0)
             is Element -> {
                 val tag = node.normalName()
                 when {
@@ -254,11 +321,13 @@ private fun googleVisibleHtml(html: String): List<GooglePiece> {
                     else -> {
                         val block = node.tag().isBlock && tag != "body"
                         if (block) out.newline()
+                        if (tag == "a") out.boundary()
                         node.childNodes().forEach(::visit)
                         if (tag == "a") {
                             val href = googleSafeLiteralHref(node.attr("href"))
                             // Literal text only: retain relative/cid links without resolving or executing.
                             if (href != null && href != node.text()) out.literal(" ($href)")
+                            else out.boundary()
                         }
                         if (tag == "td" || tag == "th") out.literal("\t")
                         if (block) out.newline()
@@ -268,12 +337,15 @@ private fun googleVisibleHtml(html: String): List<GooglePiece> {
         }
     }
     visit(doc.body())
-    return out.pieces
+    return out.pieces to allTextNodes.size
 }
 
 internal fun googleTextPlan(subject: String, plain: String, html: String?): GooglePlan {
     val title = GooglePieces().apply { text(subject) }.pieces
-    val body = if (!html.isNullOrBlank()) googleVisibleHtml(html)
-        else GooglePieces().apply { text(plain) }.pieces
+    if (!html.isNullOrBlank()) {
+        val (body, nodeCount) = googleVisibleHtml(html)
+        return GooglePlan(title, body, nodeCount)
+    }
+    val body = GooglePieces().apply { text(plain) }.pieces
     return GooglePlan(title, body)
 }

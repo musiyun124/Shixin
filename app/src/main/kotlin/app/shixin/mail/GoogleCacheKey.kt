@@ -4,7 +4,12 @@ package app.shixin.mail
 internal fun googleMailScope(mail: Letter): String = fingerprint(
     mail.uid.toString(), mail.messageId, mail.time.toString(), mail.from, mail.title
 )
-internal fun googleCachePrefix(mail: Letter): String = "gtx-v1:${googleMailScope(mail)}:"
+internal const val GOOGLE_GTX_CACHE_PREFIX = "gtx-v2:"
+internal const val GOOGLE_GTX_LEGACY_CACHE_PREFIX = "gtx-v1:"
+internal fun googleCachePrefix(mail: Letter): String = "$GOOGLE_GTX_CACHE_PREFIX${googleMailScope(mail)}:"
+internal fun googleLegacyCachePrefix(mail: Letter): String = "$GOOGLE_GTX_LEGACY_CACHE_PREFIX${googleMailScope(mail)}:"
+/** Cleanup must also remove v1 cache entries left by the previous append-below implementation. */
+internal fun googleCachePrefixes(mail: Letter): List<String> = listOf(googleCachePrefix(mail), googleLegacyCachePrefix(mail))
 internal fun googleCacheRef(owner: String, mail: Letter): String = googleCachePrefix(mail) + fingerprint(
-    owner, mail.title, mail.body.orEmpty(), mail.html.orEmpty(), "zh-CN", "google-gtx-v1"
+    owner, mail.title, mail.body.orEmpty(), mail.html.orEmpty(), "zh-CN", GOOGLE_GTX_ENGINE
 )

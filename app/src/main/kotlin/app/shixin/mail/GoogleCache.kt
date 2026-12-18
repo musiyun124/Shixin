@@ -4,14 +4,14 @@ package app.shixin.mail
 internal object GoogleCacheLock { var generation: Long = 0 }
 
 internal fun LocalVault.removeGoogleMail(owner: String, mail: Letter) {
-    val prefix = googleCachePrefix(mail)
-    refs(owner, LocalVault.TRANSLATION).filter { it.startsWith(prefix) }.forEach {
+    val prefixes = googleCachePrefixes(mail)
+    refs(owner, LocalVault.TRANSLATION).filter { ref -> prefixes.any { ref.startsWith(it) } }.forEach {
         delete(owner, LocalVault.TRANSLATION, it)
     }
 }
 
 internal fun LocalVault.removeGoogleAccount(owner: String) {
-    refs(owner, LocalVault.TRANSLATION).filter { it.startsWith("gtx-v1:") }.forEach {
+    refs(owner, LocalVault.TRANSLATION).filter { it.startsWith("gtx-") }.forEach {
         delete(owner, LocalVault.TRANSLATION, it)
     }
 }
@@ -27,9 +27,9 @@ internal fun LocalVault.writeGoogleTranslation(
         info.optBoolean("oauth") != account.oauth || !cache.matchesGoogleSource(mail) ||
         ref != googleCacheRef(account.owner, mail)) return@synchronized false
     atomic {
-        // Bound retention to the current source revision of this mail.
-        val prefix = googleCachePrefix(mail)
-        refs(account.owner, LocalVault.TRANSLATION).filter { it.startsWith(prefix) && it != ref }.forEach {
+        // Bound retention to the current source revision of this mail, including legacy v1 keys.
+        val prefixes = googleCachePrefixes(mail)
+        refs(account.owner, LocalVault.TRANSLATION).filter { old -> old != ref && prefixes.any { old.startsWith(it) } }.forEach {
             delete(account.owner, LocalVault.TRANSLATION, it)
         }
         write(account.owner, LocalVault.TRANSLATION, ref, payload, max = 16000000)

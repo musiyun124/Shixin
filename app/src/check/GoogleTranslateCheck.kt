@@ -36,6 +36,13 @@ fun main() = runBlocking {
     check(decodeGoogleResult(changed, result.encode()) == null)
     check(decodeGoogleResult(plan, "not json") == null)
     check(decodeGoogleResult(plan, """{"signature":"${result.signature}","chunks":[{"index":900,"text":"bad"}]}""") == null)
+    check(GOOGLE_GTX_ENGINE == "google-gtx-v2")
+    val legacySignature = fingerprint("google-gtx-v1", "zh-CN",
+        plan.subject.joinToString("") { "${it.translate}:${it.text.length}:${it.text}" },
+        plan.body.joinToString("") { "${it.translate}:${it.text.length}:${it.text}" })
+    val legacyPayload = """{"signature":"$legacySignature","chunks":[{"index":0,"text":"旧译文"}]}"""
+    check(legacySignature != result.signature)
+    check(decodeGoogleResult(plan, legacyPayload) == null)
 
     var calls = 0
     val waits = mutableListOf<Long>()

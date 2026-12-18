@@ -804,8 +804,10 @@ class MainActivity: ComponentActivity(){
             val readerScroll=key(mail.identity){rememberScrollState()}
             var details by remember(mail.identity){mutableStateOf(false)}
             val pageTranslating=mail.identity in translatingIds
+            val googleActive=pageTranslating && readerTranslationEngine=="google"
+            val googleState=remember(pageAcc.owner,mail.identity,mail.messageId,mail.title,mail.body,mail.html){GoogleReaderState()}
             Column(Modifier.fillMaxSize().verticalScroll(readerScroll).padding(start=12.dp,end=12.dp,top=pad.calculateTopPadding()+8.dp,bottom=pad.calculateBottomPadding()+16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-             T(mail.title,22,true,lines=10)
+             T(if(googleActive)googleDisplaySubject(mail.title,googleState.plan,googleState.result) else mail.title,22,true,lines=10)
              Row(verticalAlignment=Alignment.CenterVertically){
               T(senderLabel(mail.from),16,true,a,Modifier.weight(1f))
               T(stamp(mail.time),12,c=muted)
@@ -828,14 +830,15 @@ class MainActivity: ComponentActivity(){
              }else if(pageTranslating && readerTranslationEngine==null){
               T("正在读取翻译设置…",14,c=muted)
               Action("查看原文",true){translatingIds.remove(mail.identity)}
+             }else if(googleActive){
+              if(!markup.isNullOrBlank())HtmlReader(markup,size,pageAcc.owner,vault,googleState.plan,googleState.result){ }
+              else androidx.compose.foundation.text.selection.SelectionContainer{T(googleDisplayPlain(mail.body,googleState.plan,googleState.result),size,lines=Int.MAX_VALUE)}
+              GoogleReaderTranslation(vault,stores.db(pageAcc.slot),pageAcc,mail,
+                  active=stack.lastOrNull()=="reader" && page==pagerState.currentPage && !pagerState.isScrollInProgress,
+                  onOriginal={translatingIds.remove(mail.identity)},state=googleState)
              }else{
               if(!markup.isNullOrBlank())HtmlReader(markup,size,pageAcc.owner,vault){ }
               else androidx.compose.foundation.text.selection.SelectionContainer{T(mail.body,size,lines=Int.MAX_VALUE)}
-              if(pageTranslating && readerTranslationEngine=="google"){
-               GoogleReaderTranslation(vault,stores.db(pageAcc.slot),pageAcc,mail,size,
-                   active=stack.lastOrNull()=="reader" && page==pagerState.currentPage && !pagerState.isScrollInProgress,
-                   onOriginal={translatingIds.remove(mail.identity)})
-              }
              }
              IncomingFiles(pageAcc,mail,stores,!busy)
             }

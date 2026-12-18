@@ -100,5 +100,20 @@ fun main() {
     val whitespace = "\n \t\n"
     check(googleTextPlan("", whitespace, null).body.uploads().isEmpty())
     check(googleTextPlan("", whitespace, null).body.joined() == whitespace)
-    println("Google text planning: safe HTML, literal addresses/code, Unicode, lossless encoded-budget chunks OK")
+
+    // HTML plans keep source TextNode slices for in-place write-back.
+    val mapped = googleTextPlan("Subject", "", "<p>Hello <b>world</b></p><p>Hidden <span hidden>secret</span></p>")
+    val mappedCount = requireNotNull(mapped.nodeCount)
+    check(mappedCount > 0)
+    for (piece in mapped.body) {
+        if (piece.slices.isEmpty()) continue
+        check(piece.slices.all { it.node in 0 until mappedCount && it.start >= 0 && it.end > it.start })
+        check(piece.slices.sumOf { it.end - it.start } == piece.text.length)
+    }
+    val inlineMapped = mapped.body.single { it.translate && "Hello" in it.text }
+    check(inlineMapped.text == "Hello world" && inlineMapped.slices.size == 2)
+    check(mapped.body.none { "secret" in it.text })
+    val plainMapped = googleTextPlan("", "Hello", null)
+    check(plainMapped.nodeCount == null && plainMapped.body.all { it.slices.isEmpty() })
+    println("Google text planning: safe HTML, literal addresses/code, Unicode, lossless encoded-budget chunks, node slices OK")
 }

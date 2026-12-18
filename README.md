@@ -2,7 +2,7 @@
 
 拾信是一款在 Android 手机上开发和编译的多账户邮箱客户端，界面基于 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)。应用采用本地缓存优先的方式：打开先看已缓存邮件，下拉才手动刷新；没有邮件推送、常驻收信服务或定时轮询。
 
-当前开发基线为 `0.6.83-google-ua-fix`（versionCode 103）· Android 12 及以上 · ARM64 · Release 测试版。每次构建交付前递增 versionCode 与 versionName。
+当前开发基线为 `0.6.84-google-inplace`（versionCode 104）· Android 12 及以上 · ARM64 · Release 测试版。每次构建交付前递增 versionCode 与 versionName。
 
 ## 功能
 
@@ -40,7 +40,7 @@
 - 渲染结果缓存：`pictures(html, remote)` 的最终内容/缺失数/设计宽度按 `html + remote` 指纹加密缓存在 `LocalVault`（kind `render`，上限 4MB），再次打开同一封邮件直接命中缓存，不再重新解析或下载图片；图片只走单趟加载，图片策略为「每封手动加载」时仍保留「加载本封图片」入口；旧版缓存（sx5 及更早）首次打开会先显示「正在更新排版…」并重新下载一次原始 HTML，写回 sx6 后不再重复下载。
 - HTML 与纯文本阅读：保留发件人原始 HTML、`<style>`、`class`/`id` 与响应式 `@media` 规则，只移除脚本、iframe、表单、事件属性与脚本链接，不再逐元素改写排版；WebView 仍禁 JS、禁网络、禁文件访问，CSP 只允许内联样式与 `data:` 图片。支持远程图片（下载时使用移动端 Chrome UA）、CID/内嵌图片、Base64 图片、内联 CSS 背景图；固定宽度（无 max-width 媒体查询）的桌面模板按自身布局宽度通过 viewport 整体缩放适配，响应式邮件走设备宽度。
 - 附件、写信、回复、转发、抄送、密送和本地草稿；附件与草稿加密存储。
-- 翻译使用自选的 AI 供应商配置（不使用微软/Google 网页翻译或本地离线模型）：一条配置保存供应商名称、协议、基础 URL、API Key、模型列表与默认模型、可选模型列表 URL 和自定义请求头。支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 三种协议；内置预设：自定义供应商、OpenAI（`https://api.openai.com/v1`）、DeepSeek（`https://api.deepseek.com`）、Xiaomi MiMo（`https://api.xiaomimimo.com/v1`）、OpenCode Go（`https://opencode.ai/zen/go/v1`），选择预设自动填入协议、基础 URL 和默认模型列表 URL。
+- 翻译默认使用 Google 在线翻译（无需 Key，见下方「Google 在线翻译」），也可在「设置 → 邮件翻译」切换为自选的 AI 供应商配置（不使用微软网页翻译或本地离线模型）：一条配置保存供应商名称、协议、基础 URL、API Key、模型列表与默认模型、可选模型列表 URL 和自定义请求头。支持 OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 三种协议；内置预设：自定义供应商、OpenAI（`https://api.openai.com/v1`）、DeepSeek（`https://api.deepseek.com`）、Xiaomi MiMo（`https://api.xiaomimimo.com/v1`）、OpenCode Go（`https://opencode.ai/zen/go/v1`），选择预设自动填入协议、基础 URL 和默认模型列表 URL。
 - 供应商配置页可编辑已有配置、测试连接（用当前配置真实翻译 `hello, world` 并只显示中文译文）、获取并保存模型列表（写入当前配置的模型列表与默认模型）、选择默认模型、自定义模型列表 URL（留空使用 `基础 URL/models`）以及自定义请求头（每行 `Name: value`，同名覆盖内置头，允许覆盖 `Authorization`）。编辑时 API Key 留空保留已保存密钥；Key、请求头与配置均加密保存在本机。阅读器点击翻译直接出译文、只显示译文不提供双语对照，支持常用 10 种语言切换并缓存结果（默认语言保存在本机）；支持本地 AI 网关，其他外部地址要求 HTTPS，翻译缓存指纹包含协议与请求头。
 - 阅读器会从主题和正文里识别验证码（支持中英文常见提示语、全角数字与 `483 920`／`483-920` 写法），在标题下方提供一键复制；电话、订单号、快递单号、金额、日期与编号类数字不会被当成验证码，未出现验证码提示语时不显示。
 - 阅读器「更多」可归档、移动到服务器文件夹或 Gmail 用户标签、移入回收站。操作写回服务器并确认成功后，才清理对应账户的本地收件箱记录；失败时保留本地记录并提示。
@@ -107,13 +107,13 @@ printf 'sdk.dir=%s/.tools/sdk\n' "$PWD" > local.properties
 本项目尚未指定开源许可证。
 
 
-## Google 在线翻译（v0.6.77）
+## Google 在线翻译（v0.6.84）
 
 - 设置 → 邮件翻译 → 阅读页翻译可切换「Google 在线翻译 / AI 模型」，默认 Google，无 Key。Google 固定简体中文；原 AI 服务配置和流程保留。
-- 阅读器底栏「翻译」仅在用户点击后工作；Google 翻译期间原文正文保持显示，译文分块完成后在正文下方逐步追加（不屏蔽原邮件），切换「原文」隐藏译文。翻译区内只展示译文与取消/重试/查看原文按钮，不再在邮件内显示进度、部分译文或错误说明；翻译失败直接弹出 Toast 提示原因。首次请求前必须同意把选中的邮件内容发送给 Google；取消不上传，同意本机保存。
+- 阅读器底栏「翻译」仅在用户点击后工作；Google 译文原位替换显示：HTML 正文按原文本节点逐块写回译文（保留原排版、样式、链接与图片，不在正文下方追加译文区），纯文本正文按原段落逐块替换，主题在全部可译块完成后替换标题；尚未译完或失败的块保留原文，结构校验不通过时整封回退原文。翻译期间只保留取消/重试/查看原文控件，不再显示进度、部分译文或错误说明；翻译失败直接弹出 Toast 提示原因。首次请求前必须同意把选中的邮件内容发送给 Google；取消不上传，同意本机保存。
 - 使用手机直连 `https://translate.googleapis.com/translate_a/single` 的 GTX `client=gtx&sl=auto&tl=zh-CN&dj=1&dt=t&ie=UTF-8&q=…` 非正式免 Key 端点，主端点被限流/不可用时自动改试 Google 另一直接端点 `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=zh-CN&q=…`；两个端点均显式发送移动端浏览器 `User-Agent`（`MOBILE_UA`，与图片下载一致），避免 Android 默认 `Dalvik/…` UA 被 Google 302 重定向到 `/sorry/index` 人机验证页。仍被跳往 `/sorry` 或返回 403 时归类为限流并提示稍后重试。不是官方 Cloud Translation API，不承诺永久免费无限量；可用性、限流、条款可能变化。不接付费云翻译、ML Kit、自建中转、代理轮换或 IP 轮换。
-- 主题和正文分开翻译，译文为安全纯文本、仅供参考，可切回原文。切页、离开阅读器或旋转/重建不会自动续传，需再次点击；取消或部分失败保留已译成功块，未译块不再插入占位提示文字。
+- 主题和正文分开翻译，译文作为安全纯文本写回（HTML 特殊字符转义，不执行译文中的标签），可随时切回原文。切页、离开阅读器或旋转/重建不会自动续传，需再次点击；取消或部分失败保留已译成功块，未译块继续显示原文、不插入占位提示文字。
 - 邮箱地址、链接、可识别代码不上传，以 literal 保留；jsoup 离线提取可见正文并排除脚本、样式、图片、表单、隐藏内容等。CSS 采用尽力而为策略：本地能识别的隐藏规则会移除对应元素，@media/@supports/@import、外部样式表、CSS 转义、var()/calc()、transform 等无法离线判定的样式会被忽略，不再拒绝整封邮件翻译（不是浏览器级样式引擎，极少数被复杂 CSS 隐藏的内容可能被一并翻译）。上游纯文本正文的 64,000 字符静默截断已移除；仍有响应/资源上限，过大返回会显式报错。
 - 内部按文本优先段落/句子、保守的编码后字节预算分块；1800/2200 是本地策略不是 Google 官方限制。串行请求，网络/超时/5xx 最多三次尝试，指数退避；429 尊重 Retry-After，长等待停止提示稍后重试。
-- 缓存复用加密的私有 LocalVault.TRANSLATION（不备份、随账户删除清理，跟随邮件移动/重置/内容更新清理），键含账户隔离标识、邮件范围、内容哈希、引擎及目标语言；设置可清除全部译文。清除操作增加 generation 防止进行中的迟到分块回写。
+- 缓存复用加密的私有 LocalVault.TRANSLATION（不备份、随账户删除清理，跟随邮件移动/重置/内容更新清理），键含账户隔离标识、邮件范围、内容哈希、引擎及目标语言；设置可清除全部译文。引擎指纹升级为 `google-gtx-v2`，旧版 `gtx-v1` 追加式译文缓存不再复用并在清理时一并删除。清除操作增加 generation 防止进行中的迟到分块回写。
 - 不配置 HTTP 正文日志或崩溃上报；请求 URL 不写日志。短文本模拟请求验证了端点可访问；真实邮件与完整 UI 交互未验证。

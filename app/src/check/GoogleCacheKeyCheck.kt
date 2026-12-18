@@ -16,5 +16,11 @@ fun main() {
     check(key != googleCacheRef(owner, mail.copy(uid=8)))
     check(googleCachePrefix(mail) == googleCachePrefix(mail.copy(body="Changed")))
     check(!key.contains("example") && !key.contains("Hello"))
-    println("Google GTX cache keys: owner/mail isolation, source invalidation and stable flag changes passed")
+    check(key.startsWith("gtx-v2:") && googleCachePrefix(mail).startsWith("gtx-v2:"))
+    val legacyPrefix = googleLegacyCachePrefix(mail)
+    check(legacyPrefix.startsWith("gtx-v1:") && legacyPrefix.endsWith(googleMailScope(mail) + ":"))
+    check(googleCachePrefixes(mail) == listOf(googleCachePrefix(mail), legacyPrefix))
+    val legacyKey = legacyPrefix + fingerprint(owner, mail.title, mail.body.orEmpty(), mail.html.orEmpty(), "zh-CN", "google-gtx-v1")
+    check(key != legacyKey && legacyKey.startsWith(legacyPrefix))
+    println("Google GTX cache keys: v2 prefix, legacy v1 cleanup, owner/mail isolation, source invalidation and stable flag changes passed")
 }

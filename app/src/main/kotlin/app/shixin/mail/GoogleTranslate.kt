@@ -20,7 +20,7 @@ import javax.net.ssl.HttpsURLConnection
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-internal const val GOOGLE_GTX_ENGINE = "google-gtx-v1"
+internal const val GOOGLE_GTX_ENGINE = "google-gtx-v2"
 internal enum class GoogleFailure(val message: String) {
     NETWORK("无法连接 Google，请检查网络后重试"),
     TIMEOUT("Google 翻译请求超时，请重试"),

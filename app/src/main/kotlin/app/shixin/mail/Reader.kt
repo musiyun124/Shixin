@@ -10,7 +10,11 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.ui.unit.dp
 import org.json.JSONObject
 
-@Composable internal fun HtmlReader(html:String,size:Int,owner:String,vault:LocalVault,fallback:()->Unit){
+@Composable internal fun HtmlReader(
+    html:String,size:Int,owner:String,vault:LocalVault,
+    googlePlan:GooglePlan?=null,googleResult:GoogleResult?=null,
+    fallback:()->Unit
+){
  val height=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
  val app=LocalContext.current.applicationContext
  val policy=remember(html){app.getSharedPreferences("sample",0).getInt("remoteImages",2)}
@@ -35,11 +39,20 @@ import org.json.JSONObject
  if(policy!=3 && html.contains("data-sx=\"https",true) && !remote)Action("加载本封图片"){remote=true}
  if(loading && result==null)T("正在排版…",13)
  val rendered=result?:return
- val content=rendered.content
+ val baseContent=rendered.content
+ var shownContent by remember(baseContent){mutableStateOf(baseContent)}
+ LaunchedEffect(baseContent,googlePlan,googleResult){
+  val next=if(googlePlan==null) baseContent else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){
+   googleTranslatedHtml(baseContent,googlePlan,googleResult)
+  }
+  shownContent=next
+ }
+ val content=shownContent
  BoxWithConstraints(Modifier.fillMaxWidth()) {
  val designWidth=rendered.designWidth
  val viewport=if(designWidth!=null && designWidth>maxWidth.value) "width=$designWidth" else "width=device-width,initial-scale=1"
- key(content,size,viewport){
+ val page=remember(content,size,viewport){WebPage("""<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src data:;style-src 'unsafe-inline';base-uri 'none';form-action 'none'"><meta name="viewport" content="$viewport"><style>${mobileStyle(size)}</style><body>$content</body>""")}
+ key(baseContent,size,viewport){
  val context = LocalContext.current
  var pendingLink by remember { mutableStateOf<Uri?>(null) }
  pendingLink?.let { link ->
@@ -78,13 +91,19 @@ import org.json.JSONObject
      };return true
     }
    }
-   val page="""<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src data:;style-src 'unsafe-inline';base-uri 'none';form-action 'none'"><meta name="viewport" content="$viewport"><style>${mobileStyle(size)}</style><body>${content}</body>"""
-   loadDataWithBaseURL("https://mail.invalid/",page,"text/html","UTF-8",null)
+   tag=page
+   loadDataWithBaseURL("https://mail.invalid/",page.html,"text/html","UTF-8",null)
   }
- },onRelease={it.destroy()},update={})}
+ },onRelease={it.destroy()},update={view->
+  if(view.tag!==page){
+   view.tag=page
+   view.loadDataWithBaseURL("https://mail.invalid/",page.html,"text/html","UTF-8",null)
+  }
+ })}
  }
 }
 
+private class WebPage(val html:String)
 private fun renderCacheKey(html:String,remote:Boolean) = fingerprint("sx-render-v1",html,if(remote)"remote" else "local")
 private fun encodeRender(r:RenderedMail)=JSONObject().put("c",r.content).put("m",r.missing).put("w",r.designWidth?:JSONObject.NULL).toString()
 private fun decodeRender(raw:String):RenderedMail{
