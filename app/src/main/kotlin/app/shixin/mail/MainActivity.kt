@@ -98,7 +98,7 @@ class MainActivity: ComponentActivity(){
        selected=slot;page=0;filter=MailTab.ALL;accountForm=null;open=0L
        while(stack.size>1)stack.removeAt(stack.lastIndex)
    }
-   var busy by remember{mutableStateOf(true)};var note by remember{mutableStateOf("读取本地缓存…")}
+   var busy by remember{mutableStateOf(true)};var note by remember{mutableStateOf("")}
    var eager by remember{mutableStateOf(prefs.getBoolean("eager",false))}
    var count by remember { mutableIntStateOf(pageSize(prefs.getInt("count", 50))) }
    var preview by remember{mutableStateOf(prefs.getBoolean("preview",true))}
@@ -129,8 +129,8 @@ class MainActivity: ComponentActivity(){
     catch(e:Exception){note="操作失败，请检查网络、授权码或缓存后重试"}finally{busy=false;ready=true}}
    }
    LaunchedEffect(Unit){
-    busy=false
-    if(initialAccounts!=null) ready=true else job("读取缓存…"){""}
+    if(initialAccounts!=null){busy=false;ready=true;note=""}
+    else{busy=false;job(""){""}}
    }
    var loadingOlder by remember{mutableStateOf(false)}
    fun finishGoogle(token:String?){

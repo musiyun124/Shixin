@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 101
-  versionName = "0.6.81-cold-start-inbox"
+  versionCode = 102
+  versionName = "0.6.82-hide-cache-note"
  }
  buildFeatures { compose = true }
  packaging {
