@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.82-hide-cache-note`（versionCode 102），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 当前源码版本：`0.6.83-google-ua-fix`（versionCode 103），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
 - 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.79 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `5b7e93ecc6e8216eae604434784cc2412d8b337a7e7bc49cdeb0b028be2fb879`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `886f2f9dfbe3389581198fd5424911ff7fb2fdbf8b11b90881a0b214d7442ce6`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -338,3 +338,12 @@ git push origin main
 - 版本：versionCode 101→102，versionName `0.6.81-cold-start-inbox`→`0.6.82-hide-cache-note`。
 - 验证：check-mail 离线测试通过；Release 构建（含 Lint Vital）、v3 签名证书 `8c4b5631...3dc417`、zipalign、ZIP 完整性、badging versionCode 102 通过；ART 10 项冒烟通过；APK 已同步 Download（SHA-256 `5b7e93ecc6e8216eae604434784cc2412d8b337a7e7bc49cdeb0b028be2fb879`）。
 - 未验证：真机冷启动首帧与异步兜底路径的实际观感（未重新安装运行 APK）。
+
+
+## v0.6.83 修复 Google 翻译默认 UA 被拦截
+
+- 根因：`GoogleTranslate.kt` 的 `googleGet()` 用 `HttpsURLConnection` 请求主端点 `translate.googleapis.com/translate_a/single` 与备用端点 `clients5.google.com/translate_a/t`，未显式设置 `User-Agent`，Android 默认发送 `Dalvik/2.1.0 (...)`；Google 对 Dalvik/空 UA 均返回 HTTP 302 跳转 `https://www.google.com/sorry/index` 人机验证页。App 不跟随重定向且把非 2xx 归为 `GoogleFailure.HTTP`，因此始终提示「Google 翻译服务暂时不可用，请稍后重试」。诊断见 `output/diag/`（不入库）。
+- 改动：`GoogleTranslate.kt` 新增 `configureGoogleConnection()` 统一设置请求方法、禁重定向、超时、缓存、`Accept: application/json` 与 `User-Agent: MOBILE_UA`（复用 `TextPlan.kt` 既有移动端浏览器 UA 常量），`googleGet()` 调用它；`GoogleHttpResponse` 增加 `blocked: Boolean`，仅检测 3xx/4xx 的 `Location` 是否包含 `/sorry`（不保存/不记录 Location，避免回显查询原文），被拦截时归类为 `GoogleFailure.RATE`（仍保留无 Location 的 302/403 为 `HTTP`）。`GoogleTranslateCheck.kt` 新增连接属性断言（含 UA 为 `MOBILE_UA` 且非 `Dalvik`）及 `/sorry` 拦截归类断言。
+- 版本：versionCode 102→103，versionName `0.6.82-hide-cache-note`→`0.6.83-google-ua-fix`；README 同步版本基线与 Google 翻译 UA/限流说明。
+- 验证：`bash check-mail.sh` 全部离线测试通过；Release 构建（含 Lint Vital）、v3 签名证书 `8c4b5631...3dc417`、zipalign、ZIP 完整性、badging versionCode 103 / versionName `0.6.83-google-ua-fix` 通过；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）通过。真机 ART 探测（app_process64 加载签名 APK 内编译代码，仅公开短文本 `Hello, world!`）：`googleTranslateRequest`、`googleHttpRequest`、`googleFallbackHttpRequest` 均返回 HTTP 200（fallback=false/true 各自 200，blocked=false），主/备用解析均为「你好世界！」；设备默认 `http.agent` 仍为 Dalvik，但请求显式携带 `MOBILE_UA`。APK 已同步 Download（SHA-256 `886f2f9dfbe3389581198fd5424911ff7fb2fdbf8b11b90881a0b214d7442ce6`）。
+- 未验证：真机安装后点击翻译的完整 UI/Toast/缓存流程；Google 后续若调整非正式端点或要求额外校验，仍可能返回限流/人机验证（此时提示限流，不保证长期可用）。

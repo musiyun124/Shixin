@@ -66,6 +66,19 @@ fun main() = runBlocking {
     fails(GoogleFailure.MALFORMED) { GoogleHttpResponse(200, "x".repeat(262145)) }
     fails(GoogleFailure.HTTP) { GoogleHttpResponse(403) }
     fails(GoogleFailure.HTTP) { GoogleHttpResponse(302) }
+    fails(GoogleFailure.RATE) { GoogleHttpResponse(302, blocked = true) }
+    fails(GoogleFailure.RATE) { GoogleHttpResponse(403, blocked = true) }
+
+    // Android's default Dalvik UA is rejected by Google; both endpoints must send MOBILE_UA.
+    val connection = FixtureHttpsConnection()
+    configureGoogleConnection(connection)
+    check(connection.requestMethod == "GET")
+    check(!connection.instanceFollowRedirects)
+    check(connection.connectTimeout == 15000 && connection.readTimeout == 20000)
+    check(!connection.useCaches)
+    check(connection.getRequestProperty("Accept") == "application/json")
+    check(connection.getRequestProperty("User-Agent") == MOBILE_UA)
+    check(!connection.getRequestProperty("User-Agent").startsWith("Dalvik"))
     fails(GoogleFailure.MALFORMED) { GoogleHttpResponse(200, "not-json", fallback = true) }
     fails(GoogleFailure.EMPTY) { GoogleHttpResponse(200, "[]", fallback = true) }
     val fallbackOk = googleTranslate(single, transport = { GoogleHttpResponse(200, """[["备用译文","en"]]""", fallback = true) }, sleeper = {})
@@ -106,3 +119,12 @@ fun main() = runBlocking {
 }
 
 private fun JSONObjectFixture(text: String): String = org.json.JSONObject().put("sentences", org.json.JSONArray().put(org.json.JSONObject().put("trans", text))).toString()
+
+private class FixtureHttpsConnection : javax.net.ssl.HttpsURLConnection(java.net.URL("https://example.invalid/")) {
+    override fun connect() {}
+    override fun disconnect() {}
+    override fun usingProxy() = false
+    override fun getCipherSuite(): String? = null
+    override fun getLocalCertificates(): Array<java.security.cert.Certificate>? = null
+    override fun getServerCertificates(): Array<java.security.cert.Certificate>? = null
+}

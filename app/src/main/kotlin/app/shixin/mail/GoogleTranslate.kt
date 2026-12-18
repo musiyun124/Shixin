@@ -30,7 +30,14 @@ internal enum class GoogleFailure(val message: String) {
     EMPTY("Google 翻译未返回译文，请重试")
 }
 internal class GoogleTranslationException(val failure: GoogleFailure) : Exception(failure.message)
-internal data class GoogleHttpResponse(val status: Int, val body: String = "", val retryAfter: String? = null, val fallback: Boolean = false)
+internal data class GoogleHttpResponse(
+    val status: Int,
+    val body: String = "",
+    val retryAfter: String? = null,
+    val fallback: Boolean = false,
+    /** Google redirected to its human-verification page; never stores the Location URL. */
+    val blocked: Boolean = false
+)
 
 /** Only successful chunks are stored. The signature prevents cross-document reuse. */
 internal data class GoogleResult(
@@ -186,22 +193,33 @@ internal suspend fun googleTranslateRequest(text: String): GoogleHttpResponse {
     }
 }
 
-private suspend fun googleGet(uri: Uri, fallback: Boolean): GoogleHttpResponse = withContext(Dispatchers.IO) {
-    currentCoroutineContext().ensureActive()
-    require(uri.toString().length <= 2200) // internal conservative complete-URL budget, not an API limit
-    val connection = URL(uri.toString()).openConnection() as HttpsURLConnection
+/**
+ * Shared request setup for both Google endpoints. Android's default Dalvik User-Agent is
+ * redirected to /sorry by Google, so send the same mobile browser UA used elsewhere.
+ */
+internal fun configureGoogleConnection(connection: HttpsURLConnection) {
     connection.requestMethod = "GET"
     connection.instanceFollowRedirects = false
     connection.connectTimeout = 15000
     connection.readTimeout = 20000
     connection.useCaches = false
     connection.setRequestProperty("Accept", "application/json")
+    connection.setRequestProperty("User-Agent", MOBILE_UA)
+}
+
+private suspend fun googleGet(uri: Uri, fallback: Boolean): GoogleHttpResponse = withContext(Dispatchers.IO) {
+    currentCoroutineContext().ensureActive()
+    require(uri.toString().length <= 2200) // internal conservative complete-URL budget, not an API limit
+    val connection = URL(uri.toString()).openConnection() as HttpsURLConnection
+    configureGoogleConnection(connection)
     suspendCancellableCoroutine { continuation ->
         continuation.invokeOnCancellation { connection.disconnect() }
         try {
             if (continuation.isActive) {
                 val status = connection.responseCode
                 val retry = connection.getHeaderField("Retry-After")
+                // Location can echo the query text: only detect Google's /sorry redirect, never retain it.
+                val blocked = status in 300..499 && connection.getHeaderField("Location")?.contains("/sorry") == true
                 val body = if (status in 200..299) connection.inputStream.use { stream ->
                     val out = ByteArrayOutputStream()
                     val bytes = ByteArray(4096)
@@ -214,8 +232,8 @@ private suspend fun googleGet(uri: Uri, fallback: Boolean): GoogleHttpResponse =
                     }
                     out.toString("UTF-8")
                 } else "" // Do not expose or persist service error bodies.
-                if (status !in 200..299) android.util.Log.w("GoogleGTX", (if (fallback) "fallback" else "primary") + " http status " + status)
-                if (continuation.isActive) continuation.resume(GoogleHttpResponse(status, body, retry, fallback))
+                if (status !in 200..299) android.util.Log.w("GoogleGTX", (if (fallback) "fallback" else "primary") + " http status " + status + (if (blocked) " blocked" else ""))
+                if (continuation.isActive) continuation.resume(GoogleHttpResponse(status, body, retry, fallback, blocked))
             }
         } catch (e: Exception) {
             if (continuation.isActive) continuation.resumeWithException(when (e) {
@@ -267,7 +285,7 @@ internal suspend fun googleTranslate(
                         retryable = waitMillis <= 8000
                     }
                     else -> {
-                        failure = GoogleFailure.HTTP
+                        failure = if (response.blocked) GoogleFailure.RATE else GoogleFailure.HTTP
                         retryable = response.status in 500..599
                     }
                 }

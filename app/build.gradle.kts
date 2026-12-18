@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 102
-  versionName = "0.6.82-hide-cache-note"
+  versionCode = 103
+  versionName = "0.6.83-google-ua-fix"
  }
  buildFeatures { compose = true }
  packaging {

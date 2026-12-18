@@ -2,7 +2,7 @@
 
 拾信是一款在 Android 手机上开发和编译的多账户邮箱客户端，界面基于 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)。应用采用本地缓存优先的方式：打开先看已缓存邮件，下拉才手动刷新；没有邮件推送、常驻收信服务或定时轮询。
 
-当前开发基线为 `0.6.82-hide-cache-note`（versionCode 102）· Android 12 及以上 · ARM64 · Release 测试版。每次构建交付前递增 versionCode 与 versionName。
+当前开发基线为 `0.6.83-google-ua-fix`（versionCode 103）· Android 12 及以上 · ARM64 · Release 测试版。每次构建交付前递增 versionCode 与 versionName。
 
 ## 功能
 
@@ -111,7 +111,7 @@ printf 'sdk.dir=%s/.tools/sdk\n' "$PWD" > local.properties
 
 - 设置 → 邮件翻译 → 阅读页翻译可切换「Google 在线翻译 / AI 模型」，默认 Google，无 Key。Google 固定简体中文；原 AI 服务配置和流程保留。
 - 阅读器底栏「翻译」仅在用户点击后工作；Google 翻译期间原文正文保持显示，译文分块完成后在正文下方逐步追加（不屏蔽原邮件），切换「原文」隐藏译文。翻译区内只展示译文与取消/重试/查看原文按钮，不再在邮件内显示进度、部分译文或错误说明；翻译失败直接弹出 Toast 提示原因。首次请求前必须同意把选中的邮件内容发送给 Google；取消不上传，同意本机保存。
-- 使用手机直连 `https://translate.googleapis.com/translate_a/single` 的 GTX `client=gtx&sl=auto&tl=zh-CN&dj=1&dt=t&ie=UTF-8&q=…` 非正式免 Key 端点，主端点被限流/不可用时自动改试 Google 另一直接端点 `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=zh-CN&q=…`；不是官方 Cloud Translation API，不承诺永久免费无限量；可用性、限流、条款可能变化。不接付费云翻译、ML Kit、自建中转、代理轮换或 IP 轮换。
+- 使用手机直连 `https://translate.googleapis.com/translate_a/single` 的 GTX `client=gtx&sl=auto&tl=zh-CN&dj=1&dt=t&ie=UTF-8&q=…` 非正式免 Key 端点，主端点被限流/不可用时自动改试 Google 另一直接端点 `https://clients5.google.com/translate_a/t?client=dict-chrome-ex&sl=auto&tl=zh-CN&q=…`；两个端点均显式发送移动端浏览器 `User-Agent`（`MOBILE_UA`，与图片下载一致），避免 Android 默认 `Dalvik/…` UA 被 Google 302 重定向到 `/sorry/index` 人机验证页。仍被跳往 `/sorry` 或返回 403 时归类为限流并提示稍后重试。不是官方 Cloud Translation API，不承诺永久免费无限量；可用性、限流、条款可能变化。不接付费云翻译、ML Kit、自建中转、代理轮换或 IP 轮换。
 - 主题和正文分开翻译，译文为安全纯文本、仅供参考，可切回原文。切页、离开阅读器或旋转/重建不会自动续传，需再次点击；取消或部分失败保留已译成功块，未译块不再插入占位提示文字。
 - 邮箱地址、链接、可识别代码不上传，以 literal 保留；jsoup 离线提取可见正文并排除脚本、样式、图片、表单、隐藏内容等。CSS 采用尽力而为策略：本地能识别的隐藏规则会移除对应元素，@media/@supports/@import、外部样式表、CSS 转义、var()/calc()、transform 等无法离线判定的样式会被忽略，不再拒绝整封邮件翻译（不是浏览器级样式引擎，极少数被复杂 CSS 隐藏的内容可能被一并翻译）。上游纯文本正文的 64,000 字符静默截断已移除；仍有响应/资源上限，过大返回会显式报错。
 - 内部按文本优先段落/句子、保守的编码后字节预算分块；1800/2200 是本地策略不是 Google 官方限制。串行请求，网络/超时/5xx 最多三次尝试，指数退避；429 尊重 Retry-After，长等待停止提示稍后重试。
