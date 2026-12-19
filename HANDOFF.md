@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.86-google-no-flashback`（versionCode 106），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 当前源码版本：`0.6.87-google-status-bar`（versionCode 107），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
 - 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.85 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `66bd0af7b36fe198158429a565dc537716278ee516edf2c3ea47799e2a77950f`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `c1e74bd459c0fcfe1909c7ecaf8d1da98f92b32c8eb17773e8f34525c75c4965`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -380,3 +380,17 @@ git push origin main
 - 版本与测试：versionCode 105→106，versionName `0.6.85-google-fontsize-fix`→`0.6.86-google-no-flashback`；`check-mail.sh` 加入 `GoogleReaderGate.kt` 与新增 `GoogleReaderGateCheck.kt`（活动判定、id 清理、请求代次断言）；README 同步版本基线与翻译行为说明。
 - 验证：`bash check-mail.sh` 全部离线测试通过（含 `GoogleReaderGateCheckKt`）；Release 构建与签名已完成，`output/Shixin-release.apk` 校验通过：v3 签名证书 `8c4b5631...3dc417`、`zipalign -c 4`、`unzip -tq` 完整性、`aapt2 dump badging` versionCode 106 / versionName `0.6.86-google-no-flashback`；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `66bd0af7b36fe198158429a565dc537716278ee516edf2c3ea47799e2a77950f`，两端一致）。
 - 未验证：未安装 APK 在真机上实测翻译过程中滚动/翻页/拖拽抖动的 UI 观感、完整点击翻译流程与长邮件分块取消/重试；相关逻辑由离线 `GoogleReaderGateCheck`、编译及 ART 冒烟覆盖。
+
+
+## v0.6.87 Google 翻译状态栏与阅读器高度修复
+
+- 用户反馈：Google 翻译控件（取消/重试/查看原文按钮行）位于正文下方，阅读时需滚到底部操作且缺少翻译进度/状态提示；短邮件（如 Cloudflare）WebView 固定整屏高度并在页脚后留下半屏空白。
+- 改动：
+  - 新增 `GoogleStatusBar.kt` 纯逻辑：`googleStatusModel(running, result, localError, requested, consent)` 推导四态（TRANSLATING/COMPLETE/FAILED/PAUSED）的文案、进度与右侧动作，进度仅在 `result.total > 0` 时显示「已完成 X/Y 块」，重试/继续按钮沿用旧行为 `enabled = consent != null`，`requested && consent != false` 时保持翻译中避免闪「已暂停」。
+  - `GoogleTranslationUi.kt`：`GoogleReaderState` 增加 `consent/requested/attempt` 状态及 `onCancel/onRetry/onOriginal` 回调；`GoogleTranslationContent` 改用共享状态字段，`clearTranslation()` 置 `requested=false` 并清空 plan/result/running/localError，`SideEffect` 注册状态栏回调，`onDispose` 重置全部状态与回调；删除正文下方按钮 Row，保留 Confirm 同意弹窗与 Toast；新增 `GoogleTranslationStatusBar(state, active)` 单行状态栏（约 40dp 高、12dp 圆角、深浅色配色区分，翻译中转圈 + 进度 + 红色取消，完成「文A 已翻译 ✓ 完成」+「查看原文 >」，失败/暂停「翻译失败」/「已暂停」+「重试」/「继续翻译」）。
+  - `MainActivity.kt`：阅读页页头（标题/发件人/时间/验证码/提示）之后、正文分支之前插入 `if(googleActive) GoogleTranslationStatusBar(googleState, googlePageActive)`，复用 `googlePageActive = googleReaderPageActive(...)`；`GoogleReaderTranslation` 保留原位仅做副作用与弹窗。
+  - `Reader.kt`：删除 `webHeight` 状态及 `onPageFinished` 的 300ms/1000ms `contentHeight` 写回（只设 `ready=true`）；WebView 设置 `MATCH_PARENT × WRAP_CONTENT` 布局参数，外层用 `Box(heightIn(min=80.dp, max=(height*8).dp))` 包裹 `AndroidView(Modifier.fillMaxWidth())`，由 WebView 自适应真实内容高度；保留 key/page 复用、增量 loadDataWithBaseURL、安全设置、CSP、链接确认与 renderGeneration。
+  - 新增 `app/src/check/GoogleStatusBarCheck.kt` 覆盖四态、部分完成按失败、进度文案、consent 三种值与 requested 开关；`check-mail.sh` 加入 `GoogleStatusBar.kt` 与 `GoogleStatusBarCheck.kt`。README 更新版本基线、Google 翻译状态栏与阅读器自适应高度说明。
+- 版本：versionCode 106→107，versionName `0.6.86-google-no-flashback`→`0.6.87-google-status-bar`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（含新增 `GoogleStatusBarCheckKt`）；Gradle `:app:assembleRelease` BUILD SUCCESSFUL；v3 签名证书 `8c4b5631...3dc417`、`zipalign -c 4`、`unzip -tq` 完整性、`aapt2 dump badging` versionCode 107 / versionName `0.6.87-google-status-bar` 通过；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部通过；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `c1e74bd459c0fcfe1909c7ecaf8d1da98f92b32c8eb17773e8f34525c75c4965`，两端一致）。
+- 限制/未验证：未安装 APK 在真机上实测状态栏四态切换观感（转圈动画、点击取消/重试/继续/查看原文、深色模式配色）与 WebView wrap_content 在各类邮件模板/图片延迟加载/译文逐块刷新下的真实高度变化；逻辑由离线 `GoogleStatusBarCheck`、编译与 ART 冒烟覆盖。

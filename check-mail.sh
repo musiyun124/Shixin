@@ -33,7 +33,7 @@ sources=("$d/MailContacts.kt" app/src/check/ContactsCheck.kt "$d/MailTabs.kt" ap
          "$tmp/Models.kt" "$tmp/DraftParts.kt" "$tmp/LocalDraft.kt"
          app/src/check/{TestVault,JsonAdapter,FileFlowCheck,OutboxCheck,AttachmentCheck}.kt)
 if [[ -e app/src/check/TranslationCheck.kt ]]; then sources+=("$d/TextPlan.kt" app/src/check/TranslationCheck.kt); fi
-sources+=("$d/GoogleTextPlan.kt" "$d/GoogleTranslate.kt" "$d/GoogleCacheKey.kt" "$d/GoogleHtmlTranslation.kt" "$d/GoogleReaderGate.kt" app/src/check/GoogleTextPlanCheck.kt app/src/check/GoogleTranslateCheck.kt app/src/check/GoogleCacheKeyCheck.kt app/src/check/GoogleHtmlTranslationCheck.kt app/src/check/GoogleReaderGateCheck.kt)
+sources+=("$d/GoogleTextPlan.kt" "$d/GoogleTranslate.kt" "$d/GoogleCacheKey.kt" "$d/GoogleHtmlTranslation.kt" "$d/GoogleReaderGate.kt" "$d/GoogleStatusBar.kt" app/src/check/GoogleTextPlanCheck.kt app/src/check/GoogleTranslateCheck.kt app/src/check/GoogleCacheKeyCheck.kt app/src/check/GoogleHtmlTranslationCheck.kt app/src/check/GoogleReaderGateCheck.kt app/src/check/GoogleStatusBarCheck.kt)
 java -Xmx420m -cp "$libs/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -classpath "$cp" -d "$tmp/test.jar" "${sources[@]}"
 java -cp "$tmp/test.jar:$cp" app.shixin.mail.ContactsCheckKt
 java -cp "$tmp/test.jar:$cp" app.shixin.mail.MailTabsCheckKt
@@ -53,3 +53,4 @@ java -cp "$tmp/test.jar:$cp" app.shixin.mail.GoogleTranslateCheckKt
 java -cp "$tmp/test.jar:$cp" app.shixin.mail.GoogleCacheKeyCheckKt
 java -cp "$tmp/test.jar:$cp" app.shixin.mail.GoogleHtmlTranslationCheckKt
 java -cp "$tmp/test.jar:$cp" app.shixin.mail.GoogleReaderGateCheckKt
+java -cp "$tmp/test.jar:$cp" app.shixin.mail.GoogleStatusBarCheckKt

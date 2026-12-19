@@ -2,6 +2,7 @@ package app.shixin.mail
 import android.webkit.*
 import android.content.Intent
 import android.net.Uri
+import android.view.ViewGroup
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -63,27 +64,20 @@ import org.json.JSONObject
    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, link).addCategory(Intent.CATEGORY_BROWSABLE)) }
   }
  }
- var webHeight by remember{mutableIntStateOf(height)}
  var ready by remember{mutableStateOf(false)}
  val failure by rememberUpdatedState(fallback)
  LaunchedEffect(Unit){kotlinx.coroutines.delay(12000);if(!ready)failure()}
- AndroidView(modifier=Modifier.fillMaxWidth().height(webHeight.dp),factory={ctx->
+ Box(Modifier.fillMaxWidth().heightIn(min=80.dp,max=(height*8).dp)){
+ AndroidView(modifier=Modifier.fillMaxWidth(),factory={ctx->
   WebView(ctx).apply{
+   layoutParams=ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT)
    settings.apply{
     javaScriptEnabled=false;allowFileAccess=false;allowContentAccess=false;domStorageEnabled=false
     blockNetworkLoads=true;blockNetworkImage=true;loadsImagesAutomatically=true;cacheMode=WebSettings.LOAD_NO_CACHE
     setSupportZoom(true);builtInZoomControls=true;displayZoomControls=false
    }
    webViewClient=object:WebViewClient(){
-    override fun onPageFinished(view:WebView,url:String){
-     fun measure(){
-      if(view.isAttachedToWindow && view.contentHeight>0){
-       webHeight=(view.contentHeight+2).coerceIn(80,height*8);ready=true
-      }
-     }
-     view.postDelayed({measure()},300L)
-     view.postDelayed({measure()},1000L)
-    }
+    override fun onPageFinished(view:WebView,url:String){ready=true}
     override fun onReceivedError(view:WebView,r:WebResourceRequest,error:WebResourceError){if(r.isForMainFrame)failure()}
     override fun shouldOverrideUrlLoading(view:WebView,r:WebResourceRequest):Boolean{
      val u=r.url
@@ -102,6 +96,7 @@ import org.json.JSONObject
    view.loadDataWithBaseURL("https://mail.invalid/",page.html,"text/html","UTF-8",null)
   }
  })}
+ }
  }
 }
 

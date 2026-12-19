@@ -807,6 +807,7 @@ class MainActivity: ComponentActivity(){
             var details by remember(mail.identity){mutableStateOf(false)}
             val pageTranslating=mail.identity in translatingIds
             val googleActive=pageTranslating && readerTranslationEngine=="google"
+            val googlePageActive=googleReaderPageActive(stack.lastOrNull(),pagerState.settledPage,page)
             val googleState=remember(pageAcc.owner,mail.identity,mail.messageId,mail.title,mail.body,mail.html){GoogleReaderState()}
             Column(Modifier.fillMaxSize().verticalScroll(readerScroll).padding(start=12.dp,end=12.dp,top=pad.calculateTopPadding()+8.dp,bottom=pad.calculateBottomPadding()+16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
              T(if(googleActive)googleDisplaySubject(mail.title,googleState.plan,googleState.result) else mail.title,22,true,lines=10)
@@ -821,6 +822,7 @@ class MainActivity: ComponentActivity(){
               note=if(copyVerifyCode(this@MainActivity,code))"验证码已复制" else "复制失败，请长按正文手动选择"
              }
              if(note.isNotEmpty())T(note,14,c=muted,lines=3)
+             if(googleActive)GoogleTranslationStatusBar(googleState,googlePageActive)
              val markup=mail.html
              val downloading=busy && note=="下载正文…"
              if(mail.body==null){
@@ -836,7 +838,7 @@ class MainActivity: ComponentActivity(){
               if(!markup.isNullOrBlank())HtmlReader(markup,size,pageAcc.owner,vault,googleState.plan,googleState.result){ }
               else androidx.compose.foundation.text.selection.SelectionContainer{T(googleDisplayPlain(mail.body,googleState.plan,googleState.result),size,lines=Int.MAX_VALUE)}
               GoogleReaderTranslation(vault,stores.db(pageAcc.slot),pageAcc,mail,
-                  active=googleReaderPageActive(stack.lastOrNull(),pagerState.settledPage,page),
+                  active=googlePageActive,
                   onOriginal={translatingIds.remove(mail.identity)},state=googleState)
              }else{
               if(!markup.isNullOrBlank())HtmlReader(markup,size,pageAcc.owner,vault){ }

@@ -1,0 +1,76 @@
+package app.shixin.mail
+
+private fun result(completed: Int, total: Int, failure: GoogleFailure? = null) = GoogleResult(
+    signature = "sig", subject = "主题", body = "正文",
+    completed = completed, total = total, chunks = emptyMap(), failure = failure
+)
+
+fun main() {
+    // Translating wins while running; progress only appears when total chunks are known.
+    val runningNoResult = googleStatusModel(true, null, "", true, true)
+    check(runningNoResult.phase == GoogleStatusPhase.TRANSLATING)
+    check(runningNoResult.label == "正在翻译…")
+    check(runningNoResult.progress.isEmpty())
+    check(runningNoResult.action == "取消" && runningNoResult.actionEnabled)
+
+    val runningProgress = googleStatusModel(true, result(2, 5), "", true, true)
+    check(runningProgress.phase == GoogleStatusPhase.TRANSLATING)
+    check(runningProgress.progress == "已完成 2/5 块")
+    check(runningProgress.action == "取消" && runningProgress.actionEnabled)
+
+    val runningZeroTotal = googleStatusModel(true, result(0, 0), "", true, true)
+    check(runningZeroTotal.phase == GoogleStatusPhase.TRANSLATING)
+    check(runningZeroTotal.progress.isEmpty())
+
+    // Complete requires complete == true and no local error.
+    val complete = googleStatusModel(false, result(3, 3), "", false, true)
+    check(complete.phase == GoogleStatusPhase.COMPLETE)
+    check(complete.label == "已翻译 ✓ 完成")
+    check(complete.progress.isEmpty())
+    check(complete.action == "查看原文 >" && complete.actionEnabled)
+    check(googleStatusModel(false, result(3, 3), "", false, null).phase == GoogleStatusPhase.COMPLETE)
+
+    // Partial results without failure and a local error on a complete result are failures.
+    val partial = googleStatusModel(false, result(1, 3), "", true, true)
+    check(partial.phase == GoogleStatusPhase.FAILED)
+    check(partial.label == "翻译失败")
+    check(partial.action == "重试" && partial.actionEnabled)
+
+    val completeWithError = googleStatusModel(false, result(3, 3), "存储失败", true, true)
+    check(completeWithError.phase == GoogleStatusPhase.FAILED)
+    check(completeWithError.action == "重试")
+
+    val failedResult = googleStatusModel(false, result(1, 3, GoogleFailure.RATE), "", true, true)
+    check(failedResult.phase == GoogleStatusPhase.FAILED)
+    check(failedResult.label == "翻译失败")
+    check(failedResult.action == "重试")
+
+    val localError = googleStatusModel(false, null, "无法连接 Google", true, true)
+    check(localError.phase == GoogleStatusPhase.FAILED)
+    check(localError.action == "重试")
+
+    // Retry/continue stay disabled while consent has not loaded, enabled once loaded.
+    check(!googleStatusModel(false, null, "错误", false, null).actionEnabled)
+    check(googleStatusModel(false, null, "错误", false, false).actionEnabled)
+    check(googleStatusModel(false, null, "错误", false, true).actionEnabled)
+
+    // A freshly requested translation waits in translating (no paused flash) unless consent
+    // is explicitly false; paused shows continue and follows consent availability.
+    val waiting = googleStatusModel(false, null, "", true, null)
+    check(waiting.phase == GoogleStatusPhase.TRANSLATING)
+    check(waiting.action == "取消" && waiting.actionEnabled)
+    check(googleStatusModel(false, null, "", true, true).phase == GoogleStatusPhase.TRANSLATING)
+    val denied = googleStatusModel(false, null, "", true, false)
+    check(denied.phase == GoogleStatusPhase.PAUSED)
+    check(denied.label == "已暂停")
+    check(denied.action == "继续翻译" && denied.actionEnabled)
+
+    val paused = googleStatusModel(false, null, "", false, true)
+    check(paused.phase == GoogleStatusPhase.PAUSED)
+    check(paused.label == "已暂停")
+    check(paused.action == "继续翻译" && paused.actionEnabled)
+    check(!googleStatusModel(false, null, "", false, null).actionEnabled)
+    check(googleStatusModel(false, null, "", false, false).actionEnabled)
+
+    println("Google status bar: phases, progress, consent and request gating OK")
+}
