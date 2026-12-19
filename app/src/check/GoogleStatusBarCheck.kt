@@ -25,7 +25,7 @@ fun main() {
     // Complete requires complete == true and no local error.
     val complete = googleStatusModel(false, result(3, 3), "", false, true)
     check(complete.phase == GoogleStatusPhase.COMPLETE)
-    check(complete.label == "已翻译 ✓ 完成")
+    check(complete.label == "已翻译 · 完成")
     check(complete.progress.isEmpty())
     check(complete.action == "查看原文 >" && complete.actionEnabled)
     check(googleStatusModel(false, result(3, 3), "", false, null).phase == GoogleStatusPhase.COMPLETE)

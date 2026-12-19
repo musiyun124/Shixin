@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.87-google-status-bar`（versionCode 107），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 当前源码版本：`0.6.88-google-ux`（versionCode 108），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
 - 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.85 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `c1e74bd459c0fcfe1909c7ecaf8d1da98f92b32c8eb17773e8f34525c75c4965`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `fe64e6795b7f87e304232cde836f009e8e3f1ba67f9741f2af6db6e4fcc32622`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -394,3 +394,17 @@ git push origin main
 - 版本：versionCode 106→107，versionName `0.6.86-google-no-flashback`→`0.6.87-google-status-bar`。
 - 验证：`bash check-mail.sh` 全部离线测试通过（含新增 `GoogleStatusBarCheckKt`）；Gradle `:app:assembleRelease` BUILD SUCCESSFUL；v3 签名证书 `8c4b5631...3dc417`、`zipalign -c 4`、`unzip -tq` 完整性、`aapt2 dump badging` versionCode 107 / versionName `0.6.87-google-status-bar` 通过；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部通过；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `c1e74bd459c0fcfe1909c7ecaf8d1da98f92b32c8eb17773e8f34525c75c4965`，两端一致）。
 - 限制/未验证：未安装 APK 在真机上实测状态栏四态切换观感（转圈动画、点击取消/重试/继续/查看原文、深色模式配色）与 WebView wrap_content 在各类邮件模板/图片延迟加载/译文逐块刷新下的真实高度变化；逻辑由离线 `GoogleStatusBarCheck`、编译与 ART 冒烟覆盖。
+
+
+## v0.6.88 优化翻译状态栏与阅读切换过渡
+
+- 用户反馈：v0.6.87 翻译完成状态栏的「文A」字样与预期不符；点击「翻译」或「查看原文」时正文闪一下、像重新加载。
+- 改动：
+  - `GoogleStatusBar.kt` / `GoogleStatusBarCheck.kt`：完成态文案改为「已翻译 · 完成」，不再使用「文A」字样。
+  - `GoogleTranslationUi.kt`：状态栏左侧改为自绘矢量图标（`ImageVector` + `PathParser` 线性描边）：完成态勾选圆、失败错误圆、暂停暂停圆，翻译中保留 `CircularProgressIndicator` 转圈；文字标签与右侧动作保持不变。
+  - `Reader.kt` + 新增 `ReaderTransition.kt`：阅读器改为双层 WebView 交叉淡入——新 HTML 在后台 WebView 加载完成（`onPageFinished`）后以 220ms 淡入覆盖旧层，旧层保持可见直到新层加载完成并淡入后才释放；译文流式更新通过 `snapshotFlow` + `conflate` 按 350ms 节流合并，完成/失败/终态立即刷新；WebView 安全设置（禁 JS、禁网络、禁文件访问、CSP、白底）保持不变。
+  - `MainActivity.kt`：合并 Google 翻译开启/关闭两套 `HtmlReader` 调用为同一 `HtmlReader`（按 `googleActive` 传 `null` 或当前 plan/result），纯文本正文同样统一分支，避免切换翻译时 Composable 分支变化导致 WebView 销毁重建。
+  - 新增 `app/src/check/ReaderTransitionCheck.kt` 覆盖终态判定与 350ms 节流计算；`check-mail.sh` 加入 `ReaderTransition.kt` 与 `ReaderTransitionCheck.kt`；README 同步版本基线、状态栏图标文案与阅读器交叉淡入说明。
+- 版本：versionCode 107→108，versionName `0.6.87-google-status-bar`→`0.6.88-google-ux`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（含新增 `ReaderTransitionCheckKt`）；Gradle `:app:assembleRelease` BUILD SUCCESSFUL；v3 签名证书 `8c4b5631...3dc417`、`zipalign -c 4`、`unzip -tq` 完整性、`aapt2 dump badging` versionCode 108 / versionName `0.6.88-google-ux` 通过；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `fe64e6795b7f87e304232cde836f009e8e3f1ba67f9741f2af6db6e4fcc32622`，两端一致）。
+- 限制/未验证：未安装 APK 在真机上实测状态栏矢量图标观感与四态切换、双 WebView 交叉淡入观感、层叠 WebView 的高度与滚动位置/长邮件性能，以及点击翻译/查看原文无闪烁的实际体验；逻辑由离线 `GoogleStatusBarCheck`、`ReaderTransitionCheck`、编译与 ART 冒烟覆盖。

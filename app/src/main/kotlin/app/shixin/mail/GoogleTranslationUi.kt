@@ -11,10 +11,32 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
+import com.itos.coui.icon.Icon
 import com.itos.coui.theme.CouiTheme
 import kotlinx.coroutines.*
+
+private fun statusIcon(name: String, path: String) = ImageVector.Builder(name, 24.dp, 24.dp, 24f, 24f).addPath(
+    pathData = PathParser().parsePathString(path).toNodes(),
+    stroke = SolidColor(Color.Black), strokeLineWidth = 2f,
+    strokeLineCap = StrokeCap.Round, strokeLineJoin = StrokeJoin.Round
+).build()
+
+private val googleCheckIcon by lazy {
+    statusIcon("GoogleCheck", "M12 2A10 10 0 1 1 12 22A10 10 0 1 1 12 2Z M7.4 12.2L10.5 15.3L16.6 9.2")
+}
+private val googleErrorIcon by lazy {
+    statusIcon("GoogleError", "M12 2A10 10 0 1 1 12 22A10 10 0 1 1 12 2Z M12 7.2V13 M12 16.3V16.6")
+}
+private val googlePauseIcon by lazy {
+    statusIcon("GooglePause", "M12 2A10 10 0 1 1 12 22A10 10 0 1 1 12 2Z M9.5 8.5V15.5 M14.5 8.5V15.5")
+}
 
 internal const val READER_TRANSLATION_ENGINE_KEY = "reader_translation_engine"
 internal const val GOOGLE_TRANSLATION_CONSENT_KEY = "google_" + "online_translation_" + "consent_v1"
@@ -86,13 +108,20 @@ internal class GoogleReaderState {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            if (model.phase == GoogleStatusPhase.TRANSLATING) {
-                CircularProgressIndicator(
+            when (model.phase) {
+                GoogleStatusPhase.TRANSLATING -> CircularProgressIndicator(
                     modifier = Modifier.size(14.dp), color = fg,
                     strokeWidth = 2.dp, trackColor = Color.Transparent
                 )
-            } else {
-                T("文A", 13, true, fg, lines = 1)
+                GoogleStatusPhase.COMPLETE -> Icon(
+                    Modifier.size(16.dp), googleCheckIcon, contentDescription = null, tint = fg
+                )
+                GoogleStatusPhase.FAILED -> Icon(
+                    Modifier.size(16.dp), googleErrorIcon, contentDescription = null, tint = fg
+                )
+                GoogleStatusPhase.PAUSED -> Icon(
+                    Modifier.size(16.dp), googlePauseIcon, contentDescription = null, tint = fg
+                )
             }
             T(model.label, 13, true, fg, lines = 1)
             if (model.progress.isNotEmpty()) {

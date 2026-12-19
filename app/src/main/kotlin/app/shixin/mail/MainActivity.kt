@@ -834,15 +834,14 @@ class MainActivity: ComponentActivity(){
              }else if(pageTranslating && readerTranslationEngine==null){
               T("正在读取翻译设置…",14,c=muted)
               Action("查看原文",true){translatingIds.remove(mail.identity)}
-             }else if(googleActive){
-              if(!markup.isNullOrBlank())HtmlReader(markup,size,pageAcc.owner,vault,googleState.plan,googleState.result){ }
-              else androidx.compose.foundation.text.selection.SelectionContainer{T(googleDisplayPlain(mail.body,googleState.plan,googleState.result),size,lines=Int.MAX_VALUE)}
-              GoogleReaderTranslation(vault,stores.db(pageAcc.slot),pageAcc,mail,
+             }else{
+              if(!markup.isNullOrBlank())HtmlReader(markup,size,pageAcc.owner,vault,
+                  if(googleActive)googleState.plan else null,
+                  if(googleActive)googleState.result else null){ }
+              else androidx.compose.foundation.text.selection.SelectionContainer{T(if(googleActive)googleDisplayPlain(mail.body,googleState.plan,googleState.result) else mail.body,size,lines=Int.MAX_VALUE)}
+              if(googleActive)GoogleReaderTranslation(vault,stores.db(pageAcc.slot),pageAcc,mail,
                   active=googlePageActive,
                   onOriginal={translatingIds.remove(mail.identity)},state=googleState)
-             }else{
-              if(!markup.isNullOrBlank())HtmlReader(markup,size,pageAcc.owner,vault){ }
-              else androidx.compose.foundation.text.selection.SelectionContainer{T(mail.body,size,lines=Int.MAX_VALUE)}
              }
              IncomingFiles(pageAcc,mail,stores,!busy)
             }

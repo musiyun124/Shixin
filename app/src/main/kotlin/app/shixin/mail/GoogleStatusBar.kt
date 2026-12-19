@@ -34,7 +34,7 @@ internal fun googleStatusModel(
         )
         result?.complete == true && localError.isEmpty() -> GoogleStatusModel(
             phase = GoogleStatusPhase.COMPLETE,
-            label = "已翻译 ✓ 完成",
+            label = "已翻译 · 完成",
             progress = "",
             action = "查看原文 >",
             actionEnabled = true
