@@ -5,6 +5,12 @@ private fun result(completed: Int, total: Int, failure: GoogleFailure? = null) =
     completed = completed, total = total, chunks = emptyMap(), failure = failure
 )
 
+private val plan = GooglePlan(
+    subject = emptyList(),
+    body = listOf(GooglePiece("Hello", true, listOf(GoogleTextSlice(0, 0, 5)))),
+    nodeCount = 1
+)
+
 fun main() {
     check(googleResultTerminal(null))
     check(!googleResultTerminal(result(1, 5)))
@@ -12,11 +18,24 @@ fun main() {
     check(googleResultTerminal(result(2, 5, failure = GoogleFailure.RATE)))
     check(googleResultTerminal(result(0, 0)))
 
-    check(readerRefreshDelay(0, 10_000, terminal = true) == 0L)
-    check(readerRefreshDelay(0, 10_000, terminal = false) == 0L)
-    check(readerRefreshDelay(10_000, 10_100, terminal = false) == 250L)
-    check(readerRefreshDelay(10_000, 10_500, terminal = false) == 0L)
-    check(READER_CROSSFADE_MS in 150..300)
+    // Non-terminal chunks never replace the reader HTML while a translation plan is active.
+    check(!readerTranslationCommit(plan, result(1, 5)))
+    check(!readerTranslationCommit(plan, result(4, 5)))
+    check(readerTranslationCommit(plan, result(5, 5)))
+    check(readerTranslationCommit(plan, result(2, 5, failure = GoogleFailure.RATE)))
+    check(readerTranslationCommit(null, result(1, 5)))
+    check(readerTranslationCommit(null, null))
 
-    println("Reader transition: terminal detection and refresh throttle OK")
+    // A page computed from an older partial must never overwrite a newer terminal result.
+    val partial = result(1, 5)
+    val done = result(5, 5)
+    check(readerResultCurrent(partial, partial))
+    check(!readerResultCurrent(partial, done))
+    check(readerResultCurrent(done, done))
+    check(!readerResultCurrent(partial, null))
+
+    // Viewing original before the translation finished leaves the HTML untouched (no reload).
+    check(!readerContentChanged("<p>原文</p>", "<p>原文</p>"))
+    check(readerContentChanged("<p>原文</p>", "<p>译文</p>"))
+    println("Reader transition: terminal-only commit and stale-result guards OK")
 }

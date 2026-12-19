@@ -3,15 +3,14 @@ import android.content.Context
 import android.webkit.*
 import android.content.Intent
 import android.net.Uri
-import android.os.SystemClock
 import android.view.ViewGroup
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.tween
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.*
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -56,17 +55,19 @@ import org.json.JSONObject
  LaunchedEffect(baseContent,googlePlan){
   val gen=renderGeneration.start()
   val plan=googlePlan
-  if(plan==null){shownContent=baseContent;return@LaunchedEffect}
-  var lastUpdate=0L
+  if(plan==null){
+   // Clearing the plan restores the original; skip the write when the body never switched.
+   if(readerContentChanged(shownContent,baseContent))shownContent=baseContent
+   return@LaunchedEffect
+  }
   snapshotFlow{latestResult}.conflate().collect{
-   val terminal=googleResultTerminal(it)
-   val wait=readerRefreshDelay(lastUpdate,SystemClock.uptimeMillis(),terminal)
-   if(wait>0)delay(wait)
+   // Chunk progress only updates the status bar; the body switches once at a terminal state.
+   if(!readerTranslationCommit(plan,it))return@collect
    val current=latestResult
+   if(!readerTranslationCommit(plan,current))return@collect
    val next=withContext(Dispatchers.Default){googleTranslatedHtml(baseContent,plan,current)}
-   if(renderGeneration.isCurrent(gen)){
+   if(renderGeneration.isCurrent(gen) && readerResultCurrent(current,latestResult) && readerContentChanged(shownContent,next)){
     shownContent=next
-    lastUpdate=SystemClock.uptimeMillis()
    }
   }
  }
@@ -87,28 +88,40 @@ import org.json.JSONObject
  val failure by rememberUpdatedState(fallback)
  val layers=remember{ReaderLayers(page)}
  LaunchedEffect(page){layers.show(page)}
- Box(Modifier.fillMaxWidth().heightIn(min=80.dp,max=(height*8).dp)){
-  layers.items.forEach { layer ->
-   key(layer.id){
-    LaunchedEffect(layer.id){
-     delay(12000)
-     if(!layer.ready && layers.items.contains(layer))failure()
-    }
-    LaunchedEffect(layer.ready){
-     if(layer.ready){
-      if(layer.alpha.value<1f)layer.alpha.animateTo(1f,tween(READER_CROSSFADE_MS))
-      layers.onVisible(layer)
+ val visibility=layers.items.map{it.visible}
+ Layout(
+  content={
+   layers.items.forEach { layer ->
+    key(layer.id){
+     LaunchedEffect(layer.id,layer.ready){
+      if(layer.ready)return@LaunchedEffect
+      delay(12000)
+      if(!layer.ready && layers.items.contains(layer)){layers.discard(layer);failure()}
      }
+     AndroidView(modifier=Modifier.fillMaxWidth().zIndex(if(layer.visible)1f else 0f),factory={ctx->
+      mailWebView(ctx,layer,onReady={layers.onReady(layer)},onError={layers.discard(layer);failure()},onLink={u->if(pendingLink==null)pendingLink=u})
+     },onRelease={view->
+      if(layer.webView===view)layer.webView=null
+      view.destroy()
+     },update={view->
+      if(view.tag!=layer.page){
+       view.tag=layer.page
+       view.loadDataWithBaseURL("https://mail.invalid/",layer.page.html,"text/html","UTF-8",null)
+      }
+     })
     }
-    AndroidView(modifier=Modifier.fillMaxWidth().graphicsLayer{alpha=layer.alpha.value},factory={ctx->
-     mailWebView(ctx,layer,onReady={layer.ready=true},onError={failure()},onLink={u->if(pendingLink==null)pendingLink=u})
-    },onRelease={it.destroy()},update={view->
-     if(view.tag!=layer.page){
-      view.tag=layer.page
-      view.loadDataWithBaseURL("https://mail.invalid/",layer.page.html,"text/html","UTF-8",null)
-     }
-    })
    }
+  },
+  modifier=Modifier.fillMaxWidth().heightIn(min=80.dp,max=(height*8).dp).clipToBounds()
+ ){measurables,constraints->
+  // Size to the visible layer; a pending layer is measured at full height but clipped behind it.
+  val childConstraints=constraints.copy(minHeight=0)
+  val placeables=measurables.map{it.measure(childConstraints)}
+  val visibleHeights=placeables.indices.filter{visibility.getOrElse(it){true}}.map{placeables[it].height}
+  val targetHeight=(visibleHeights.maxOrNull() ?: placeables.maxOfOrNull{it.height} ?: 0)
+      .coerceIn(constraints.minHeight,constraints.maxHeight)
+  layout(constraints.maxWidth,targetHeight){
+   placeables.forEach{it.placeRelative(0,0)}
   }
  }
  }
@@ -117,28 +130,42 @@ import org.json.JSONObject
 
 private data class WebPage(val html:String)
 
-private class ReaderLayer(val id:Long,val page:WebPage,initialAlpha:Float){
- var ready by mutableStateOf(false)
- val alpha=Animatable(initialAlpha)
+private class ReaderLayer(val id:Long,val page:WebPage,visible:Boolean){
+ var visible by mutableStateOf(visible)
+ var ready by mutableStateOf(visible)
+ var webView:WebView?=null
 }
 
-/** Keeps the last visible WebView while a new page loads, then fades the new one in. */
+/**
+ * Keeps the current opaque WebView on top while a new page loads behind it, clipped to the
+ * current height. Once the pending page has committed and drawn, the old layer is removed in
+ * one hard cut so no white cross-fade can flash the reader.
+ */
 private class ReaderLayers(initial:WebPage){
  private var nextId=1L
- val items=mutableStateListOf(ReaderLayer(nextId++,initial,1f))
+ val items=mutableStateListOf(ReaderLayer(nextId++,initial,visible=true))
  fun show(page:WebPage){
-  val existing=items.indexOfFirst{it.page==page}
-  if(existing>=0){
-   while(items.size>existing+1)items.removeAt(items.lastIndex)
+  val visible=items.lastOrNull{it.visible}
+  if(visible?.page==page){
+   items.removeAll{it!==visible}
    return
   }
-  while(items.size>1 && !items.last().ready && items.last().alpha.value==0f)items.removeAt(items.lastIndex)
-  items+=ReaderLayer(nextId++,page,0f)
+  val pending=items.lastOrNull{!it.visible}
+  if(pending?.page==page)return
+  items.removeAll{!it.visible}
+  items+=ReaderLayer(nextId++,page,visible=false)
  }
- fun onVisible(layer:ReaderLayer){
-  val index=items.indexOf(layer)
-  if(index<=0)return
-  for(i in index-1 downTo 0)items.removeAt(i)
+ fun discard(layer:ReaderLayer){
+  if(!layer.visible)items.remove(layer)
+ }
+ fun onReady(layer:ReaderLayer){
+  if(!items.contains(layer) || layer.ready)return
+  layer.ready=true
+  val previous=items.lastOrNull{it.visible && it!==layer}
+  val scroll=previous?.webView?.scrollY ?: 0
+  layer.webView?.let{view->if(scroll>0)view.scrollY=scroll}
+  layer.visible=true
+  items.removeAll{it!==layer}
  }
 }
 
@@ -155,7 +182,14 @@ private fun mailWebView(
   setSupportZoom(true);builtInZoomControls=true;displayZoomControls=false
  }
  webViewClient=object:WebViewClient(){
-  override fun onPageFinished(view:WebView,url:String){onReady()}
+  private var readyPosted=false
+  private fun postReady(view:WebView){
+   if(readyPosted)return
+   readyPosted=true
+   // Wait for commit plus two drawn frames before revealing the layer.
+   view.postOnAnimation{view.postOnAnimation{onReady()}}
+  }
+  override fun onPageCommitVisible(view:WebView,url:String){postReady(view)}
   override fun onReceivedError(view:WebView,r:WebResourceRequest,error:WebResourceError){if(r.isForMainFrame)onError()}
   override fun shouldOverrideUrlLoading(view:WebView,r:WebResourceRequest):Boolean{
    val u=r.url
@@ -165,6 +199,7 @@ private fun mailWebView(
   }
  }
  tag=layer.page
+ layer.webView=this
  loadDataWithBaseURL("https://mail.invalid/",layer.page.html,"text/html","UTF-8",null)
 }
 

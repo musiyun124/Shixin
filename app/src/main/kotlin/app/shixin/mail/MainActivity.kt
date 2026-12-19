@@ -1,4 +1,11 @@
 package app.shixin.mail
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import com.itos.coui.layout.Group
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.rememberCouiImeInsets
@@ -810,7 +817,7 @@ class MainActivity: ComponentActivity(){
             val googlePageActive=googleReaderPageActive(stack.lastOrNull(),pagerState.settledPage,page)
             val googleState=remember(pageAcc.owner,mail.identity,mail.messageId,mail.title,mail.body,mail.html){GoogleReaderState()}
             Column(Modifier.fillMaxSize().verticalScroll(readerScroll).padding(start=12.dp,end=12.dp,top=pad.calculateTopPadding()+8.dp,bottom=pad.calculateBottomPadding()+16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-             T(if(googleActive)googleDisplaySubject(mail.title,googleState.plan,googleState.result) else mail.title,22,true,lines=10)
+             T(if(googleActive)googleDisplaySubject(mail.title,googleState.plan,googleState.result) else mail.title,22,true,m=Modifier.animateContentSize(),lines=10)
              Row(verticalAlignment=Alignment.CenterVertically){
               T(senderLabel(mail.from),16,true,a,Modifier.weight(1f))
               T(stamp(mail.time),12,c=muted)
@@ -822,7 +829,24 @@ class MainActivity: ComponentActivity(){
               note=if(copyVerifyCode(this@MainActivity,code))"验证码已复制" else "复制失败，请长按正文手动选择"
              }
              if(note.isNotEmpty())T(note,14,c=muted,lines=3)
-             if(googleActive)GoogleTranslationStatusBar(googleState,googlePageActive)
+             val googleBarVisible=googleActive && googlePageActive
+             val liveGoogleStatus=if(googleBarVisible)googleStatusModel(googleState.running,googleState.result,googleState.localError,googleState.requested,googleState.consent) else null
+             var frozenGoogleStatus by remember(mail.identity){mutableStateOf<GoogleStatusModel?>(null) }
+             SideEffect { if(liveGoogleStatus!=null)frozenGoogleStatus=liveGoogleStatus }
+             AnimatedVisibility(
+                 visible=googleBarVisible,
+                 enter=expandVertically(animationSpec=tween(220))+fadeIn(tween(180)),
+                 exit=shrinkVertically(animationSpec=tween(180))+fadeOut(tween(120))
+             ){
+                 val statusModel=liveGoogleStatus ?: frozenGoogleStatus
+                 if(statusModel!=null)GoogleTranslationStatusBar(statusModel){ phase->
+                     when(phase){
+                         GoogleStatusPhase.TRANSLATING->googleState.onCancel?.invoke()
+                         GoogleStatusPhase.COMPLETE->googleState.onOriginal?.invoke()
+                         GoogleStatusPhase.FAILED,GoogleStatusPhase.PAUSED->googleState.onRetry?.invoke()
+                     }
+                 }
+             }
              val markup=mail.html
              val downloading=busy && note=="下载正文…"
              if(mail.body==null){
@@ -831,10 +855,9 @@ class MainActivity: ComponentActivity(){
               T("正在更新排版…",14,c=muted)
              }else if(pageTranslating && readerTranslationEngine=="ai"){
               ReaderTranslation(vault,pageAcc,mail.body,markup,size,translationLanguage)
-             }else if(pageTranslating && readerTranslationEngine==null){
-              T("正在读取翻译设置…",14,c=muted)
-              Action("查看原文",true){translatingIds.remove(mail.identity)}
              }else{
+              // Engine loading and Google mode share this HtmlReader call site, so resolving
+              // the engine never disposes or recreates the WebView.
               if(!markup.isNullOrBlank())HtmlReader(markup,size,pageAcc.owner,vault,
                   if(googleActive)googleState.plan else null,
                   if(googleActive)googleState.result else null){ }

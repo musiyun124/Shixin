@@ -71,7 +71,18 @@ internal class GoogleReaderState {
 /** Compact single-row status bar above the reader body; only one phase is shown at a time. */
 @Composable internal fun GoogleTranslationStatusBar(state: GoogleReaderState, active: Boolean) {
     if (!active) return
-    val model = googleStatusModel(state.running, state.result, state.localError, state.requested, state.consent)
+    GoogleTranslationStatusBar(
+        googleStatusModel(state.running, state.result, state.localError, state.requested, state.consent)
+    ) { phase ->
+        when (phase) {
+            GoogleStatusPhase.TRANSLATING -> state.onCancel?.invoke()
+            GoogleStatusPhase.COMPLETE -> state.onOriginal?.invoke()
+            GoogleStatusPhase.FAILED, GoogleStatusPhase.PAUSED -> state.onRetry?.invoke()
+        }
+    }
+}
+
+@Composable internal fun GoogleTranslationStatusBar(model: GoogleStatusModel, onAction: (GoogleStatusPhase) -> Unit) {
     val dark = CouiTheme.isDark
     val bg: Color
     val fg: Color
@@ -130,13 +141,7 @@ internal class GoogleReaderState {
         }
         Box(
             Modifier.height(40.dp).clip(RoundedCornerShape(12.dp))
-                .clickable(enabled = model.actionEnabled) {
-                    when (model.phase) {
-                        GoogleStatusPhase.TRANSLATING -> state.onCancel?.invoke()
-                        GoogleStatusPhase.COMPLETE -> state.onOriginal?.invoke()
-                        GoogleStatusPhase.FAILED, GoogleStatusPhase.PAUSED -> state.onRetry?.invoke()
-                    }
-                }.padding(horizontal = 12.dp),
+                .clickable(enabled = model.actionEnabled) { onAction(model.phase) }.padding(horizontal = 12.dp),
             contentAlignment = Alignment.Center
         ) {
             T(
