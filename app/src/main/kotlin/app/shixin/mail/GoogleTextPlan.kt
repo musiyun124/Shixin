@@ -196,7 +196,7 @@ private fun googleCssWithoutComments(css: String): String {
 }
 
 /** Best-effort: obvious hidden declarations are detected; unknown or dynamic values are ignored. */
-private fun googleStyleHidden(raw: String): Boolean {
+private fun googleStyleHidden(raw: String, leaf: Boolean = false): Boolean {
     val style = googleCssWithoutComments(raw)
     val declarations = style.split(';').mapNotNull { declaration ->
         val colon = declaration.indexOf(':')
@@ -212,7 +212,10 @@ private fun googleStyleHidden(raw: String): Boolean {
             "content-visibility" -> value == "hidden"
             "opacity" -> zero(value)
             "mso-hide" -> value == "all"
-            "width", "height", "max-height", "max-width", "font-size" -> zero(value)
+            "width", "height", "max-height", "max-width" -> zero(value)
+            // Zero font-size is often a layout trick (e.g. Patreon <td style="font-size:0px">)
+            // whose children reset font-size; only hide text-only leaf elements.
+            "font-size" -> leaf && zero(value)
             "clip" -> value.matches(Regex("rect\\(\\s*0(?:px)?(?:[ ,]+0(?:px)?){3}\\s*\\)"))
             "clip-path" -> value.replace(" ", "") in setOf("inset(50%)", "inset(100%)")
             "left", "top", "text-indent" -> value.matches(Regex("-[1-9][0-9]{2,}(?:px|em|rem|pt)"))
@@ -296,8 +299,9 @@ private fun googleVisibleHtml(html: String): Pair<List<GooglePiece>, Int> {
     }
     doc.select(googleUnsafeTags).remove()
     doc.allElements.toList().forEach { element ->
+        val leaf = element.children().isEmpty()
         val hidden = element.hasAttr("hidden") || element.attr("aria-hidden").equals("true", true) ||
-            googleStyleHidden(element.attr("style")) ||
+            googleStyleHidden(element.attr("style"), leaf) ||
             listOf("width", "height").any { element.hasAttr(it) && element.attr(it).trim().matches(Regex("0(?:px|%)?")) }
         if (hidden) element.remove()
     }

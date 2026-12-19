@@ -149,6 +149,27 @@ fun main() {
     check(hiddenDoc.selectFirst("div[hidden]")!!.text() == "hidden secret")
     check(hiddenDoc.selectFirst("p")!!.text() == "可见译文")
 
+    // Zero font-size layout containers keep their children and write translations back in place.
+    val zeroFontHtml = "<table><tr><td style=\"direction:ltr;font-size:0px;padding:0\">" +
+        "<div style=\"font-size:18px\"><p>Visible body</p></div></td></tr></table>" +
+        "<p style=\"font-size:0px\">Zero leaf</p>"
+    val zeroFontPlan = googleTextPlan("", "", zeroFontHtml)
+    verifySlices(zeroFontPlan)
+    check(zeroFontPlan.body.single { it.translate }.text == "Visible body")
+    check(zeroFontPlan.body.none { "Zero leaf" in it.text })
+    val zeroFontOut = googleTranslatedHtml(
+        zeroFontHtml, zeroFontPlan,
+        googleResultFor(zeroFontPlan, googleAllChunks(zeroFontPlan) { "可见正文" })
+    )
+    val zeroFontDoc = Jsoup.parseBodyFragment(zeroFontOut)
+    val zeroFontPs = zeroFontDoc.select("p")
+    check(zeroFontPs.map { it.text() } == listOf("可见正文", "Zero leaf"))
+    check(zeroFontPs[0].attr("style").isEmpty())
+    check(zeroFontPs[1].attr("style") == "font-size:0px")
+    check(zeroFontDoc.selectFirst("td")!!.attr("style").contains("font-size:0px"))
+    check(zeroFontDoc.selectFirst("div")!!.attr("style").contains("font-size:18px"))
+    check(zeroFontDoc.select("table tr").size == 1)
+
     // Plain-text body display: partial keeps untranslated source, complete replaces all chunks.
     val plainOriginal = "Hello world.\n\nVisit https://example.org today or mail a@example.com."
     val plainBodyPlan = googleTextPlan("", plainOriginal, null)

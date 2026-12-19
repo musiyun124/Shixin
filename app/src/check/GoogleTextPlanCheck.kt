@@ -113,6 +113,16 @@ fun main() {
     val inlineMapped = mapped.body.single { it.translate && "Hello" in it.text }
     check(inlineMapped.text == "Hello world" && inlineMapped.slices.size == 2)
     check(mapped.body.none { "secret" in it.text })
+
+    // Zero font-size on layout containers (Patreon-style) must not hide children that reset it.
+    val zeroFontHtml = "<table><tr><td style=\"direction:ltr;font-size:0px;padding:0\">" +
+        "<div style=\"font-size:18px\"><p>Visible body</p></div></td></tr></table>" +
+        "<p style=\"font-size:0px\">Zero-size leaf</p><span style=\"font-size:0\">Tiny leaf</span>"
+    val zeroFontPlan = googleTextPlan("", "", zeroFontHtml)
+    check("Visible body" in zeroFontPlan.body.uploads())
+    check("Visible body" in zeroFontPlan.body.joined())
+    check("Zero-size leaf" !in zeroFontPlan.body.joined())
+    check("Tiny leaf" !in zeroFontPlan.body.joined())
     val plainMapped = googleTextPlan("", "Hello", null)
     check(plainMapped.nodeCount == null && plainMapped.body.all { it.slices.isEmpty() })
     println("Google text planning: safe HTML, literal addresses/code, Unicode, lossless encoded-budget chunks, node slices OK")
