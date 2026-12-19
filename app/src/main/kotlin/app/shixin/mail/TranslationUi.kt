@@ -153,7 +153,7 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
             update{vault.write("app",LocalVault.SETTINGS,READER_TRANSLATION_ENGINE_KEY,if(idx==1)"ai" else "google")}
         }
         if(readerEngine=="google") {
-            T("免 Key，直接由手机请求 Google，目标为简体中文。使用非正式 GTX 端点，不属于 Google Cloud Translation；可用性和限流可能变化。首次翻译前需同意发送选中的邮件内容。",13,
+            T("免 Key，直接由手机请求 Google，可在阅读页顶栏切换目标语言（与 AI 翻译共用语言设置）。使用非正式 GTX 端点，不属于 Google Cloud Translation；可用性和限流可能变化。首次翻译前需同意发送选中的邮件内容。",13,
                 c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=16.dp,vertical=10.dp),lines=10)
         }
     }

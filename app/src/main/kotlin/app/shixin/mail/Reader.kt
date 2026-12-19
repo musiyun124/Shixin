@@ -16,8 +16,14 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicLong
+import kotlin.coroutines.resume
 
 @Composable internal fun HtmlReader(
     html:String,size:Int,owner:String,vault:LocalVault,
@@ -51,89 +57,158 @@ import org.json.JSONObject
  val baseContent=rendered.content
  var shownContent by remember(baseContent){mutableStateOf(baseContent)}
  val renderGeneration=remember(baseContent){GoogleRequestGeneration()}
- val latestResult by rememberUpdatedState(googleResult)
- LaunchedEffect(baseContent,googlePlan){
-  val gen=renderGeneration.start()
-  val plan=googlePlan
-  if(plan==null){
-   // Clearing the plan restores the original; skip the write when the body never switched.
-   if(readerContentChanged(shownContent,baseContent))shownContent=baseContent
-   return@LaunchedEffect
-  }
-  snapshotFlow{latestResult}.conflate().collect{
-   // Chunk progress only updates the status bar; the body switches once at a terminal state.
-   if(!readerTranslationCommit(plan,it))return@collect
-   val current=latestResult
-   if(!readerTranslationCommit(plan,current))return@collect
-   val next=withContext(Dispatchers.Default){googleTranslatedHtml(baseContent,plan,current)}
-   if(renderGeneration.isCurrent(gen) && readerResultCurrent(current,latestResult) && readerContentChanged(shownContent,next)){
-    shownContent=next
-   }
-  }
- }
- val content=shownContent
  BoxWithConstraints(Modifier.fillMaxWidth()) {
  val designWidth=rendered.designWidth
  val viewport=if(designWidth!=null && designWidth>maxWidth.value) "width=$designWidth" else "width=device-width,initial-scale=1"
- val page=remember(content,size,viewport){WebPage(mailHtml(content,size,viewport))}
  key(baseContent,size,viewport){
- val context = LocalContext.current
- var pendingLink by remember { mutableStateOf<Uri?>(null) }
- pendingLink?.let { link ->
-  Confirm("在浏览器打开外部链接？", link.toString(), "打开", { pendingLink = null }) {
-   pendingLink = null
-   runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, link).addCategory(Intent.CATEGORY_BROWSABLE)) }
+  val content=shownContent
+  var reloadTick by remember{mutableIntStateOf(0)}
+  val page=remember(content,size,viewport,reloadTick){WebPage(mailHtml(content,size,viewport,googleIncrementalNonce()))}
+  val isBase=content==baseContent
+  val context = LocalContext.current
+  var pendingLink by remember { mutableStateOf<Uri?>(null) }
+  pendingLink?.let { link ->
+   Confirm("在浏览器打开外部链接？", link.toString(), "打开", { pendingLink = null }) {
+    pendingLink = null
+    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, link).addCategory(Intent.CATEGORY_BROWSABLE)) }
+   }
   }
- }
- val failure by rememberUpdatedState(fallback)
- val layers=remember{ReaderLayers(page)}
- LaunchedEffect(page){layers.show(page)}
- val visibility=layers.items.map{it.visible}
- Layout(
-  content={
-   layers.items.forEach { layer ->
-    key(layer.id){
-     LaunchedEffect(layer.id,layer.ready){
-      if(layer.ready)return@LaunchedEffect
-      delay(12000)
-      if(!layer.ready && layers.items.contains(layer)){layers.discard(layer);failure()}
-     }
-     AndroidView(modifier=Modifier.fillMaxWidth().zIndex(if(layer.visible)1f else 0f),factory={ctx->
-      mailWebView(ctx,layer,onReady={layers.onReady(layer)},onError={layers.discard(layer);failure()},onLink={u->if(pendingLink==null)pendingLink=u})
-     },onRelease={view->
-      if(layer.webView===view)layer.webView=null
-      view.destroy()
-     },update={view->
-      if(view.tag!=layer.page){
-       view.tag=layer.page
-       view.loadDataWithBaseURL("https://mail.invalid/",layer.page.html,"text/html","UTF-8",null)
+  val failure by rememberUpdatedState(fallback)
+  val layers=remember{ReaderLayers(page,isBase)}
+  LaunchedEffect(page,isBase){layers.show(page,isBase)}
+  val latestResult by rememberUpdatedState(googleResult)
+  val incremental=remember{ReaderIncrementalState()}
+  val revision=remember{AtomicLong(0)}
+  var layoutTick by remember{mutableIntStateOf(0)}
+  var incrementalFailed by remember{mutableStateOf(!isBase)}
+  LaunchedEffect(googlePlan){
+   val gen=renderGeneration.start()
+   val plan=googlePlan
+   if(plan==null){
+    if(readerContentChanged(shownContent,baseContent)){
+     shownContent=baseContent
+     incremental.applied=false
+     incremental.touched=false
+    }else if(incremental.touched){
+     val view=layers.baseWebView()
+     if(view==null){
+      incremental.applied=false
+      incremental.touched=false
+     }else{
+      val rev=revision.incrementAndGet().toInt()
+      if(applyIncrementalScript(view,googleIncrementalResetScript(rev),2_000L)){
+       incremental.applied=false
+       incremental.touched=false
+       view.requestLayout();view.invalidate();layoutTick++
+      }else{
+       incremental.applied=false
+       incremental.touched=false
+       reloadTick++
       }
-     })
+     }
+    }
+    incrementalFailed=false
+    return@LaunchedEffect
+   }
+   val supported=googleIncrementalEdits(plan,null)!=null
+   var fallbackMode=incrementalFailed || !supported
+   if(fallbackMode)incrementalFailed=true
+   snapshotFlow{latestResult}.conflate().collect{
+    val current=latestResult
+    if(!renderGeneration.isCurrent(gen))return@collect
+    if(!fallbackMode && readerIncrementalCommit(plan,current)){
+     val edits=withContext(Dispatchers.Default){googleIncrementalEdits(plan,current)}
+     if(!renderGeneration.isCurrent(gen) || !readerResultCurrent(current,latestResult))return@collect
+     if(edits==null){
+      fallbackMode=true
+      incrementalFailed=true
+     }else{
+      val view=withTimeoutOrNull(8_000L){layers.awaitBaseWebView()}
+      if(!renderGeneration.isCurrent(gen) || !readerResultCurrent(current,latestResult))return@collect
+      if(view==null){
+       fallbackMode=true
+       incrementalFailed=true
+      }else{
+       val rev=revision.incrementAndGet().toInt()
+       val payload=withContext(Dispatchers.Default){googleIncrementalPayload(edits,rev)}
+       if(edits.edits.isNotEmpty())incremental.touched=true
+       val ok=applyIncrementalScript(view,googleIncrementalApplyScript(payload),4_000L)
+       if(!renderGeneration.isCurrent(gen))return@collect
+       if(ok){
+        incremental.applied=edits.edits.isNotEmpty()
+        if(!incremental.applied)incremental.touched=false
+        view.requestLayout();view.invalidate();layoutTick++
+        return@collect
+       }
+       fallbackMode=true
+       incrementalFailed=true
+      }
+     }
+    }
+    if(!readerTranslationCommit(plan,current))return@collect
+    if(!renderGeneration.isCurrent(gen) || !readerResultCurrent(current,latestResult))return@collect
+    val next=withContext(Dispatchers.Default){googleTranslatedHtml(baseContent,plan,current)}
+    if(renderGeneration.isCurrent(gen) && readerResultCurrent(current,latestResult) && readerContentChanged(shownContent,next)){
+     shownContent=next
+     incremental.applied=false
+     incremental.touched=false
     }
    }
-  },
-  modifier=Modifier.fillMaxWidth().heightIn(min=80.dp,max=(height*8).dp).clipToBounds()
- ){measurables,constraints->
-  // Size to the visible layer; a pending layer is measured at full height but clipped behind it.
-  val childConstraints=constraints.copy(minHeight=0)
-  val placeables=measurables.map{it.measure(childConstraints)}
-  val visibleHeights=placeables.indices.filter{visibility.getOrElse(it){true}}.map{placeables[it].height}
-  val targetHeight=(visibleHeights.maxOrNull() ?: placeables.maxOfOrNull{it.height} ?: 0)
-      .coerceIn(constraints.minHeight,constraints.maxHeight)
-  layout(constraints.maxWidth,targetHeight){
-   placeables.forEach{it.placeRelative(0,0)}
   }
- }
+  val visibility=layers.items.map{it.visible}
+  val measureKey=layoutTick
+  Layout(
+   content={
+    layers.items.forEach { layer ->
+     key(layer.id){
+      LaunchedEffect(layer.id,layer.ready){
+       if(layer.ready)return@LaunchedEffect
+       delay(12000)
+       if(!layer.ready && layers.items.contains(layer)){layers.discard(layer);failure()}
+      }
+      AndroidView(modifier=Modifier.fillMaxWidth().zIndex(if(layer.visible)1f else 0f),factory={ctx->
+       mailWebView(ctx,layer,onReady={layers.onReady(layer)},onError={layers.discard(layer);failure()},onLink={u->if(pendingLink==null)pendingLink=u})
+      },onRelease={view->
+       if(layer.webView===view)layer.webView=null
+       view.destroy()
+      },update={view->
+       if(view.tag!=layer.page){
+        view.tag=layer.page
+        view.loadDataWithBaseURL("https://mail.invalid/",layer.page.html,"text/html","UTF-8",null)
+       }
+      })
+     }
+    }
+   },
+   modifier=Modifier.fillMaxWidth().heightIn(min=80.dp,max=(height*8).dp).clipToBounds()
+  ){measurables,constraints->
+   // measureKey forces a remeasure after in-place DOM edits change the WebView content height.
+   val tick=measureKey
+   val childConstraints=constraints.copy(minHeight=0)
+   val placeables=measurables.map{it.measure(childConstraints)}
+   val visibleHeights=placeables.indices.filter{visibility.getOrElse(it){true} && tick>=0}.map{placeables[it].height}
+   val targetHeight=(visibleHeights.maxOrNull() ?: placeables.maxOfOrNull{it.height} ?: 0)
+       .coerceIn(constraints.minHeight,constraints.maxHeight)
+   layout(constraints.maxWidth,targetHeight){
+    placeables.forEach{it.placeRelative(0,0)}
+   }
+  }
  }
  }
 }
 
 private data class WebPage(val html:String)
 
-private class ReaderLayer(val id:Long,val page:WebPage,visible:Boolean){
+private class ReaderLayer(val id:Long,val page:WebPage,visible:Boolean,val base:Boolean){
  var visible by mutableStateOf(visible)
  var ready by mutableStateOf(visible)
+ var scriptReady by mutableStateOf(false)
  var webView:WebView?=null
+}
+
+private class ReaderIncrementalState{
+ var applied:Boolean=false
+ var touched:Boolean=false
 }
 
 /**
@@ -141,19 +216,19 @@ private class ReaderLayer(val id:Long,val page:WebPage,visible:Boolean){
  * current height. Once the pending page has committed and drawn, the old layer is removed in
  * one hard cut so no white cross-fade can flash the reader.
  */
-private class ReaderLayers(initial:WebPage){
+private class ReaderLayers(initial:WebPage, initialBase:Boolean){
  private var nextId=1L
- val items=mutableStateListOf(ReaderLayer(nextId++,initial,visible=true))
- fun show(page:WebPage){
+ val items=mutableStateListOf(ReaderLayer(nextId++,initial,visible=true,base=initialBase))
+ fun show(page:WebPage,base:Boolean){
   val visible=items.lastOrNull{it.visible}
-  if(visible?.page==page){
+  if(visible?.page==page && visible.base==base){
    items.removeAll{it!==visible}
    return
   }
   val pending=items.lastOrNull{!it.visible}
-  if(pending?.page==page)return
+  if(pending?.page==page && pending.base==base)return
   items.removeAll{!it.visible}
-  items+=ReaderLayer(nextId++,page,visible=false)
+  items+=ReaderLayer(nextId++,page,visible=false,base=base)
  }
  fun discard(layer:ReaderLayer){
   if(!layer.visible)items.remove(layer)
@@ -167,9 +242,47 @@ private class ReaderLayers(initial:WebPage){
   layer.visible=true
   items.removeAll{it!==layer}
  }
+ fun baseWebView():WebView?=
+  items.lastOrNull{it.base && it.visible && it.scriptReady && it.webView!=null}?.webView
+   ?: items.lastOrNull{it.base && it.scriptReady && it.webView!=null}?.webView
+ suspend fun awaitBaseWebView():WebView?=
+  snapshotFlow{baseWebView()}.filterNotNull().first()
 }
 
-private fun mailHtml(content:String,size:Int,viewport:String)="""<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src data:;style-src 'unsafe-inline';base-uri 'none';form-action 'none'"><meta name="viewport" content="$viewport"><style>${mobileStyle(size)}</style><body>$content</body>"""
+private enum class IncrementalScriptResult{OK,WAIT,FAIL}
+
+private suspend fun WebView.evaluateIncrementalScript(script:String):IncrementalScriptResult{
+ val raw=withTimeoutOrNull(3_000L){
+  suspendCancellableCoroutine<String?>{cont->
+   try{
+    evaluateJavascript(script){value->if(cont.isActive)cont.resume(value)}
+   }catch(_:Exception){
+    if(cont.isActive)cont.resume(null)
+   }
+  }
+ }
+ return when(raw?.trim('"')){
+  "ok","stale"->IncrementalScriptResult.OK
+  "wait"->IncrementalScriptResult.WAIT
+  else->IncrementalScriptResult.FAIL
+ }
+}
+
+private suspend fun applyIncrementalScript(view:WebView,script:String,waitMs:Long):Boolean{
+ val deadline=System.nanoTime()+waitMs*1_000_000L
+ while(true){
+  when(view.evaluateIncrementalScript(script)){
+   IncrementalScriptResult.OK->return true
+   IncrementalScriptResult.FAIL->return false
+   IncrementalScriptResult.WAIT->{
+    if(System.nanoTime()>=deadline)return false
+    delay(40)
+   }
+  }
+ }
+}
+
+private fun mailHtml(content:String,size:Int,viewport:String,nonce:String)="""<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="${googleIncrementalCsp(nonce)}"><meta name="viewport" content="$viewport"><style>${mobileStyle(size)}</style>${googleIncrementalHelperTag(nonce)}<body>$content</body>"""
 
 private fun mailWebView(
  ctx:Context,layer:ReaderLayer,onReady:()->Unit,onError:()->Unit,onLink:(Uri)->Unit
@@ -177,7 +290,8 @@ private fun mailWebView(
  layoutParams=ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT)
  setBackgroundColor(android.graphics.Color.WHITE)
  settings.apply{
-  javaScriptEnabled=false;allowFileAccess=false;allowContentAccess=false;domStorageEnabled=false
+  // JavaScript stays limited to our nonce helper script by the page CSP; mail markup is sanitized.
+  javaScriptEnabled=true;allowFileAccess=false;allowContentAccess=false;domStorageEnabled=false
   blockNetworkLoads=true;blockNetworkImage=true;loadsImagesAutomatically=true;cacheMode=WebSettings.LOAD_NO_CACHE
   setSupportZoom(true);builtInZoomControls=true;displayZoomControls=false
  }
@@ -189,7 +303,11 @@ private fun mailWebView(
    // Wait for commit plus two drawn frames before revealing the layer.
    view.postOnAnimation{view.postOnAnimation{onReady()}}
   }
-  override fun onPageCommitVisible(view:WebView,url:String){postReady(view)}
+  override fun onPageCommitVisible(view:WebView,url:String){
+   layer.scriptReady=true
+   postReady(view)
+  }
+  override fun onPageFinished(view:WebView,url:String){layer.scriptReady=true}
   override fun onReceivedError(view:WebView,r:WebResourceRequest,error:WebResourceError){if(r.isForMainFrame)onError()}
   override fun shouldOverrideUrlLoading(view:WebView,r:WebResourceRequest):Boolean{
    val u=r.url

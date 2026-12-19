@@ -18,18 +18,22 @@ internal fun LocalVault.removeGoogleAccount(owner: String) {
 
 /** Deleted/replaced messages cannot resurrect their cache when a late response arrives. */
 internal fun LocalVault.writeGoogleTranslation(
-    account: Account, mail: Letter, cache: Cache, ref: String, payload: String, generation: Long
+    account: Account, mail: Letter, cache: Cache, ref: String, payload: String, generation: Long,
+    language: String = "zh-CN"
 ): Boolean = synchronized(GoogleCacheLock) {
     if (generation != GoogleCacheLock.generation) return@synchronized false
     val info = cache.info()
     if (cache.slot != account.slot || mail.slot != account.slot ||
         !info.optString("user").equals(account.address, true) ||
         info.optBoolean("oauth") != account.oauth || !cache.matchesGoogleSource(mail) ||
-        ref != googleCacheRef(account.owner, mail)) return@synchronized false
+        ref != googleCacheRef(account.owner, mail, language)) return@synchronized false
     atomic {
-        // Bound retention to the current source revision of this mail, including legacy v1 keys.
-        val prefixes = googleCachePrefixes(mail)
-        refs(account.owner, LocalVault.TRANSLATION).filter { old -> old != ref && prefixes.any { old.startsWith(it) } }.forEach {
+        // Bound retention to the current source revision of this language, including legacy v1 keys.
+        val languagePrefix = googleCacheLanguagePrefix(mail, language)
+        val legacyPrefix = googleLegacyCachePrefix(mail)
+        refs(account.owner, LocalVault.TRANSLATION).filter { old ->
+            old != ref && (old.startsWith(languagePrefix) || old.startsWith(legacyPrefix))
+        }.forEach {
             delete(account.owner, LocalVault.TRANSLATION, it)
         }
         write(account.owner, LocalVault.TRANSLATION, ref, payload, max = 16000000)

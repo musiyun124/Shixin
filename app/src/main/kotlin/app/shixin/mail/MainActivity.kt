@@ -786,13 +786,11 @@ class MainActivity: ComponentActivity(){
          com.itos.coui.layout.Scaffold(
           modifier=Modifier.nestedScroll(readerBarScroll),
           topBar={com.itos.coui.topappbar.TopAppBar(title={
-           if(translating && readerTranslationEngine=="ai")Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){
+           if(translating && (readerTranslationEngine=="ai" || readerTranslationEngine=="google"))Box(Modifier.fillMaxWidth(),contentAlignment=Alignment.Center){
             Row(Modifier.clip(RoundedCornerShape(18.dp)).clickable{languagePicker=true}.padding(horizontal=10.dp,vertical=6.dp),verticalAlignment=Alignment.CenterVertically){
              T(translationLanguage,15,true,lines=1)
              com.itos.coui.icon.Icon(Modifier.size(16.dp),detailChevron,contentDescription="切换翻译语言",tint=colors.onSurfaceVariant)
             }
-           } else if(translating && readerTranslationEngine=="google") {
-            T("Google · 简体中文",15,true,lines=1)
            }
           },
            colors=com.itos.coui.topappbar.CouiTopAppBarDefaults.colors(backgroundColor=Color.Transparent),
@@ -815,7 +813,7 @@ class MainActivity: ComponentActivity(){
             val pageTranslating=mail.identity in translatingIds
             val googleActive=pageTranslating && readerTranslationEngine=="google"
             val googlePageActive=googleReaderPageActive(stack.lastOrNull(),pagerState.settledPage,page)
-            val googleState=remember(pageAcc.owner,mail.identity,mail.messageId,mail.title,mail.body,mail.html){GoogleReaderState()}
+            val googleState=remember(pageAcc.owner,mail.identity,mail.messageId,mail.title,mail.body,mail.html,translationLanguage){GoogleReaderState()}
             Column(Modifier.fillMaxSize().verticalScroll(readerScroll).padding(start=12.dp,end=12.dp,top=pad.calculateTopPadding()+8.dp,bottom=pad.calculateBottomPadding()+16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
              T(if(googleActive)googleDisplaySubject(mail.title,googleState.plan,googleState.result) else mail.title,22,true,m=Modifier.animateContentSize(),lines=10)
              Row(verticalAlignment=Alignment.CenterVertically){
@@ -864,14 +862,15 @@ class MainActivity: ComponentActivity(){
               else androidx.compose.foundation.text.selection.SelectionContainer{T(if(googleActive)googleDisplayPlain(mail.body,googleState.plan,googleState.result) else mail.body,size,lines=Int.MAX_VALUE)}
               if(googleActive)GoogleReaderTranslation(vault,stores.db(pageAcc.slot),pageAcc,mail,
                   active=googlePageActive,
-                  onOriginal={translatingIds.remove(mail.identity)},state=googleState)
+                  onOriginal={translatingIds.remove(mail.identity)},state=googleState,
+                  languageCode=googleLanguageCode(translationLanguage))
              }
              IncomingFiles(pageAcc,mail,stores,!busy)
             }
            }
           }
          }
-         MailChoices(languagePicker && readerTranslationEngine=="ai","翻译语言",TRANSLATION_LANGUAGES,TRANSLATION_LANGUAGES.indexOf(translationLanguage),{languagePicker=false}){ idx->
+         MailChoices(languagePicker && (readerTranslationEngine=="ai" || readerTranslationEngine=="google"),"翻译语言",TRANSLATION_LANGUAGES,TRANSLATION_LANGUAGES.indexOf(translationLanguage),{languagePicker=false}){ idx->
           val picked=TRANSLATION_LANGUAGES[idx]
           translationLanguage=picked;languagePicker=false
           scope.launch(Dispatchers.IO){runCatching{vault.write("app",LocalVault.SETTINGS,TRANSLATION_LANGUAGE_KEY,picked)}}

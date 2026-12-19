@@ -26,6 +26,10 @@ public final class GoogleAndroidSmoke {
         verify("dict-chrome-ex".equals(fallback.getQueryParameter("client")));
         verify("auto".equals(fallback.getQueryParameter("sl")));
         verify("zh-CN".equals(fallback.getQueryParameter("tl")));
+        Uri enUri = GoogleTranslateKt.googleRequestUri(text, "en");
+        verify("en".equals(enUri.getQueryParameter("tl")) && text.equals(enUri.getQueryParameter("q")));
+        Uri jaFallback = GoogleTranslateKt.googleFallbackRequestUri(text, "ja");
+        verify("ja".equals(jaFallback.getQueryParameter("tl")) && text.equals(jaFallback.getQueryParameter("q")));
         verify("备用译文".equals(GoogleTranslateKt.parseGoogleFallback("[[\"备用译文\",\"en\"]]")));
         boolean fallbackMalformed = false;
         try { GoogleTranslateKt.parseGoogleFallback("{}"); } catch (Exception expected) { fallbackMalformed = expected instanceof GoogleTranslationException; }

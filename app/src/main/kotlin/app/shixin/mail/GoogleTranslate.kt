@@ -21,6 +21,19 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 internal const val GOOGLE_GTX_ENGINE = "google-gtx-v2"
+internal fun googleLanguageCode(label: String): String = when (label) {
+    "简体中文" -> "zh-CN"
+    "繁体中文" -> "zh-TW"
+    "英语" -> "en"
+    "日语" -> "ja"
+    "韩语" -> "ko"
+    "法语" -> "fr"
+    "德语" -> "de"
+    "西班牙语" -> "es"
+    "意大利语" -> "it"
+    "葡萄牙语" -> "pt"
+    else -> "zh-CN"
+}
 internal enum class GoogleFailure(val message: String) {
     NETWORK("无法连接 Google，请检查网络后重试"),
     TIMEOUT("Google 翻译请求超时，请重试"),
@@ -58,7 +71,7 @@ internal data class GoogleResult(
 }
 
 internal fun googlePlanSignature(plan: GooglePlan): String = fingerprint(
-    GOOGLE_GTX_ENGINE, "zh-CN",
+    GOOGLE_GTX_ENGINE, plan.targetLanguage,
     plan.subject.joinToString("") { "${it.translate}:${it.text.length}:${it.text}" },
     plan.body.joinToString("") { "${it.translate}:${it.text.length}:${it.text}" }
 )
@@ -99,18 +112,22 @@ internal fun decodeGoogleResult(plan: GooglePlan, raw: String?): GoogleResult? =
     }
 } catch (_: Exception) { null }
 
-internal fun googleRequestUri(text: String): Uri = Uri.Builder()
+internal fun googleRequestUri(text: String): Uri = googleRequestUri(text, "zh-CN")
+
+internal fun googleRequestUri(text: String, targetLanguage: String): Uri = Uri.Builder()
     .scheme("https").authority("translate.googleapis.com").path("/translate_a/single")
     .appendQueryParameter("client", "gtx").appendQueryParameter("sl", "auto")
-    .appendQueryParameter("tl", "zh-CN").appendQueryParameter("dj", "1")
+    .appendQueryParameter("tl", targetLanguage).appendQueryParameter("dj", "1")
     .appendQueryParameter("dt", "t").appendQueryParameter("ie", "UTF-8")
     .appendQueryParameter("q", text).build()
 
 /** Direct Google fallback endpoint used only when the primary endpoint is throttled. */
-internal fun googleFallbackRequestUri(text: String): Uri = Uri.Builder()
+internal fun googleFallbackRequestUri(text: String): Uri = googleFallbackRequestUri(text, "zh-CN")
+
+internal fun googleFallbackRequestUri(text: String, targetLanguage: String): Uri = Uri.Builder()
     .scheme("https").authority("clients5.google.com").path("/translate_a/t")
     .appendQueryParameter("client", "dict-chrome-ex").appendQueryParameter("sl", "auto")
-    .appendQueryParameter("tl", "zh-CN").appendQueryParameter("q", text).build()
+    .appendQueryParameter("tl", targetLanguage).appendQueryParameter("q", text).build()
 
 internal fun parseGoogleTranslation(raw: String): String {
     if (raw.length > 262144) { android.util.Log.w("GoogleGTX", "response too large"); throw GoogleTranslationException(GoogleFailure.MALFORMED) }
@@ -166,23 +183,29 @@ internal fun parseGoogleFallback(raw: String): String {
 }
 
 /** No logging: the URI contains private mail text. Never attach it to public errors. */
-internal suspend fun googleHttpRequest(text: String): GoogleHttpResponse {
+internal suspend fun googleHttpRequest(text: String): GoogleHttpResponse = googleHttpRequest(text, "zh-CN")
+
+internal suspend fun googleHttpRequest(text: String, targetLanguage: String): GoogleHttpResponse {
     require(googleEncodedLength(text) <= 1800)
-    return googleGet(googleRequestUri(text), fallback = false)
+    return googleGet(googleRequestUri(text, targetLanguage), fallback = false)
 }
 
-internal suspend fun googleFallbackHttpRequest(text: String): GoogleHttpResponse {
+internal suspend fun googleFallbackHttpRequest(text: String): GoogleHttpResponse = googleFallbackHttpRequest(text, "zh-CN")
+
+internal suspend fun googleFallbackHttpRequest(text: String, targetLanguage: String): GoogleHttpResponse {
     require(googleEncodedLength(text) <= 1800)
-    return googleGet(googleFallbackRequestUri(text), fallback = true)
+    return googleGet(googleFallbackRequestUri(text, targetLanguage), fallback = true)
 }
 
 /** Primary endpoint first; when it is throttled/unavailable try Google's other direct endpoint. */
-internal suspend fun googleTranslateRequest(text: String): GoogleHttpResponse {
-    val primary = try { googleHttpRequest(text) }
+internal suspend fun googleTranslateRequest(text: String): GoogleHttpResponse = googleTranslateRequest(text, "zh-CN")
+
+internal suspend fun googleTranslateRequest(text: String, targetLanguage: String): GoogleHttpResponse {
+    val primary = try { googleHttpRequest(text, targetLanguage) }
     catch (e: CancellationException) { throw e }
     catch (_: GoogleTranslationException) { null }
     if (primary != null && primary.status in 200..299) return primary
-    val fallback = try { googleFallbackHttpRequest(text) }
+    val fallback = try { googleFallbackHttpRequest(text, targetLanguage) }
     catch (e: CancellationException) { throw e }
     catch (e: GoogleTranslationException) { if (primary == null) throw e else return primary }
     if (fallback.status in 200..299) return fallback
@@ -257,7 +280,7 @@ internal fun googleRetryAfterMillis(value: String?, nowMillis: Long = System.cur
 internal suspend fun googleTranslate(
     plan: GooglePlan,
     previous: GoogleResult? = null,
-    transport: suspend (String) -> GoogleHttpResponse = ::googleTranslateRequest,
+    transport: suspend (String) -> GoogleHttpResponse = { text -> googleTranslateRequest(text, plan.targetLanguage) },
     sleeper: suspend (Long) -> Unit = { delay(it) },
     onProgress: suspend (GoogleResult) -> Unit = {}
 ): GoogleResult {

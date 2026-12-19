@@ -10,6 +10,11 @@ fun main() {
     check(googleTextPlan("Long", parsed.plain, parsed.html).body.joined() == longRaw.trim())
     val plain = "Hello world!\n\nVisit https://example.com/a?q=你好&x=😀 or write user+tag@example.com.\n`secret()`\n```kotlin\nprintln(\"private code\")\n```\n    val x = 2\nGoodbye 😀 你好 & < > % + ? #."
     val plan = googleTextPlan("Hello user@example.com 😀", plain, null)
+    check(plan.targetLanguage == "zh-CN")
+    val enPlan = googleTextPlan("Hello user@example.com 😀", plain, null, "en")
+    check(enPlan.targetLanguage == "en")
+    val jaHtmlPlan = googleTextPlan("Subject", "", "<p>Hello</p>", "ja")
+    check(jaHtmlPlan.targetLanguage == "ja")
     check(plan.body.joined() == plain) { "Plain layout was changed" }
     check(plan.subject.joined() == "Hello user@example.com 😀")
     val uploads = plan.body.uploads()

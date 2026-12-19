@@ -26,6 +26,13 @@ fun main() {
     check(readerTranslationCommit(null, result(1, 5)))
     check(readerTranslationCommit(null, null))
 
+    // Incremental DOM updates may apply any partial result while a plan is active.
+    check(readerIncrementalCommit(plan, result(1, 5)))
+    check(readerIncrementalCommit(plan, result(5, 5)))
+    check(readerIncrementalCommit(plan, null))
+    check(!readerIncrementalCommit(null, result(1, 5)))
+    check(!readerIncrementalCommit(null, null))
+
     // A page computed from an older partial must never overwrite a newer terminal result.
     val partial = result(1, 5)
     val done = result(5, 5)
@@ -37,5 +44,5 @@ fun main() {
     // Viewing original before the translation finished leaves the HTML untouched (no reload).
     check(!readerContentChanged("<p>原文</p>", "<p>原文</p>"))
     check(readerContentChanged("<p>原文</p>", "<p>译文</p>"))
-    println("Reader transition: terminal-only commit and stale-result guards OK")
+    println("Reader transition: incremental partial commits, terminal fallback and stale-result guards OK")
 }

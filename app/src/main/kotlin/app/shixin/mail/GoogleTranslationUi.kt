@@ -60,11 +60,12 @@ internal class GoogleReaderState {
 /** Only a user-opened, settled reader page may enter the request effect. */
 @Composable internal fun GoogleReaderTranslation(
     vault: LocalVault, cache: Cache, account: Account, mail: Letter,
-    active: Boolean, onOriginal: () -> Unit, state: GoogleReaderState
+    active: Boolean, onOriginal: () -> Unit, state: GoogleReaderState,
+    languageCode: String
 ) {
-    // Full source identity, not a pager index: no state can migrate to another message.
-    key(account.owner, mail.identity, mail.messageId, mail.title, mail.body, mail.html) {
-        GoogleTranslationContent(vault, cache, account, mail, active, onOriginal, state)
+    // Full source identity, not a pager index: no state can migrate to another message or language.
+    key(account.owner, mail.identity, mail.messageId, mail.title, mail.body, mail.html, languageCode) {
+        GoogleTranslationContent(vault, cache, account, mail, active, onOriginal, state, languageCode)
     }
 }
 
@@ -155,7 +156,7 @@ internal class GoogleReaderState {
 
 @Composable private fun GoogleTranslationContent(
     vault: LocalVault, cache: Cache, account: Account, mail: Letter,
-    active: Boolean, onOriginal: () -> Unit, state: GoogleReaderState
+    active: Boolean, onOriginal: () -> Unit, state: GoogleReaderState, languageCode: String
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -201,7 +202,7 @@ internal class GoogleReaderState {
             runCatching { vault.read("app", LocalVault.SETTINGS, GOOGLE_TRANSLATION_CONSENT_KEY) == "agreed" }.getOrDefault(false)
         }
     }
-    LaunchedEffect(active, state.requested, state.consent, state.attempt) {
+    LaunchedEffect(active, state.requested, state.consent, state.attempt, languageCode) {
         if (!active || !state.requested || state.consent != true) return@LaunchedEffect
         val gen = generation.start()
         state.running = true
@@ -211,14 +212,14 @@ internal class GoogleReaderState {
             val existing = state.result
             val outcome = withContext(Dispatchers.IO) {
                 val cacheGeneration = synchronized(GoogleCacheLock) { GoogleCacheLock.generation }
-                val plan = googleTextPlan(mail.title, mail.body.orEmpty(), mail.html)
+                val plan = googleTextPlan(mail.title, mail.body.orEmpty(), mail.html, languageCode)
                 if (!generation.isCurrent(gen)) throw CancellationException("stale translation")
                 withContext(Dispatchers.Main.immediate) {
                     if (!generation.isCurrent(gen)) throw CancellationException("stale translation")
                     state.plan = plan
                 }
                 ensureActive()
-                val ref = googleCacheRef(account.owner, mail)
+                val ref = googleCacheRef(account.owner, mail, languageCode)
                 val previous = existing ?: runCatching {
                     decodeGoogleResult(plan, vault.read(account.owner, LocalVault.TRANSLATION, ref))
                 }.getOrNull()
@@ -234,7 +235,7 @@ internal class GoogleReaderState {
                         // Called synchronously on IO after each completed chunk. The cache layer
                         // must validate the account/message still exists before committing.
                         val ok = runCatching {
-                            vault.writeGoogleTranslation(account, mail, cache, ref, progress.encode(), cacheGeneration)
+                            vault.writeGoogleTranslation(account, mail, cache, ref, progress.encode(), cacheGeneration, languageCode)
                         }.getOrDefault(false)
                         if (!ok) android.util.Log.w("GoogleGTX", "cache write skipped for chunk")
                     }

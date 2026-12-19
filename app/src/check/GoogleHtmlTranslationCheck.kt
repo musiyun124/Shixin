@@ -224,5 +224,15 @@ fun main() {
     check(decodeGoogleResult(inlinePlan, legacyRaw) == null)
     check(googleTranslatedHtml(inlineHtml, inlinePlan, inlineResult.copy(signature = legacySig)) == inlineHtml)
 
+    // Results from another target language are rejected by every display/write-back helper.
+    val inlineEnPlan = googleTextPlan("", "", inlineHtml, "en")
+    check(googlePlanSignature(inlineEnPlan) != inlineResult.signature)
+    check(googleTranslatedHtml(inlineHtml, inlineEnPlan, inlineResult) == inlineHtml)
+    val simpleEnPlan = googleTextPlan("Hello", "Body", null, "en")
+    check(googleDisplaySubject("Hello", simpleEnPlan, googleResultFor(simpleSubjectPlan, mapOf(0 to "你好"))) == "Hello")
+    val plainEnPlan = googleTextPlan("", plainOriginal, null, "en")
+    val plainZhResult = googleResultFor(plainBodyPlan, googleAllChunks(plainBodyPlan) { "译文" })
+    check(googleDisplayPlain(plainOriginal, plainEnPlan, plainZhResult) == plainOriginal)
+
     println("Google HTML translation: mapping slices, inline write-back, links/literals, partial/full, data URI, escaping, fallback, plain/subject OK")
 }

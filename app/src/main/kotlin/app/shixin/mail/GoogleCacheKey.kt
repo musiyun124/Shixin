@@ -10,6 +10,9 @@ internal fun googleCachePrefix(mail: Letter): String = "$GOOGLE_GTX_CACHE_PREFIX
 internal fun googleLegacyCachePrefix(mail: Letter): String = "$GOOGLE_GTX_LEGACY_CACHE_PREFIX${googleMailScope(mail)}:"
 /** Cleanup must also remove v1 cache entries left by the previous append-below implementation. */
 internal fun googleCachePrefixes(mail: Letter): List<String> = listOf(googleCachePrefix(mail), googleLegacyCachePrefix(mail))
-internal fun googleCacheRef(owner: String, mail: Letter): String = googleCachePrefix(mail) + fingerprint(
-    owner, mail.title, mail.body.orEmpty(), mail.html.orEmpty(), "zh-CN", GOOGLE_GTX_ENGINE
-)
+internal fun googleCacheLanguagePrefix(mail: Letter, language: String): String =
+    googleCachePrefix(mail) + "$language:"
+internal fun googleCacheRef(owner: String, mail: Letter, language: String = "zh-CN"): String =
+    googleCacheLanguagePrefix(mail, language) + fingerprint(
+        owner, mail.title, mail.body.orEmpty(), mail.html.orEmpty(), language, GOOGLE_GTX_ENGINE
+    )

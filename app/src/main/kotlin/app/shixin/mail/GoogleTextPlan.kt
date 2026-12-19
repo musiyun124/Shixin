@@ -21,7 +21,8 @@ internal data class GooglePiece(
 internal data class GooglePlan(
     val subject: List<GooglePiece>,
     val body: List<GooglePiece>,
-    val nodeCount: Int? = null
+    val nodeCount: Int? = null,
+    val targetLanguage: String = "zh-CN"
 )
 
 /** Conservative percent-encoded UTF-8 budget; a local strategy, not a service limit. */
@@ -344,12 +345,12 @@ private fun googleVisibleHtml(html: String): Pair<List<GooglePiece>, Int> {
     return out.pieces to allTextNodes.size
 }
 
-internal fun googleTextPlan(subject: String, plain: String, html: String?): GooglePlan {
+internal fun googleTextPlan(subject: String, plain: String, html: String?, targetLanguage: String = "zh-CN"): GooglePlan {
     val title = GooglePieces().apply { text(subject) }.pieces
     if (!html.isNullOrBlank()) {
         val (body, nodeCount) = googleVisibleHtml(html)
-        return GooglePlan(title, body, nodeCount)
+        return GooglePlan(title, body, nodeCount, targetLanguage)
     }
     val body = GooglePieces().apply { text(plain) }.pieces
-    return GooglePlan(title, body)
+    return GooglePlan(title, body, targetLanguage = targetLanguage)
 }

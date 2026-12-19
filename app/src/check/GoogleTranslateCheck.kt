@@ -37,6 +37,31 @@ fun main() = runBlocking {
     check(decodeGoogleResult(plan, "not json") == null)
     check(decodeGoogleResult(plan, """{"signature":"${result.signature}","chunks":[{"index":900,"text":"bad"}]}""") == null)
     check(GOOGLE_GTX_ENGINE == "google-gtx-v2")
+
+    // Language mapping: every supported display name maps to a unique non-empty Google code.
+    val languageLabels = listOf("简体中文","繁体中文","英语","日语","韩语","法语","德语","西班牙语","意大利语","葡萄牙语")
+    val languageCodes = languageLabels.map(::googleLanguageCode)
+    check(languageCodes == listOf("zh-CN","zh-TW","en","ja","ko","fr","de","es","it","pt"))
+    check(languageCodes.all { it.isNotBlank() } && languageCodes.toSet().size == languageLabels.size)
+    check(googleLanguageCode("未知语言") == "zh-CN" && googleLanguageCode("") == "zh-CN")
+
+    // A different target language changes the signature and never reuses another language's chunks.
+    val zhSignature = fingerprint(GOOGLE_GTX_ENGINE, "zh-CN",
+        plan.subject.joinToString("") { "${it.translate}:${it.text.length}:${it.text}" },
+        plan.body.joinToString("") { "${it.translate}:${it.text.length}:${it.text}" })
+    check(googlePlanSignature(plan) == zhSignature)
+    val enPlan = plan.copy(targetLanguage = "en")
+    check(enPlan.targetLanguage == "en")
+    check(googlePlanSignature(enPlan) != result.signature)
+    check(decodeGoogleResult(enPlan, result.encode()) == null)
+    val enRequests = mutableListOf<String>()
+    val enResult = googleTranslate(enPlan, decoded, transport = { text ->
+        enRequests += text
+        response(when (text) { "Hello" -> "Hello"; "First paragraph" -> "First"; else -> "Second" })
+    })
+    check(enResult.complete && enRequests == listOf("Hello", "First paragraph", "Second paragraph"))
+    check(enResult.signature != result.signature)
+
     val legacySignature = fingerprint("google-gtx-v1", "zh-CN",
         plan.subject.joinToString("") { "${it.translate}:${it.text.length}:${it.text}" },
         plan.body.joinToString("") { "${it.translate}:${it.text.length}:${it.text}" })

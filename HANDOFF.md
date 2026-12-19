@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.89-google-no-flash`（versionCode 109），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 当前源码版本：`0.6.90-google-multi-incremental`（versionCode 110），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
 - 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.85 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `526a5209aa26dcf91b97f78740f1ad7c82dfd3d1a64d7853595219e27be8a609`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `d66d16fa12b78d30a9d3c76a08ed9c8ad6dd1aef195671337da40aaf970717f5`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -422,3 +422,20 @@ git push origin main
 - 版本：versionCode 108→109，versionName `0.6.88-google-ux`→`0.6.89-google-no-flash`。
 - 验证：`bash check-mail.sh` 全部离线测试通过；Gradle `:app:assembleRelease` BUILD SUCCESSFUL；v3 签名证书 `8c4b5631...3dc417`、`zipalign -c 4`、`unzip -tq` 完整性、`aapt2 dump badging` versionCode 109 / versionName `0.6.89-google-no-flash` 通过；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `526a5209aa26dcf91b97f78740f1ad7c82dfd3d1a64d7853595219e27be8a609`，两端一致）。
 - 限制/未验证：未安装 APK 在真机上人工实测点击「翻译」/「查看原文」、逐块翻译过程与终态切换的实际视觉体验（滚动位置保持、无闪白、状态栏与标题过渡）；逻辑由离线测试、编译与 ART 冒烟覆盖。
+
+
+## v0.6.90 Google 翻译多语言与逐块增量原位替换
+
+- 用户需求：Google 在线翻译支持与 AI 相同的 10 种常用语言，阅读页顶栏只显示当前语言名并可下拉切换；翻译过程逐块把译文增量写回原位置，不再等终态整页切换/重载闪烁。
+- 多语言：
+  - `GoogleTranslate.kt`：新增 `googleLanguageCode(label)` 映射（简体中文 `zh-CN`、繁体中文 `zh-TW`、英语 `en`、日语 `ja`、韩语 `ko`、法语 `fr`、德语 `de`、西班牙语 `es`、意大利语 `it`、葡萄牙语 `pt`）；`GooglePlan` 增加 `targetLanguage`；主/备端点 `tl` 参数化；`googlePlanSignature` 纳入目标语言；保留旧单参重载兼容。
+  - `GoogleCacheKey.kt` / `GoogleCache.kt`：`googleCacheRef` 按语言隔离（`googleCacheLanguagePrefix`），`writeGoogleTranslation` 按当前语言与旧版前缀清理同邮件旧缓存，不互相覆盖其它语言缓存。
+  - `GoogleTranslationUi.kt` / `MainActivity.kt`：语言切换纳入 `key`/`LaunchedEffect` 与 `GoogleReaderState` 记忆键，切换自动重译；Google 与 AI 共用 `MailChoices` 语言弹窗与 `TRANSLATION_LANGUAGE_KEY`；Google 顶栏只显示当前语言名 + 下拉箭头（移除「Google · 简体中文」）；`TranslationUi.kt` 更新设置说明。
+- 逐块增量原位替换：
+  - 新增 `GoogleIncremental.kt`：由已完成分块生成 `TextNode` 编辑（UTF-16 区间 + 原文字符串校验），JSON payload 额外转义 `<`/`>`/`&`/U+2028/U+2029，每页随机 CSP nonce 与固定 helper 脚本（仅写 `TextNode.nodeValue`，支持 apply/reset/stale/wait/fail），并提供纯 Kotlin 校验镜像 `googleApplyEdits`。
+  - `Reader.kt`：同一 WebView 内通过 CSP `script-src 'nonce-…'` 仅允许 helper 脚本逐块原位写回，不整页重载；清空计划/查看原文优先用 reset 脚本原地恢复；节点结构不符、脚本失败/超时、纯文本正文等自动回退现有 `ReaderLayers` 整页替换；保留 `wrap_content` 高度自适应、状态栏与 `renderGeneration` 防旧结果覆盖；保持无 `addJavascriptInterface`、禁网络/文件/domStorage 等安全设置。
+  - `ReaderTransition.kt`：新增 `readerIncrementalCommit`，区分增量提交与整页回退终态提交。
+  - 测试：新增 `GoogleIncrementalCheck.kt`；更新 `GoogleAndroidSmoke.java`、`GoogleCacheKeyCheck.kt`、`GoogleHtmlTranslationCheck.kt`、`GoogleTextPlanCheck.kt`、`GoogleTranslateCheck.kt`、`ReaderTransitionCheck.kt`、`check-mail.sh`。
+- 版本：versionCode 109→110，versionName `0.6.89-google-no-flash`→`0.6.90-google-multi-incremental`；`app/build.gradle.kts`、`README.md` 同步。
+- 验证：`bash check-mail.sh` 全部离线测试通过（含新增 GoogleIncrementalCheckKt、多语言相关断言）；Gradle `:app:assembleRelease` BUILD SUCCESSFUL（未修改代码即通过，无编译错误需修复）；v3 签名证书 `8c4b5631...3dc417`、`zipalign -c 4`、`unzip -tq` 完整性、`aapt2 dump badging` versionCode 110 / versionName `0.6.90-google-multi-incremental` 通过；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0。真机 ART 探测（app_process64 加载签名 APK，仅公开短文本 `Hello, world!`）：`googleTranslateRequest(text, lang)` 对 ja / en / zh-TW 均 HTTP 200（fallback=false、blocked=false），译文分别为「こんにちは世界！」「Hello, world!」「你好世界！」；合成 HTML 日语计划 `googleIncrementalEdits` + `googleApplyEdits` + payload 生成校验通过（editsOk=true）。APK 已同步 `Download/Shixin-release.apk`（SHA-256 `d66d16fa12b78d30a9d3c76a08ed9c8ad6dd1aef195671337da40aaf970717f5`，两端一致）。
+- 限制/未验证：未安装 APK 在真机上人工实测多语言顶栏菜单切换、逐块增量原位替换的实际视觉/WebView helper 执行、reset 原地恢复与回退整页替换流程；逻辑由离线测试、编译、ART 冒烟与纯函数探测覆盖。增量 payload 未在真机 WebView 内执行 JS 验证（仅用 Kotlin 镜像与 payload 生成校验）。
