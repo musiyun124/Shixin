@@ -21,7 +21,7 @@ internal class GoogleReaderState {
     var localError by mutableStateOf("")
 }
 
-/** Only a user-opened, currently visible reader may enter the request effect. */
+/** Only a user-opened, settled reader page may enter the request effect. */
 @Composable internal fun GoogleReaderTranslation(
     vault: LocalVault, cache: Cache, account: Account, mail: Letter,
     active: Boolean, onOriginal: () -> Unit, state: GoogleReaderState
@@ -38,12 +38,24 @@ internal class GoogleReaderState {
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val generation = remember { GoogleRequestGeneration() }
     var consent by remember { mutableStateOf<Boolean?>(null) }
     var requested by remember { mutableStateOf(true) }
     var attempt by remember { mutableIntStateOf(0) }
     val latestOriginal by rememberUpdatedState(onOriginal)
+    fun clearTranslation() {
+        generation.invalidate()
+        requested = false
+        state.plan = null
+        state.result = null
+        state.running = false
+        state.localError = ""
+    }
     DisposableEffect(Unit) {
         onDispose {
+            // Leaving the Google branch (cancel/view original/page turn/route exit) releases the
+            // shared state; normal recomposition or chunk updates keep this content composed.
+            generation.invalidate()
             state.plan = null
             state.result = null
             state.running = false
@@ -55,53 +67,77 @@ internal class GoogleReaderState {
             runCatching { vault.read("app", LocalVault.SETTINGS, GOOGLE_TRANSLATION_CONSENT_KEY) == "agreed" }.getOrDefault(false)
         }
     }
-    // A swipe or a covered/closing NavEntry cancels work and needs a fresh explicit resume.
-    LaunchedEffect(active) { if (!active) requested = false }
     LaunchedEffect(active, requested, consent, attempt) {
         if (!active || !requested || consent != true) return@LaunchedEffect
+        val gen = generation.start()
         state.running = true
         state.localError = ""
         var toastMessage: String? = null
         try {
+            val existing = state.result
             val outcome = withContext(Dispatchers.IO) {
-                val generation = synchronized(GoogleCacheLock) { GoogleCacheLock.generation }
+                val cacheGeneration = synchronized(GoogleCacheLock) { GoogleCacheLock.generation }
                 val plan = googleTextPlan(mail.title, mail.body.orEmpty(), mail.html)
-                state.plan = plan
+                if (!generation.isCurrent(gen)) throw CancellationException("stale translation")
+                withContext(Dispatchers.Main.immediate) {
+                    if (!generation.isCurrent(gen)) throw CancellationException("stale translation")
+                    state.plan = plan
+                }
                 ensureActive()
                 val ref = googleCacheRef(account.owner, mail)
-                val previous = state.result ?: runCatching {
+                val previous = existing ?: runCatching {
                     decodeGoogleResult(plan, vault.read(account.owner, LocalVault.TRANSLATION, ref))
                 }.getOrNull()
                 val context = currentCoroutineContext()
                 googleTranslate(plan, previous, onProgress = { progress ->
+                    if (!generation.isCurrent(gen)) throw CancellationException("stale translation")
                     context.ensureActive()
-                    state.result = progress
+                    withContext(Dispatchers.Main.immediate) {
+                        if (!generation.isCurrent(gen)) throw CancellationException("stale translation")
+                        state.result = progress
+                    }
                     if (progress.completed > 0) {
                         // Called synchronously on IO after each completed chunk. The cache layer
                         // must validate the account/message still exists before committing.
                         val ok = runCatching {
-                            vault.writeGoogleTranslation(account, mail, cache, ref, progress.encode(), generation)
+                            vault.writeGoogleTranslation(account, mail, cache, ref, progress.encode(), cacheGeneration)
                         }.getOrDefault(false)
                         if (!ok) android.util.Log.w("GoogleGTX", "cache write skipped for chunk")
                     }
                 })
             }
-            if (outcome.failure == GoogleFailure.MALFORMED) {
-                android.util.Log.w("GoogleGTX", "malformed response, total chunks=" + outcome.total)
+            if (generation.isCurrent(gen)) {
+                state.result = outcome
+                if (outcome.failure == GoogleFailure.MALFORMED) {
+                    android.util.Log.w("GoogleGTX", "malformed response, total chunks=" + outcome.total)
+                }
+                if (outcome.failure != null) toastMessage = outcome.failure.message
             }
-            if (outcome.failure != null) toastMessage = outcome.failure.message
         } catch (e: CancellationException) { throw e }
-        catch (e: GoogleUnsafeHtmlException) { state.localError = e.message.orEmpty(); toastMessage = state.localError }
-        catch (e: GoogleTranslationException) { state.localError = e.failure.message; toastMessage = state.localError }
-        catch (_: Exception) { state.localError = "无法准备或保存译文，请检查本机存储后重试"; toastMessage = state.localError }
-        finally {
-            state.running = false
-            if (!requested) {
-                state.result = null
-                state.localError = ""
+        catch (e: GoogleUnsafeHtmlException) {
+            if (generation.isCurrent(gen)) {
+                state.localError = e.message.orEmpty()
+                toastMessage = state.localError
             }
         }
-        if (toastMessage != null) {
+        catch (e: GoogleTranslationException) {
+            if (generation.isCurrent(gen)) {
+                state.localError = e.failure.message
+                toastMessage = state.localError
+            }
+        }
+        catch (_: Exception) {
+            if (generation.isCurrent(gen)) {
+                state.localError = "无法准备或保存译文，请检查本机存储后重试"
+                toastMessage = state.localError
+            }
+        }
+        finally {
+            // Never clear a successful result on cancellation/active jitter; only a newer
+            // generation or an explicit user action (cancel/view original/leave) clears state.
+            if (generation.isCurrent(gen)) state.running = false
+        }
+        if (toastMessage != null && generation.isCurrent(gen)) {
             Toast.makeText(context, toastMessage, Toast.LENGTH_LONG).show()
         }
     }
@@ -109,10 +145,7 @@ internal class GoogleReaderState {
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (state.running) Action("取消", true) {
-                requested = false
-                state.running = false
-                state.result = null
-                state.localError = ""
+                clearTranslation()
             }
             else if (active && (state.result?.complete != true)) Action(
                 if (state.result?.failure != null || state.localError.isNotEmpty()) "重试" else "继续翻译",
@@ -120,13 +153,13 @@ internal class GoogleReaderState {
             ) {
                 requested = true; attempt++
             }
-            Action("查看原文", true) { requested = false; latestOriginal() }
+            Action("查看原文", true) { clearTranslation(); latestOriginal() }
         }
     }
     if (active && requested && consent == false) {
         Confirm("Google 在线翻译",
             "在线翻译会将选中的邮件内容发送给 Google。请勿翻译不愿向第三方提供的敏感信息。",
-            "同意并翻译", { requested = false; latestOriginal() }) {
+            "同意并翻译", { clearTranslation(); latestOriginal() }) {
             consent = null
             scope.launch {
                 try {

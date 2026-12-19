@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 105
-  versionName = "0.6.85-google-fontsize-fix"
+  versionCode = 106
+  versionName = "0.6.86-google-no-flashback"
  }
  buildFeatures { compose = true }
  packaging {

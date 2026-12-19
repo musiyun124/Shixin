@@ -41,11 +41,13 @@ import org.json.JSONObject
  val rendered=result?:return
  val baseContent=rendered.content
  var shownContent by remember(baseContent){mutableStateOf(baseContent)}
+ val renderGeneration=remember(baseContent){GoogleRequestGeneration()}
  LaunchedEffect(baseContent,googlePlan,googleResult){
+  val gen=renderGeneration.start()
   val next=if(googlePlan==null) baseContent else kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default){
    googleTranslatedHtml(baseContent,googlePlan,googleResult)
   }
-  shownContent=next
+  if(renderGeneration.isCurrent(gen))shownContent=next
  }
  val content=shownContent
  BoxWithConstraints(Modifier.fillMaxWidth()) {

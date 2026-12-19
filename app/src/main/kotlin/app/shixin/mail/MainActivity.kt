@@ -737,11 +737,12 @@ class MainActivity: ComponentActivity(){
             }
         }
         // A previously opened pager page is not authorization to start a new request.
-        // Clear Google mode as soon as swiping/covering begins; a new explicit click
-        // restores successful cached chunks without silently resuming upload.
-        LaunchedEffect(pagerState.isScrollInProgress,stack.lastOrNull(),readerTranslationEngine){
-            if(readerTranslationEngine=="google" &&
-                (pagerState.isScrollInProgress || stack.lastOrNull()!="reader"))translatingIds.clear()
+        // Clear Google mode only when leaving the reader or settling on a different mail;
+        // an unsettled drag/scroll jitter must not cancel or clear the current translation.
+        val settledIdentity=mailList.value.getOrNull(pagerState.settledPage)?.identity
+        LaunchedEffect(pagerState.settledPage,settledIdentity,stack.lastOrNull(),readerTranslationEngine){
+            val drop=googleTranslatingIdsToClear(stack.lastOrNull(),readerTranslationEngine,settledIdentity,translatingIds)
+            drop.forEach{translatingIds.remove(it)}
         }
         var translationLanguage by remember{mutableStateOf("简体中文")}
         var languagePicker by remember{mutableStateOf(false)}
@@ -765,11 +766,12 @@ class MainActivity: ComponentActivity(){
          val translating=current.identity in translatingIds
          val labels=listOf("转发",if(current.star)"取消收藏" else "收藏","删除",if(translating)"原文" else "翻译")
          val icons=remember(current.star,translating){listOf(readerForwardIcon,readerIcon(1,current.star),readerTrashIcon,readerIcon(2,false))}
+         val itemEnabled:(Int)->Boolean={ i->!busy && (current.body!=null||i==1||i==2) }
          val runAction:(Int)->Unit={i->when(i){
           0->if(current.body!=null){editor=EditDraft(acc,respond(current,true));push("editor")} else note="请先下载正文"
           1->update(current.copy(star=!current.star))
           2->if(!busy)toTrash=listOf(current)
-          3->if(current.identity in translatingIds)translatingIds.remove(current.identity) else translatingIds.add(current.identity)
+          3->if(!busy){if(current.identity in translatingIds)translatingIds.remove(current.identity) else translatingIds.add(current.identity)}
          }}
          val readerBarScroll=rememberBottomBarScroll(autoHideBar,{barVisible=false},{barVisible=true})
          val readerBarOffset=bottomBarOffset(barVisible)
@@ -792,8 +794,8 @@ class MainActivity: ComponentActivity(){
           bottomBar={
            Row(Modifier.offset{readerBarOffset}.fillMaxWidth().navigationBarsPadding().padding(10.dp),horizontalArrangement=Arrangement.Center){
             if(android.os.Build.VERSION.SDK_INT>=34){
-             com.itos.coui.floatingtoolbar.FloatingToolbar(items=labels.mapIndexed{i,s->com.itos.coui.floatingtoolbar.CouiFloatingToolbarItem(i,s,icons[i],!busy && (current.body!=null||i==1||i==2))},onItemClick=runAction)
-            }else labels.forEachIndexed{i,s->Action(s,!busy && (current.body!=null||i==1||i==2)){runAction(i)}}
+             com.itos.coui.floatingtoolbar.FloatingToolbar(items=labels.mapIndexed{i,s->com.itos.coui.floatingtoolbar.CouiFloatingToolbarItem(i,s,icons[i],itemEnabled(i))},onItemClick={ i->if(itemEnabled(i))runAction(i) })
+            }else labels.forEachIndexed{i,s->Action(s,itemEnabled(i)){runAction(i)}}
            }
           }
          ){pad->
@@ -834,7 +836,7 @@ class MainActivity: ComponentActivity(){
               if(!markup.isNullOrBlank())HtmlReader(markup,size,pageAcc.owner,vault,googleState.plan,googleState.result){ }
               else androidx.compose.foundation.text.selection.SelectionContainer{T(googleDisplayPlain(mail.body,googleState.plan,googleState.result),size,lines=Int.MAX_VALUE)}
               GoogleReaderTranslation(vault,stores.db(pageAcc.slot),pageAcc,mail,
-                  active=stack.lastOrNull()=="reader" && page==pagerState.currentPage && !pagerState.isScrollInProgress,
+                  active=googleReaderPageActive(stack.lastOrNull(),pagerState.settledPage,page),
                   onOriginal={translatingIds.remove(mail.identity)},state=googleState)
              }else{
               if(!markup.isNullOrBlank())HtmlReader(markup,size,pageAcc.owner,vault){ }

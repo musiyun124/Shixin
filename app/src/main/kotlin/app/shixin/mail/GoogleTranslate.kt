@@ -259,7 +259,7 @@ internal suspend fun googleTranslate(
     previous: GoogleResult? = null,
     transport: suspend (String) -> GoogleHttpResponse = ::googleTranslateRequest,
     sleeper: suspend (Long) -> Unit = { delay(it) },
-    onProgress: (GoogleResult) -> Unit = {}
+    onProgress: suspend (GoogleResult) -> Unit = {}
 ): GoogleResult {
     val requests = (plan.subject + plan.body).filter { it.translate }
     val saved = if (previous?.signature == googlePlanSignature(plan)) previous.chunks.filter { (i, s) -> i in requests.indices && s.isNotBlank() }.toMutableMap() else mutableMapOf()

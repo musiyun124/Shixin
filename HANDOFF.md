@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.83-google-ua-fix`（versionCode 103），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
-- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.79 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `886f2f9dfbe3389581198fd5424911ff7fb2fdbf8b11b90881a0b214d7442ce6`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前源码版本：`0.6.86-google-no-flashback`（versionCode 106），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.85 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `66bd0af7b36fe198158429a565dc537716278ee516edf2c3ea47799e2a77950f`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -366,3 +366,17 @@ git push origin main
 - 版本：versionCode 104→105，versionName `0.6.85-google-fontsize-fix`；README 更新版本基线并补充 `font-size:0` 布局容器说明。
 - 构建与校验：Gradle `:app:assembleRelease` BUILD SUCCESSFUL；v3 签名证书 `8c4b5631...3dc417`、zipalign `-c 4`、`unzip -tq` 完整性、`aapt2 dump badging` versionCode 105 / versionName `0.6.85-google-fontsize-fix` 通过；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部通过。APK 已同步 Download/Shixin-release.apk（SHA-256 `73b3543ea40e749fd2fbcd8a877c9accb623f6120a2d4884aa9144c3e930d1fe`），两端 sha256 一致。
 - 限制/未验证：真机安装后对 Patreon 邮件点击翻译的完整 UI/WebView 流程未验证；样例邮件 `/storage/emulated/0/Download/Devlog 6.2 - 3.eml` 在 `identity=user` 下无读取权限（文件权限不允许当前应用 uid 读取），未能执行离线 .eml 探测，结构行为由上述合成回归测试覆盖；复杂模板若通过外部 CSS/其他属性实现隐藏仍按原有尽力而为策略处理。
+
+
+## v0.6.86 修复 Google 译文闪回原文
+
+- 用户反馈：v0.6.85 在阅读页进行 Google 翻译时，滑动、拖拽或翻页抖动会让译文闪回原文，甚至清空译文、中断进行中的翻译。
+- 根因：`MainActivity` 用 `pagerState.isScrollInProgress` 与 `pagerState.currentPage` 判断阅读页能否继续翻译，并把 `!pagerState.isScrollInProgress` 传入 `GoogleReaderTranslation(active=...)`；拖拽/滑动一开始 `active` 就变为 false，旧的 `LaunchedEffect(active)` 将 `requested` 置 false，请求 `finally` 在 `!requested` 时清空 `state.result`/`localError`，已显示的译文随即退回原文；`currentPage` 在拖拽过程中提前变化也会误判。同时 `GoogleTranslationUi` 在 IO 线程直接写 Compose 状态，取消/重试/离开后旧协程的迟到进度仍可能回写；`Reader.HtmlReader` 异步重算译文 HTML 时未校验代次，旧结果可能覆盖新内容；底栏翻译动作缺少 `busy` 保护。
+- 修复：
+  - 新增 `GoogleReaderGate.kt`：`googleReaderPageActive(route, settledPage, page)` 仅在阅读器位于栈顶且分页稳定在 `pagerState.settledPage` 时视为活动，拖拽抖动/纵向滚动不取消；`googleTranslatingIdsToClear()` 在离开阅读器时清空全部 Google 翻译 id，翻到另一封稳定邮件时仅清掉不属于当前邮件的 id；`GoogleRequestGeneration` 单调代次用于作废旧协程回写。
+  - `MainActivity`：翻译活动判断改用 `pagerState.settledPage`；清理 effect 由 `settledPage`、稳定邮件 identity、栈顶路由和翻译引擎驱动，拖拽中不清除当前邮件 id；底栏统一 `itemEnabled(i)`（`!busy` 且正文可用）并拦截禁用点击，翻译动作也检查 `!busy`。
+  - `GoogleTranslationUi`：每次请求 `generation.start()`，仅在 `Dispatchers.Main.immediate` 且代次仍有效时写入 `state.plan`/`state.result`/错误/Toast；`onProgress` 改为 suspend（`GoogleTranslate.googleTranslate` 同步调整）以便切回主线程；取消、查看原文、拒绝同意统一走 `clearTranslation()` 作废代次并清空状态；`DisposableEffect.onDispose` 作废代次并清理共享状态；请求 `finally` 仅清理当前代次的 `running`，不再因取消或 active 抖动清空已成功译文。
+  - `Reader`：`HtmlReader` 为译文 HTML 重算增加 `renderGeneration`，异步结果仅当代次仍为当前时才写回 `shownContent`。
+- 版本与测试：versionCode 105→106，versionName `0.6.85-google-fontsize-fix`→`0.6.86-google-no-flashback`；`check-mail.sh` 加入 `GoogleReaderGate.kt` 与新增 `GoogleReaderGateCheck.kt`（活动判定、id 清理、请求代次断言）；README 同步版本基线与翻译行为说明。
+- 验证：`bash check-mail.sh` 全部离线测试通过（含 `GoogleReaderGateCheckKt`）；Release 构建与签名已完成，`output/Shixin-release.apk` 校验通过：v3 签名证书 `8c4b5631...3dc417`、`zipalign -c 4`、`unzip -tq` 完整性、`aapt2 dump badging` versionCode 106 / versionName `0.6.86-google-no-flashback`；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `66bd0af7b36fe198158429a565dc537716278ee516edf2c3ea47799e2a77950f`，两端一致）。
+- 未验证：未安装 APK 在真机上实测翻译过程中滚动/翻页/拖拽抖动的 UI 观感、完整点击翻译流程与长邮件分块取消/重试；相关逻辑由离线 `GoogleReaderGateCheck`、编译及 ART 冒烟覆盖。
