@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.91-ai-stream-incremental`（versionCode 111），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 当前源码版本：`0.6.92-reader-height-fix`（versionCode 112），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
 - 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.85 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `f65074f346e390eff996e5d6fe9f3d4b1c168ff6cd731d7629950d0b0a002214`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `df6f65d3f8576e712fec7cd0cd3651fcb6284f7cbfcad7fe2abe45b83439e702`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -456,3 +456,18 @@ git push origin main
 - 改动文件：`app/build.gradle.kts`、`README.md`、`check-mail.sh`；`app/src/main/kotlin/app/shixin/mail/` 下 `AiStream.kt`（新增）、`AiIncremental.kt`（新增）、`AiTranslationUi.kt`（新增）、`GoogleReaderGate.kt`、`GoogleStatusBar.kt`、`MainActivity.kt`、`Reader.kt`、`TextPlan.kt`、`Translate.kt`、`TranslationUi.kt`；`app/src/check/` 下 `AiStreamCheck.kt`（新增）、`AiIncrementalCheck.kt`（新增）、`GoogleReaderGateCheck.kt`、`GoogleStatusBarCheck.kt`、`JsonAdapter.kt`。
 - 验证：`bash check-mail.sh` 全部离线测试通过；Gradle `:app:assembleRelease` BUILD SUCCESSFUL；v3 签名证书 `8c4b5631...3dc417`、`zipalign -c 4`、`unzip -tq` 完整性、`aapt2 dump badging` versionCode 111 / versionName `0.6.91-ai-stream-incremental` 通过；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `f65074f346e390eff996e5d6fe9f3d4b1c168ff6cd731d7629950d0b0a002214`，两端一致）。
 - 限制/未验证：未安装 APK 在真机上人工验证流式逐块原位显示的视觉与滚动体验、各 AI 网关的 SSE 流式兼容性与实际译文质量，以及取消 / 断开请求的实际网络行为；逻辑由离线测试、编译与 ART 冒烟覆盖。
+
+
+## v0.6.92 修复极短邮件阅读页空白
+
+- 用户反馈：极短 HTML 邮件（如登录验证码邮件）在阅读页只显示约 80dp 白色空矩形，内容加载不出来；较长邮件正常。
+- 根因：v0.6.87 删除 `webHeight` 状态与 `onPageFinished` 内容高度写回后，阅读器仅依赖 WebView `MATCH_PARENT × WRAP_CONTENT` 在自定义 `Layout` 中测量高度；对极短内容 WebView 实测高度为 0 或未上报，`targetHeight` 被夹在下限 80dp 成为空白占位。初始层 `visible=true`、`ready=true`，`LaunchedEffect(layer.id, layer.ready)` 直接返回，`onReady` 也无状态变化，不触发 Compose 重测；`MainActivity` 传入的 `fallback` 是空 lambda，加载失败静默空白。
+- 修复：
+  - `ReaderTransition.kt` 新增纯逻辑 `readerHeightDp(cssScrollHeight, scale, density, minDp, maxDp)`（按 `WebView.scale` / 屏幕密度换算 CSS px 为 dp，异常与不可用值回退密度并限制在 80dp..8 倍屏高）与 `parseReaderCssHeight(raw)`（解析 `evaluateJavascript` 数值结果，异常返回 null）。
+  - `Reader.kt`：`ReaderLayer` 增加 `measuredHeightDp` Compose 状态，初始 `ready=false` 由 `onReady` 置 true；WebView 在 `onPageCommitVisible` / `onPageFinished` / 绘制两帧 `onReady` 后，以及增量译文写回与 reset 恢复后，通过受限 `evaluateJavascript` 读取 `document.body` 的 `scrollHeight/offsetHeight/getBoundingClientRect().height`（避免 `documentElement.scrollHeight` 被视口垫高），按 `view.scale` 与密度换算为 dp 写回并 `layoutTick++`、`requestLayout()`、`invalidate()` 触发 Compose 重测；WebView 根据测量高度使用显式 `Modifier.height(dp)`，外层 `Layout` 的 `targetHeight` 取可见层显式测量高度与 placeable 高度中的合理值并限制在 80dp..8 倍屏高，可随内容收缩或增长；保留双层 `ReaderLayers` 硬切与 `onReady` 竞争保护、`onPageCommitVisible+postOnAnimation` 切换、滚动位置复制、Google/AI CSP nonce helper 增量脚本、`renderGeneration` 防旧结果覆盖、12 秒超时、安全设置（无 `addJavascriptInterface`、禁文件/网络/domStorage、`blockNetworkLoads/blockNetworkImage`）。
+  - 失败/空内容兜底：主帧 `onReceivedError`、12 秒超时或页面加载完成 600ms 后测量仍为空且无其它可见就绪层时丢弃失败层并显示回退；`HtmlReader` 新增可选参数 `fallbackContent`，`MainActivity` 传入 `mail.body`，失败或排版结果为空时显示「排版加载失败，已显示纯文本」+ `SelectionContainer` 纯文本正文 + 「重试排版」按钮（重建页面重新加载），不再静默留下 80dp 空白；其它调用点保持原有纯文本切换回调。
+  - 测试：`ReaderTransitionCheck.kt` 新增高度换算边界（缩放/密度/最小最大/异常/NaN）、JS 返回值解析与合成极短 HTML `parseBody` 非空断言；`check-mail.sh` 已包含该测试。
+- 版本：versionCode 111→112，versionName `0.6.91-ai-stream-incremental`→`0.6.92-reader-height-fix`；`app/build.gradle.kts`、`README.md` 同步。
+- 改动文件：`app/src/main/kotlin/app/shixin/mail/Reader.kt`、`ReaderTransition.kt`、`MainActivity.kt`、`app/src/check/ReaderTransitionCheck.kt`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（含新增高度换算与合成极短 HTML 断言）；Gradle `:app:assembleRelease` BUILD SUCCESSFUL；v3 签名证书 `8c4b5631...3dc417`、`zipalign -c 4`、`unzip -tq` 完整性、`aapt2 dump badging` versionCode 112 / versionName `0.6.92-reader-height-fix` 通过；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `df6f65d3f8576e712fec7cd0cd3651fcb6284f7cbfcad7fe2abe45b83439e702`，两端一致）。
+- 限制/未验证：未安装 APK 在真机上实测极短 HTML 邮件（登录验证码）阅读页的 WebView 真实高度测量、`WebView.scale` 换算、极短/极长邮件高度收缩增长与回退纯文本重试 UI 的视觉观感；未读取或使用用户验证码邮件内容，仅使用合成极短 HTML 做离线校验；逻辑由离线测试、编译与 ART 冒烟覆盖。

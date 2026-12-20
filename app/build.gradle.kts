@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 111
-  versionName = "0.6.91-ai-stream-incremental"
+  versionCode = 112
+  versionName = "0.6.92-reader-height-fix"
  }
  buildFeatures { compose = true }
  packaging {

@@ -44,5 +44,34 @@ fun main() {
     // Viewing original before the translation finished leaves the HTML untouched (no reload).
     check(!readerContentChanged("<p>原文</p>", "<p>原文</p>"))
     check(readerContentChanged("<p>原文</p>", "<p>译文</p>"))
-    println("Reader transition: incremental partial commits, terminal fallback and stale-result guards OK")
+
+    // Explicit WebView content height measurement: CSS px -> dp with scale/density fallbacks.
+    check(readerHeightDp(100.0, 3f, 3f, 80, 1000) == 100)
+    check(readerHeightDp(600.0, 1.8f, 3f, 80, 1000) == 360)
+    check(readerHeightDp(20.0, 3f, 3f, 80, 1000) == 80)
+    check(readerHeightDp(5000.0, 3f, 3f, 80, 1000) == 1000)
+    check(readerHeightDp(0.0, 3f, 3f, 80, 1000) == 80)
+    check(readerHeightDp(-10.0, 3f, 3f, 80, 1000) == 80)
+    check(readerHeightDp(Double.NaN, 3f, 3f, 80, 1000) == 80)
+    check(readerHeightDp(Double.POSITIVE_INFINITY, 3f, 3f, 80, 1000) == 80)
+    check(readerHeightDp(100.0, 0f, 3f, 80, 1000) == 100)
+    check(readerHeightDp(100.0, Float.NaN, 3f, 80, 1000) == 100)
+    check(readerHeightDp(100.0, 3f, 0f, 80, 1000) == 300)
+    check(readerHeightDp(100.0, 3f, 3f, 100, 50) == 100)
+    check(parseReaderCssHeight("123") == 123.0)
+    check(parseReaderCssHeight("\"42.5\"") == 42.5)
+    check(parseReaderCssHeight("0") == 0.0)
+    check(parseReaderCssHeight("null") == null)
+    check(parseReaderCssHeight("undefined") == null)
+    check(parseReaderCssHeight("") == null)
+    check(parseReaderCssHeight("-1") == null)
+    check(parseReaderCssHeight("NaN") == null)
+    check(parseReaderCssHeight(null) == null)
+
+    // Synthetic very short HTML mail still produces non-empty sanitized body content.
+    val shortHtml = "<p>Hello</p><p>Code: <strong>123456</strong></p><p>Only a synthetic test.</p>"
+    val shortBody = parseBody(shortHtml, true)
+    check(shortBody.html != null && shortBody.html!!.contains("Hello") && shortBody.html!!.contains("123456"))
+    check(shortBody.plain.contains("Hello") && shortBody.plain.contains("123456"))
+    println("Reader transition: incremental partial commits, terminal fallback, height measurement and stale-result guards OK")
 }

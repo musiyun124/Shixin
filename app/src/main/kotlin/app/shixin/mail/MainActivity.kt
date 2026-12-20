@@ -874,7 +874,8 @@ class MainActivity: ComponentActivity(){
                   aiPlan=if(aiActive)aiState.plan else null,
                   aiValues=if(aiActive)aiState.values else null,
                   aiComplete=aiActive && aiState.complete,
-                  aiFailed=aiActive && aiState.localError.isNotEmpty()){ }
+                  aiFailed=aiActive && aiState.localError.isNotEmpty(),
+                  fallbackContent=mail.body){ }
               else androidx.compose.foundation.text.selection.SelectionContainer{T(when{
                   googleActive->googleDisplayPlain(mail.body,googleState.plan,googleState.result)
                   aiActive->aiDisplayPlain(mail.body,aiState.plan,aiState.values)
