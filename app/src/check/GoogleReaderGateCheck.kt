@@ -15,7 +15,10 @@ fun main() {
     check(googleTranslatingIdsToClear("reader", "google", 10L, emptyList()).isEmpty())
     check(googleTranslatingIdsToClear("settings", "google", 10L, listOf(10L, 11L)) == listOf(10L, 11L))
     check(googleTranslatingIdsToClear("reader", "google", null, listOf(10L)) == listOf(10L))
-    check(googleTranslatingIdsToClear("reader", "ai", 10L, listOf(11L)).isEmpty())
+    check(googleTranslatingIdsToClear("reader", "ai", 10L, listOf(11L)) == listOf(11L))
+    check(googleTranslatingIdsToClear("reader", "ai", 10L, listOf(10L)).isEmpty())
+    check(googleTranslatingIdsToClear("settings", "ai", 10L, listOf(10L, 11L)) == listOf(10L, 11L))
+    check(googleTranslatingIdsToClear("reader", "ai", null, listOf(10L)) == listOf(10L))
     check(googleTranslatingIdsToClear("settings", null, null, listOf(11L)).isEmpty())
 
     // A stale coroutine generation must never match after a newer attempt or explicit cancel.

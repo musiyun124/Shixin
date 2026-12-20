@@ -28,6 +28,7 @@ import kotlin.coroutines.resume
 @Composable internal fun HtmlReader(
     html:String,size:Int,owner:String,vault:LocalVault,
     googlePlan:GooglePlan?=null,googleResult:GoogleResult?=null,
+    aiPlan:TextPlan?=null,aiValues:List<String>?=null,aiComplete:Boolean=false,aiFailed:Boolean=false,
     fallback:()->Unit
 ){
  val height=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
@@ -77,14 +78,17 @@ import kotlin.coroutines.resume
   val layers=remember{ReaderLayers(page,isBase)}
   LaunchedEffect(page,isBase){layers.show(page,isBase)}
   val latestResult by rememberUpdatedState(googleResult)
+  val latestAiValues by rememberUpdatedState(aiValues)
+  val latestAiTerminal by rememberUpdatedState(aiComplete || aiFailed)
   val incremental=remember{ReaderIncrementalState()}
   val revision=remember{AtomicLong(0)}
   var layoutTick by remember{mutableIntStateOf(0)}
   var incrementalFailed by remember{mutableStateOf(!isBase)}
-  LaunchedEffect(googlePlan){
+  LaunchedEffect(googlePlan,aiPlan){
    val gen=renderGeneration.start()
-   val plan=googlePlan
-   if(plan==null){
+   val gPlan=googlePlan
+   val aPlan=aiPlan
+   if(gPlan==null && aPlan==null){
     if(readerContentChanged(shownContent,baseContent)){
      shownContent=baseContent
      incremental.applied=false
@@ -110,21 +114,72 @@ import kotlin.coroutines.resume
     incrementalFailed=false
     return@LaunchedEffect
    }
-   val supported=googleIncrementalEdits(plan,null)!=null
+   if(gPlan!=null){
+    val supported=googleIncrementalEdits(gPlan,null)!=null
+    var fallbackMode=incrementalFailed || !supported
+    if(fallbackMode)incrementalFailed=true
+    snapshotFlow{latestResult}.conflate().collect{
+     val current=latestResult
+     if(!renderGeneration.isCurrent(gen))return@collect
+     if(!fallbackMode && readerIncrementalCommit(gPlan,current)){
+      val edits=withContext(Dispatchers.Default){googleIncrementalEdits(gPlan,current)}
+      if(!renderGeneration.isCurrent(gen) || !readerResultCurrent(current,latestResult))return@collect
+      if(edits==null){
+       fallbackMode=true
+       incrementalFailed=true
+      }else{
+       val view=withTimeoutOrNull(8_000L){layers.awaitBaseWebView()}
+       if(!renderGeneration.isCurrent(gen) || !readerResultCurrent(current,latestResult))return@collect
+       if(view==null){
+        fallbackMode=true
+        incrementalFailed=true
+       }else{
+        val rev=revision.incrementAndGet().toInt()
+        val payload=withContext(Dispatchers.Default){googleIncrementalPayload(edits,rev)}
+        if(edits.edits.isNotEmpty())incremental.touched=true
+        val ok=applyIncrementalScript(view,googleIncrementalApplyScript(payload),4_000L)
+        if(!renderGeneration.isCurrent(gen))return@collect
+        if(ok){
+         incremental.applied=edits.edits.isNotEmpty()
+         if(!incremental.applied)incremental.touched=false
+         view.requestLayout();view.invalidate();layoutTick++
+         return@collect
+        }
+        fallbackMode=true
+        incrementalFailed=true
+       }
+      }
+     }
+     if(!readerTranslationCommit(gPlan,current))return@collect
+     if(!renderGeneration.isCurrent(gen) || !readerResultCurrent(current,latestResult))return@collect
+     val next=withContext(Dispatchers.Default){googleTranslatedHtml(baseContent,gPlan,current)}
+     if(renderGeneration.isCurrent(gen) && readerResultCurrent(current,latestResult) && readerContentChanged(shownContent,next)){
+      shownContent=next
+      incremental.applied=false
+      incremental.touched=false
+     }
+    }
+    return@LaunchedEffect
+   }
+   val plan=aPlan?:return@LaunchedEffect
+   val supported=aiIncrementalEdits(plan,plan.originals)!=null
    var fallbackMode=incrementalFailed || !supported
    if(fallbackMode)incrementalFailed=true
-   snapshotFlow{latestResult}.conflate().collect{
-    val current=latestResult
+   snapshotFlow{latestAiValues to latestAiTerminal}.conflate().collect{
+    val currentValues=latestAiValues ?: plan.originals
+    val terminal=latestAiTerminal
     if(!renderGeneration.isCurrent(gen))return@collect
-    if(!fallbackMode && readerIncrementalCommit(plan,current)){
-     val edits=withContext(Dispatchers.Default){googleIncrementalEdits(plan,current)}
-     if(!renderGeneration.isCurrent(gen) || !readerResultCurrent(current,latestResult))return@collect
+    if(!fallbackMode){
+     val edits=withContext(Dispatchers.Default){aiIncrementalEdits(plan,currentValues)}
+     if(!renderGeneration.isCurrent(gen) || currentValues!=latestAiValues)return@collect
      if(edits==null){
       fallbackMode=true
       incrementalFailed=true
+     }else if(edits.edits.isEmpty() && !incremental.touched){
+      incremental.applied=false
      }else{
       val view=withTimeoutOrNull(8_000L){layers.awaitBaseWebView()}
-      if(!renderGeneration.isCurrent(gen) || !readerResultCurrent(current,latestResult))return@collect
+      if(!renderGeneration.isCurrent(gen) || currentValues!=latestAiValues)return@collect
       if(view==null){
        fallbackMode=true
        incrementalFailed=true
@@ -145,10 +200,10 @@ import kotlin.coroutines.resume
       }
      }
     }
-    if(!readerTranslationCommit(plan,current))return@collect
-    if(!renderGeneration.isCurrent(gen) || !readerResultCurrent(current,latestResult))return@collect
-    val next=withContext(Dispatchers.Default){googleTranslatedHtml(baseContent,plan,current)}
-    if(renderGeneration.isCurrent(gen) && readerResultCurrent(current,latestResult) && readerContentChanged(shownContent,next)){
+    if(!terminal)return@collect
+    if(!renderGeneration.isCurrent(gen) || currentValues!=latestAiValues)return@collect
+    val next=withContext(Dispatchers.Default){aiTranslatedHtml(baseContent,plan,currentValues)}
+    if(renderGeneration.isCurrent(gen) && currentValues==latestAiValues && readerContentChanged(shownContent,next)){
      shownContent=next
      incremental.applied=false
      incremental.touched=false

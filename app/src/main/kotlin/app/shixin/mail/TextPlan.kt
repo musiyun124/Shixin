@@ -101,8 +101,27 @@ internal fun replaceAiModels(fetched: List<String>, preferred: String): Pair<Lis
 private val privateText=Regex("""(?i)https?://[^\s<>"']+|[a-z0-9.!#$%&'*+/=?^_`{|}~-]{1,128}@[a-z0-9.-]{1,253}|(?<![0-9])[0-9]{4,}(?![0-9])""")
 private val marker=Regex("""⟦SX[0-9]+⟧""")
 internal fun redactForWeb(text:String) = privateText.replace(text,"[…]")
+private val DOM_SKIP_TAGS=setOf("style","script","noscript","template")
+// Matches the WebView helper script's recursive document.body TextNode traversal.
+internal fun domTextNodes(root:org.jsoup.nodes.Element):List<TextNode>{
+    val out=mutableListOf<TextNode>()
+    fun walk(node:org.jsoup.nodes.Node){
+        for(child in node.childNodes()){
+            when(child){
+                is TextNode -> out+=child
+                is org.jsoup.nodes.Element -> {
+                    if(child.tagName().lowercase() in DOM_SKIP_TAGS)continue
+                    walk(child)
+                }
+            }
+        }
+    }
+    walk(root)
+    return out
+}
 internal class TextPlan private constructor(
-    val originals:List<String>,private val sourceHtml:String?,private val nodeIndices:List<Int>
+    val originals:List<String>,private val sourceHtml:String?,private val nodeIndices:List<Int>,
+    val domNodeCount:Int?=null,val incrementalNodeIndices:List<Int>?=null
 ) {
     companion object {
         private fun nodes(root:org.jsoup.nodes.Element) = root.getAllElements().flatMap{ it.textNodes() }
@@ -116,7 +135,12 @@ internal class TextPlan private constructor(
                 }
                 // Large or unusually fragmented HTML falls back to paragraph translation, never truncation.
                 if(indices.isNotEmpty() && indices.size<=450 && all.none{it.wholeText.length>2400}){
-                    return TextPlan(indices.map { all[it].wholeText },html,indices)
+                    val dom=domTextNodes(body)
+                    val positions=java.util.IdentityHashMap<TextNode,Int>()
+                    dom.forEachIndexed{i,node->positions[node]=i}
+                    val mapped=indices.map{positions[all[it]]}
+                    val incremental=if(mapped.all{it!=null})mapped.map{it!!} else null
+                    return TextPlan(indices.map { all[it].wholeText },html,indices,dom.size,incremental)
                 }
             }
             val parts=mutableListOf<String>()
@@ -131,7 +155,7 @@ internal class TextPlan private constructor(
                 }
                 parts.add(line.substring(start))
             }
-            return TextPlan(parts,null, emptyList())
+            return TextPlan(parts,null, emptyList(),null,null)
         }
     }
     private val substitutions=mutableListOf<String>()
@@ -139,6 +163,7 @@ internal class TextPlan private constructor(
         privateText.replace(s){m -> substitutions.add(m.value);"⟦SX${substitutions.lastIndex}⟧"}
     }
     val rich get()=sourceHtml!=null
+    val incrementalAvailable get()=rich && domNodeCount!=null && incrementalNodeIndices!=null
     fun batches():List<List<Int>> {
         val batches=mutableListOf<List<Int>>();val group=mutableListOf<Int>();var count=0
         masked.forEachIndexed { i,line ->

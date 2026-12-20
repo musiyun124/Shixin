@@ -812,8 +812,10 @@ class MainActivity: ComponentActivity(){
             var details by remember(mail.identity){mutableStateOf(false)}
             val pageTranslating=mail.identity in translatingIds
             val googleActive=pageTranslating && readerTranslationEngine=="google"
+            val aiActive=pageTranslating && readerTranslationEngine=="ai"
             val googlePageActive=googleReaderPageActive(stack.lastOrNull(),pagerState.settledPage,page)
             val googleState=remember(pageAcc.owner,mail.identity,mail.messageId,mail.title,mail.body,mail.html,translationLanguage){GoogleReaderState()}
+            val aiState=remember(pageAcc.owner,mail.identity,mail.messageId,mail.title,mail.body,mail.html,translationLanguage){AiReaderState()}
             Column(Modifier.fillMaxSize().verticalScroll(readerScroll).padding(start=12.dp,end=12.dp,top=pad.calculateTopPadding()+8.dp,bottom=pad.calculateBottomPadding()+16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
              T(if(googleActive)googleDisplaySubject(mail.title,googleState.plan,googleState.result) else mail.title,22,true,m=Modifier.animateContentSize(),lines=10)
              Row(verticalAlignment=Alignment.CenterVertically){
@@ -827,8 +829,11 @@ class MainActivity: ComponentActivity(){
               note=if(copyVerifyCode(this@MainActivity,code))"验证码已复制" else "复制失败，请长按正文手动选择"
              }
              if(note.isNotEmpty())T(note,14,c=muted,lines=3)
-             val googleBarVisible=googleActive && googlePageActive
-             val liveGoogleStatus=if(googleBarVisible)googleStatusModel(googleState.running,googleState.result,googleState.localError,googleState.requested,googleState.consent) else null
+             val googleBarVisible=(googleActive || aiActive) && googlePageActive
+             val liveGoogleStatus=if(googleBarVisible){
+                 if(aiActive)aiStatusModel(aiState.running,aiState.complete,aiState.completed,aiState.total,aiState.localError,aiState.requested,aiState.skipped,translationLanguage)
+                 else googleStatusModel(googleState.running,googleState.result,googleState.localError,googleState.requested,googleState.consent)
+             }else null
              var frozenGoogleStatus by remember(mail.identity){mutableStateOf<GoogleStatusModel?>(null) }
              SideEffect { if(liveGoogleStatus!=null)frozenGoogleStatus=liveGoogleStatus }
              AnimatedVisibility(
@@ -838,10 +843,18 @@ class MainActivity: ComponentActivity(){
              ){
                  val statusModel=liveGoogleStatus ?: frozenGoogleStatus
                  if(statusModel!=null)GoogleTranslationStatusBar(statusModel){ phase->
-                     when(phase){
-                         GoogleStatusPhase.TRANSLATING->googleState.onCancel?.invoke()
-                         GoogleStatusPhase.COMPLETE->googleState.onOriginal?.invoke()
-                         GoogleStatusPhase.FAILED,GoogleStatusPhase.PAUSED->googleState.onRetry?.invoke()
+                     if(aiActive){
+                         when(phase){
+                             GoogleStatusPhase.TRANSLATING->aiState.onCancel?.invoke()
+                             GoogleStatusPhase.COMPLETE->aiState.onOriginal?.invoke()
+                             GoogleStatusPhase.FAILED,GoogleStatusPhase.PAUSED->aiState.onRetry?.invoke()
+                         }
+                     }else{
+                         when(phase){
+                             GoogleStatusPhase.TRANSLATING->googleState.onCancel?.invoke()
+                             GoogleStatusPhase.COMPLETE->googleState.onOriginal?.invoke()
+                             GoogleStatusPhase.FAILED,GoogleStatusPhase.PAUSED->googleState.onRetry?.invoke()
+                         }
                      }
                  }
              }
@@ -851,19 +864,30 @@ class MainActivity: ComponentActivity(){
               if(downloading)T("正在下载正文…",14,c=muted) else Action("下载正文",!busy){sync(id=mail.uid)}
              }else if(needsMailLayout(markup) && downloading){
               T("正在更新排版…",14,c=muted)
-             }else if(pageTranslating && readerTranslationEngine=="ai"){
-              ReaderTranslation(vault,pageAcc,mail.body,markup,size,translationLanguage)
              }else{
-              // Engine loading and Google mode share this HtmlReader call site, so resolving
-              // the engine never disposes or recreates the WebView.
-              if(!markup.isNullOrBlank())HtmlReader(markup,size,pageAcc.owner,vault,
+              // Engine loading, Google and AI modes share this HtmlReader call site, so resolving
+              // the engine or receiving translation chunks never disposes or recreates the WebView.
+              val aiPlainMode=aiActive && aiState.plan!=null && !aiState.plan!!.rich
+              if(!markup.isNullOrBlank() && !aiPlainMode)HtmlReader(markup,size,pageAcc.owner,vault,
                   if(googleActive)googleState.plan else null,
-                  if(googleActive)googleState.result else null){ }
-              else androidx.compose.foundation.text.selection.SelectionContainer{T(if(googleActive)googleDisplayPlain(mail.body,googleState.plan,googleState.result) else mail.body,size,lines=Int.MAX_VALUE)}
+                  if(googleActive)googleState.result else null,
+                  aiPlan=if(aiActive)aiState.plan else null,
+                  aiValues=if(aiActive)aiState.values else null,
+                  aiComplete=aiActive && aiState.complete,
+                  aiFailed=aiActive && aiState.localError.isNotEmpty()){ }
+              else androidx.compose.foundation.text.selection.SelectionContainer{T(when{
+                  googleActive->googleDisplayPlain(mail.body,googleState.plan,googleState.result)
+                  aiActive->aiDisplayPlain(mail.body,aiState.plan,aiState.values)
+                  else->mail.body
+              },size,lines=Int.MAX_VALUE)}
               if(googleActive)GoogleReaderTranslation(vault,stores.db(pageAcc.slot),pageAcc,mail,
                   active=googlePageActive,
                   onOriginal={translatingIds.remove(mail.identity)},state=googleState,
                   languageCode=googleLanguageCode(translationLanguage))
+              if(aiActive)AiReaderTranslation(vault,pageAcc,mail,
+                  active=googlePageActive,
+                  onOriginal={translatingIds.remove(mail.identity)},state=aiState,
+                  language=translationLanguage)
              }
              IncomingFiles(pageAcc,mail,stores,!busy)
             }

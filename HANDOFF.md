@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.90-google-multi-incremental`（versionCode 110），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 当前源码版本：`0.6.91-ai-stream-incremental`（versionCode 111），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
 - 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.85 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `d66d16fa12b78d30a9d3c76a08ed9c8ad6dd1aef195671337da40aaf970717f5`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `f65074f346e390eff996e5d6fe9f3d4b1c168ff6cd731d7629950d0b0a002214`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -439,3 +439,20 @@ git push origin main
 - 版本：versionCode 109→110，versionName `0.6.89-google-no-flash`→`0.6.90-google-multi-incremental`；`app/build.gradle.kts`、`README.md` 同步。
 - 验证：`bash check-mail.sh` 全部离线测试通过（含新增 GoogleIncrementalCheckKt、多语言相关断言）；Gradle `:app:assembleRelease` BUILD SUCCESSFUL（未修改代码即通过，无编译错误需修复）；v3 签名证书 `8c4b5631...3dc417`、`zipalign -c 4`、`unzip -tq` 完整性、`aapt2 dump badging` versionCode 110 / versionName `0.6.90-google-multi-incremental` 通过；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0。真机 ART 探测（app_process64 加载签名 APK，仅公开短文本 `Hello, world!`）：`googleTranslateRequest(text, lang)` 对 ja / en / zh-TW 均 HTTP 200（fallback=false、blocked=false），译文分别为「こんにちは世界！」「Hello, world!」「你好世界！」；合成 HTML 日语计划 `googleIncrementalEdits` + `googleApplyEdits` + payload 生成校验通过（editsOk=true）。APK 已同步 `Download/Shixin-release.apk`（SHA-256 `d66d16fa12b78d30a9d3c76a08ed9c8ad6dd1aef195671337da40aaf970717f5`，两端一致）。
 - 限制/未验证：未安装 APK 在真机上人工实测多语言顶栏菜单切换、逐块增量原位替换的实际视觉/WebView helper 执行、reset 原地恢复与回退整页替换流程；逻辑由离线测试、编译、ART 冒烟与纯函数探测覆盖。增量 payload 未在真机 WebView 内执行 JS 验证（仅用 Kotlin 镜像与 payload 生成校验）。
+
+
+## v0.6.91 AI 翻译流式输出与逐块原位显示
+
+- 用户需求：AI 翻译时看不到原文且整页等待，改为流式输出、逐块原位显示译文，未完成部分保留原文。
+- 实现方案：
+  - 翻译期间保留原文 HtmlReader / 纯文本渲染，不再整页替换为空白；AI 翻译状态栏复用并泛化 Google 翻译的四态单行状态栏（翻译中进度与取消、完成与查看原文、失败重试 / 暂停继续、原文已是目标语言关闭）。
+  - 新增 `AiStream.kt`：OpenAI Chat Completions、OpenAI Responses、Anthropic Messages 三种协议均请求 `stream: true` 并通过 SSE 流式解析可见译文增量（忽略思考内容）；网关忽略 `stream` 返回整段 JSON、SSE 解析失败或流中断时自动回退一次非流式请求。`TranslationHttp` 移至 `AiStream.kt`。
+  - 新增 `AiIncremental.kt`：增量扫描模型返回的 JSON 字符串数组（跳过代码块标记与说明文字，支持转义、`\uXXXX` 与跨分块代理对），每完成一个字符串立即回调；复用 Google 翻译受限 CSP nonce helper 脚本逐块写回 `TextNode.nodeValue`。
+  - `TextPlan.kt` 新增 DOM 递归节点索引与 `aiIncrementalEdits` / `aiTranslatedHtml` / `aiDisplayPlain`。
+  - `Reader.kt` 复用受限 nonce helper 脚本逐块写回 TextNode，失败 / 终态回退整页替换；plan 清空时用 reset 脚本恢复原文。
+  - `GoogleReaderGate.kt` 清理翻译 id 的逻辑泛化到 AI 翻译；`MainActivity.kt` / `Translate.kt` / `TranslationUi.kt` 接入 AI 流式翻译状态与界面；新增 `AiTranslationUi.kt`。
+  - 测试：新增 `AiStreamCheck.kt`、`AiIncrementalCheck.kt`；`JsonAdapter.kt` 测试适配器扩展；更新 `GoogleReaderGateCheck.kt`、`GoogleStatusBarCheck.kt`、`check-mail.sh`；`README.md` 同步版本基线、阅读器说明与「AI 翻译（v0.6.91）」章节。
+- 版本：versionCode 110→111，versionName `0.6.90-google-multi-incremental`→`0.6.91-ai-stream-incremental`；`app/build.gradle.kts`、`README.md` 同步。
+- 改动文件：`app/build.gradle.kts`、`README.md`、`check-mail.sh`；`app/src/main/kotlin/app/shixin/mail/` 下 `AiStream.kt`（新增）、`AiIncremental.kt`（新增）、`AiTranslationUi.kt`（新增）、`GoogleReaderGate.kt`、`GoogleStatusBar.kt`、`MainActivity.kt`、`Reader.kt`、`TextPlan.kt`、`Translate.kt`、`TranslationUi.kt`；`app/src/check/` 下 `AiStreamCheck.kt`（新增）、`AiIncrementalCheck.kt`（新增）、`GoogleReaderGateCheck.kt`、`GoogleStatusBarCheck.kt`、`JsonAdapter.kt`。
+- 验证：`bash check-mail.sh` 全部离线测试通过；Gradle `:app:assembleRelease` BUILD SUCCESSFUL；v3 签名证书 `8c4b5631...3dc417`、`zipalign -c 4`、`unzip -tq` 完整性、`aapt2 dump badging` versionCode 111 / versionName `0.6.91-ai-stream-incremental` 通过；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `f65074f346e390eff996e5d6fe9f3d4b1c168ff6cd731d7629950d0b0a002214`，两端一致）。
+- 限制/未验证：未安装 APK 在真机上人工验证流式逐块原位显示的视觉与滚动体验、各 AI 网关的 SSE 流式兼容性与实际译文质量，以及取消 / 断开请求的实际网络行为；逻辑由离线测试、编译与 ART 冒烟覆盖。

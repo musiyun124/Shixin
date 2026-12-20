@@ -20,7 +20,7 @@ internal fun googleTranslatingIdsToClear(
     settledIdentity: Long?,
     ids: Collection<Long>
 ): List<Long> {
-    if (engine != "google") return emptyList()
+    if (engine != "google" && engine != "ai") return emptyList()
     if (route != "reader" || settledIdentity == null) return ids.toList()
     return ids.filter { it != settledIdentity }
 }
