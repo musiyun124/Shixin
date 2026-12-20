@@ -59,7 +59,9 @@ internal class GoogleMail(private val bearer:String){
   val data=p.optJSONObject("body")?.optString("data")?:return null
   if(data.isBlank()||data.length>900000)return null
   val text=String(Base64.decode(data,Base64.URL_SAFE),Charsets.UTF_8)
-  return parseBody(text,mime=="text/html"){cid->inlinePart(root,cid,gid)}
+  val html=mime=="text/html"
+  if(html && text.isBlank())return null
+  return parseBody(text,html){cid->inlinePart(root,cid,gid)}
  }
  private fun read(id:String):MailBody? {
   // A small text body can belong to a large message. Limit the actual response instead

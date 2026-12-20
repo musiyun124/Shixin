@@ -1,5 +1,7 @@
 package app.shixin.mail
 
+import kotlinx.coroutines.runBlocking
+
 private fun result(completed: Int, total: Int, failure: GoogleFailure? = null) = GoogleResult(
     signature = "sig", subject = "主题", body = "正文",
     completed = completed, total = total, chunks = emptyMap(), failure = failure
@@ -63,5 +65,19 @@ fun main() {
     val shortBody = parseBody(shortHtml, true)
     check(shortBody.html != null && shortBody.html!!.contains("Hello") && shortBody.html!!.contains("123456"))
     check(shortBody.plain.contains("Hello") && shortBody.plain.contains("123456"))
+    // Two-paragraph synthetic mail survives parseBody and pictures() without being treated as empty.
+    val twoParagraphs = "<p>Hello</p><p>Code: 123456</p>"
+    val twoBody = parseBody(twoParagraphs, true)
+    check(twoBody.html != null && hasRenderableMailHtml(twoBody.html))
+    check(twoBody.plain.contains("Hello") && twoBody.plain.contains("123456"))
+    val renderedTwo = runBlocking { pictures(twoBody.html!!, false) }
+    check(renderedTwo.content.contains("Hello") && renderedTwo.content.contains("123456"))
+    check(hasRenderableMailHtml(renderedTwo.content))
+    // Blank HTML renders to a version-only marker and is classified as empty.
+    val blankBody = parseBody("   \n\t", true)
+    check(blankBody.html == MAIL_HTML_VERSION)
+    check(needsMailLayout(blankBody.html))
+    val renderedBlank = runBlocking { pictures(blankBody.html!!, false) }
+    check(!hasRenderableMailHtml(renderedBlank.content))
     println("Reader transition: incremental partial commits, terminal fallback, short-page height fallback and stale-result guards OK")
 }

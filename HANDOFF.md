@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.94-reader-stable`（versionCode 114），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 当前源码版本：`0.6.95-empty-body-fix`（versionCode 115），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
 - 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.85 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `dc4f839b46f6cad98c108bfa409d14b81359ba6b722e9b94152d1fc40fad6e00`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `891b7e648f9a4ee00ebfa32db5e8bec2396fdb3cc84dd7caed8ffa8d7b9e1cb3`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -502,3 +502,21 @@ git push origin main
 - 改动文件：`app/src/main/kotlin/app/shixin/mail/Reader.kt`、`ReaderTransition.kt`、`app/src/check/ReaderTransitionCheck.kt`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`。
 - 验证：`bash check-mail.sh` 全部离线测试通过（exit 0）；Gradle `:app:assembleRelease` BUILD SUCCESSFUL；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；`zipalign -c 4` exit 0；`unzip -tq` 无错误；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 114 / versionName `0.6.94-reader-stable`；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `dc4f839b46f6cad98c108bfa409d14b81359ba6b722e9b94152d1fc40fad6e00`，两端一致）。
 - 限制/未验证：未在真机上安装新 APK 实测普通长邮件完整显示、极短 HTML 验证码邮件（WebView `WRAP_CONTENT` 实测为 0 时 `contentHeight` 兜底是否生效）以及 Google/AI 逐块增量更新后的高度变化；未读取或使用用户验证码/邮件正文，仅使用合成数据做离线与 ART 冒烟校验。
+
+
+## v0.6.95 修复空白正文与首帧白块
+
+- 用户反馈：① 极短验证码邮件（如「Your Login Code」）正文区域是约 80dp 白色空矩形，无文字也无回退；② 普通邮件（如测试3）打开时先显示约 80dp 白色空块，再跳到完整高度（「先半屏再全屏」观感）。
+- 根因：
+  - 空白正文：`MailBody.parseBody(raw, true)` 对空白 raw 返回 `MailBody("", "<!--sx6-->")`；`needsMailLayout` 仅检查版本前缀，导致空白 sx6 被当作有效缓存永久保留；`HtmlReader` 中 `pictures("<!--sx6-->")` 返回非 null 的仅注释内容，绕过 `rendered == null` 的纯文本回退；WebView DOM 无可见节点，高度为 0，外层 `Layout` 的 80dp 下限变成白色空矩形。接收层 `Qq.kt` 与 `GoogleMail.kt` 也会把空白 text/html 固化进缓存。
+  - 首帧白块：WebView 初始 `WRAP_CONTENT` 首次测量高度为 0，外层 `Layout` 先以 80dp 下限显示白色 WebView 背景，`onReady` 后 `requestLayout` + `layoutTick++` 才重测到真实高度。
+- 修复：
+  - `MailLayout.kt` 新增 `hasRenderableMailHtml(html)`：Jsoup 解析 body，移除 `script/style/noscript/template/head/title/meta/link/base` 后，若仍有可见文本，或存在 `img[src]/img[srcset]/picture`、`[data-sx]`、`[background]`、`<hr>`、`style` 含 `background-image` 则视为有内容；纯注释、纯空白、仅样式/脚本判空。`needsMailLayout(html)` 对 `null` 返回 true，对空白字符串（纯文本无 HTML）返回 false，旧版本前缀返回 true，sx6 但无可渲染内容（如 `<!--sx6-->`）返回 true，使历史空白缓存自动重下。
+  - `Reader.kt` `HtmlReader` 新增 `onRedownload: (() -> Unit)? = null`（位于 `fallback` 之前以保持现有尾随 lambda 调用兼容），对 `rendered.content` 用 `hasRenderableMailHtml` 判定为空时不渲染 WebView：`fallbackContent` 非空白显示「排版为空，已显示纯文本」+ `SelectionContainer` 纯文本；`fallbackContent` 也为空白显示「正文为空或尚未下载」+「重新下载」按钮。`MainActivity.kt` 传入 `onRedownload = { sync(id = mail.uid) }`。
+  - 接收层防固化：`Qq.kt` `text(p)` 对 `text/html` 且 raw 空白直接返回 null（`text/plain` 行为不变），`GoogleMail.kt` 解码后对空白 HTML 同样返回 null，避免空白 HTML 写入缓存并让多部分逻辑回退纯文本或稍后重试。
+  - 首帧白块：`ReaderLayer` 新增 `revealed` 状态；WebView `AndroidView` 增加 `graphicsLayer { alpha = if (layer.visible && layer.revealed) 1f else 0f }` 与 `zIndex(if (layer.visible) 1f else 0f)`（pending 隐藏层保持 alpha 0、zIndex 0）；`onReady` 只置 `ready=true`，`LaunchedEffect` 在 `requestLayout()` + `layoutTick++` 之后调用 `layers.reveal(layer)` 复制滚动位置、切换可见层并置 `revealed=true`；`discard` 提升已就绪隐藏层时同步置 `visible/revealed=true`。外层 `Layout` 背景改为 `colors.background`，并在可见层尚未 reveal 时于同位置显示「正在排版…」文字，不再出现白色空块。保留 v0.6.94 的 `WRAP_CONTENT` + placeable 高度 + `contentHeight` 兜底路径，未恢复 `evaluateJavascript` 高度测量、`Modifier.height` 或失败判定。
+  - 测试：`MailLayoutCheck.kt` 新增空内容判定与 `needsMailLayout` 空白 sx6/空字符串/正常 HTML 断言；`ReaderTransitionCheck.kt` 新增合成极短 HTML（`<p>Hello</p><p>Code: 123456</p>`，非用户数据）经 `parseBody` + `pictures` 非空及空白 HTML 判空断言；`check-mail.sh` 将 `Pictures.kt` 加入离线编译源。
+- 版本：versionCode 114→115，versionName `0.6.94-reader-stable`→`0.6.95-empty-body-fix`；`app/build.gradle.kts`、`README.md` 同步。
+- 改动文件：`app/src/main/kotlin/app/shixin/mail/MailLayout.kt`、`Reader.kt`、`MainActivity.kt`、`Qq.kt`、`GoogleMail.kt`；`app/src/check/MailLayoutCheck.kt`、`ReaderTransitionCheck.kt`；`check-mail.sh`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（exit 0）；Gradle `:app:assembleRelease` BUILD SUCCESSFUL（首次编译因 `T()` 参数名应为 `m` 报错，修正后通过）；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；`zipalign -c 4` exit 0；`unzip -tq` 无错误；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 115 / versionName `0.6.95-empty-body-fix`；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `891b7e648f9a4ee00ebfa32db5e8bec2396fdb3cc84dd7caed8ffa8d7b9e1cb3`，两端一致）。
+- 限制/未验证：未在真机上安装新 APK 实测空白验证码邮件自动重下与「正文为空或尚未下载」+「重新下载」回退、历史空白缓存自动重下、以及普通邮件打开时首帧透明占位到完整高度硬切的视觉观感；未读取或使用用户验证码/邮件正文，仅使用合成数据做离线与 ART 冒烟校验。

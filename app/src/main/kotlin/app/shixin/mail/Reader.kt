@@ -7,7 +7,9 @@ import android.view.ViewGroup
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
@@ -30,6 +32,7 @@ import kotlin.coroutines.resume
     googlePlan:GooglePlan?=null,googleResult:GoogleResult?=null,
     aiPlan:TextPlan?=null,aiValues:List<String>?=null,aiComplete:Boolean=false,aiFailed:Boolean=false,
     fallbackContent:String?=null,
+    onRedownload:(()->Unit)?=null,
     fallback:()->Unit
 ){
  val height=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
@@ -56,12 +59,15 @@ import kotlin.coroutines.resume
  if(policy!=3 && html.contains("data-sx=\"https",true) && !remote)Action("加载本封图片"){remote=true}
  if(loading && result==null)T("正在排版…",13)
  val rendered=result
- if(rendered==null){
-  if(!loading && fallbackContent!=null){
+ val emptyRendered=remember(rendered?.content){rendered!=null && !hasRenderableMailHtml(rendered.content)}
+ if(rendered==null || emptyRendered){
+  if(emptyRendered || (!loading && fallbackContent!=null)){
    Column(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-    if(fallbackContent.isBlank())T("排版加载失败",13,c=colors.onSurfaceVariant,lines=2)
-    else{
-     T("排版加载失败，已显示纯文本",13,c=colors.onSurfaceVariant,lines=2)
+    if(fallbackContent.isNullOrBlank()){
+     T("正文为空或尚未下载",13,c=colors.onSurfaceVariant,lines=2)
+     if(onRedownload!=null)Action("重新下载"){onRedownload()}
+    }else{
+     T(if(emptyRendered)"排版为空，已显示纯文本" else "排版加载失败，已显示纯文本",13,c=colors.onSurfaceVariant,lines=2)
      androidx.compose.foundation.text.selection.SelectionContainer{T(fallbackContent,size,lines=Int.MAX_VALUE)}
     }
    }
@@ -252,9 +258,11 @@ import kotlin.coroutines.resume
         return@LaunchedEffect
        }
        // Re-measure once after content is committed so a WebView that was first measured
-       // before load can report its wrap_content height.
+       // before load can report its wrap_content height. Reveal only after that remeasure so
+       // the reader never flashes a white 80dp block before the real height is known.
        layer.webView?.requestLayout()
        layoutTick++
+       layers.reveal(layer)
        // Very short HTML can still collapse to zero under WRAP_CONTENT. Only in that case,
        // read contentHeight (physical px -> dp) as a one-off height for this layer.
        for(wait in listOf(300L,800L)){
@@ -271,7 +279,9 @@ import kotlin.coroutines.resume
         }
        }
       }
-      AndroidView(modifier=Modifier.fillMaxWidth().zIndex(if(layer.visible)1f else 0f),factory={ctx->
+      AndroidView(modifier=Modifier.fillMaxWidth()
+       .zIndex(if(layer.visible)1f else 0f)
+       .graphicsLayer{alpha=if(layer.visible && layer.revealed)1f else 0f},factory={ctx->
        mailWebView(ctx,layer,onReady={layers.onReady(layer)},onError={layers.discard(layer);failure()},onLink={u->if(pendingLink==null)pendingLink=u})
       },onRelease={view->
        if(layer.webView===view)layer.webView=null
@@ -285,7 +295,7 @@ import kotlin.coroutines.resume
      }
     }
    },
-   modifier=Modifier.fillMaxWidth().heightIn(min=80.dp,max=(height*8).dp).clipToBounds()
+   modifier=Modifier.fillMaxWidth().heightIn(min=80.dp,max=(height*8).dp).clipToBounds().background(colors.background)
   ){measurables,constraints->
    // measureKey forces a remeasure after in-place DOM edits change the WebView content height.
    val tick=measureKey
@@ -305,6 +315,9 @@ import kotlin.coroutines.resume
     placeables.forEach{it.placeRelative(0,0)}
    }
   }
+  if(layers.items.any{it.visible && !it.revealed}){
+   T("正在排版…",13,c=colors.onSurfaceVariant,m=Modifier.padding(vertical=4.dp))
+  }
  }
  }
 }
@@ -314,6 +327,7 @@ private data class WebPage(val html:String)
 private class ReaderLayer(val id:Long,val page:WebPage,visible:Boolean,val base:Boolean){
  var visible by mutableStateOf(visible)
  var ready by mutableStateOf(false)
+ var revealed by mutableStateOf(false)
  var scriptReady by mutableStateOf(false)
  var webView:WebView?=null
  var fallbackHeightDp by mutableIntStateOf(0)
@@ -349,6 +363,7 @@ private class ReaderLayers(initial:WebPage, initialBase:Boolean){
    val ready=items.lastOrNull{it.ready}
    if(ready!=null){
     ready.visible=true
+    ready.revealed=true
     items.removeAll{it!==ready}
    }
   }
@@ -356,6 +371,9 @@ private class ReaderLayers(initial:WebPage, initialBase:Boolean){
  fun onReady(layer:ReaderLayer){
   if(!items.contains(layer) || layer.ready)return
   layer.ready=true
+ }
+ fun reveal(layer:ReaderLayer){
+  if(!items.contains(layer) || layer.revealed)return
   // Only the newest requested layer may take over; older hidden layers are discarded once it
   // switches so a ready layer can never be stranded invisible behind a pending one.
   if(items.lastOrNull()!==layer)return
@@ -363,6 +381,7 @@ private class ReaderLayers(initial:WebPage, initialBase:Boolean){
   val scroll=previous?.webView?.scrollY ?: 0
   layer.webView?.let{view->if(scroll>0)view.scrollY=scroll}
   layer.visible=true
+  layer.revealed=true
   items.removeAll{it!==layer}
  }
  fun baseWebView():WebView?=

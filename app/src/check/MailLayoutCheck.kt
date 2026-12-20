@@ -29,6 +29,22 @@ fun main() {
     check("@import" !in imported.html!! && ".a{color:red}" in imported.html!!)
     check(needsMailLayout("<!--sx3--><div>old</div>") && needsMailLayout("<!--sx5--><div>old</div>"))
     check(!needsMailLayout("<!--sx6--><div>new</div>") && !needsMailLayout("") && needsMailLayout(null))
+    // Version-only or content-free HTML caches must be re-downloaded instead of staying blank.
+    check(needsMailLayout("<!--sx6-->"))
+    check(needsMailLayout("<!--sx6-->  \n\t"))
+    check(!needsMailLayout("   "))
+    check(!hasRenderableMailHtml("<!--sx6-->"))
+    check(!hasRenderableMailHtml("   \n"))
+    check(!hasRenderableMailHtml("<style>.a{color:red}</style>"))
+    check(!hasRenderableMailHtml("<script>alert(1)</script>"))
+    check(!hasRenderableMailHtml("<!--comment--><style>.x{}</style><script>x()</script>   "))
+    check(hasRenderableMailHtml("<p>Hello</p><p>Code: 123456</p>"))
+    check(hasRenderableMailHtml("<img src=\"data:image/png;base64,AAAA\">"))
+    check(hasRenderableMailHtml("<table style=\"background-image:url('https://example.org/bg.png')\"><tr><td></td></tr></table>"))
+    check(hasRenderableMailHtml("<div data-sx=\"https://example.org/a.png\"></div>"))
+    check(hasRenderableMailHtml("<hr>"))
+    val blankBody = parseBody("   \n", true)
+    check(blankBody.html == MAIL_HTML_VERSION && needsMailLayout(blankBody.html))
     check(parseBody("正文", false) == MailBody("正文", ""))
     // Pictures are still marked for download/CID inline.
     val image = parseBody("<div style='position:relative'><img width='640' src='cid:img'><div style='position:absolute;top:12%;left:8%'>文字</div></div>", true) { "data:image/png;base64,AAAA" }

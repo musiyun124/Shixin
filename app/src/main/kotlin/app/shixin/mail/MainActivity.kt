@@ -875,7 +875,8 @@ class MainActivity: ComponentActivity(){
                   aiValues=if(aiActive)aiState.values else null,
                   aiComplete=aiActive && aiState.complete,
                   aiFailed=aiActive && aiState.localError.isNotEmpty(),
-                  fallbackContent=mail.body){ }
+                  fallbackContent=mail.body,
+                  onRedownload={sync(id=mail.uid)}){ }
               else androidx.compose.foundation.text.selection.SelectionContainer{T(when{
                   googleActive->googleDisplayPlain(mail.body,googleState.plan,googleState.result)
                   aiActive->aiDisplayPlain(mail.body,aiState.plan,aiState.values)

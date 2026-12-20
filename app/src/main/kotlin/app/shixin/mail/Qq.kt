@@ -14,7 +14,11 @@ private fun text(p:Part,depth:Int=0,root:Part=p):MailBody?{
  if(!p.isMimeType("text/plain")&&!p.isMimeType("text/html"))return null
  if(p.size !in 0..524288)return null
  val raw=p.content as? String?:return null
- return parseBody(raw,p.isMimeType("text/html")){cid->inlinePart(root,cid)}
+ val html=p.isMimeType("text/html")
+ // Never cache a blank HTML alternative as an empty rendered body; let callers fall back
+ // to text/plain or retry downloading the body later.
+ if(html && raw.isBlank())return null
+ return parseBody(raw,html){cid->inlinePart(root,cid)}
 }
 internal fun <R> withReadInbox(user:String,key:String,action:(IMAPFolder)->R):R = withInbox(user,key,Folder.READ_ONLY,action)
 internal fun <R> withWriteInbox(user:String,key:String,action:(IMAPFolder)->R):R = withInbox(user,key,Folder.READ_WRITE,action)
