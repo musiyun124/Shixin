@@ -99,6 +99,17 @@ fun main() {
     check(readerHeightWaitExpired(1400, 1400))
     check(readerHeightWaitExpired(1500, 1400))
 
+    // Delayed loading hint: hidden during the first 300ms so fast/cached loads never flash it.
+    check(!readerLoadingVisible(-1))
+    check(!readerLoadingVisible(0))
+    check(!readerLoadingVisible(299))
+    check(readerLoadingVisible(300))
+    check(readerLoadingVisible(301))
+    check(readerLoadingVisible(1400))
+    check(!readerLoadingVisible(299, 300))
+    check(readerLoadingVisible(300, 300))
+    check(readerLoadingVisible(0, 0))
+
     // Synthetic very short HTML mail still produces non-empty sanitized body content.
     val shortHtml = "<p>Hello</p><p>Code: <strong>123456</strong></p><p>Only a synthetic test.</p>"
     val shortBody = parseBody(shortHtml, true)

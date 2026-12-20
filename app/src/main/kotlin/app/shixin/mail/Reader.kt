@@ -39,25 +39,41 @@ import kotlin.coroutines.resume
  val app=LocalContext.current.applicationContext
  val policy=remember(html){app.getSharedPreferences("sample",0).getInt("remoteImages",2)}
  var remote by remember(html){mutableStateOf(policy==2 || (policy==1 && runCatching{val cm=requireNotNull(app.getSystemService(android.net.ConnectivityManager::class.java));cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true}.getOrDefault(false)))}
- var loading by remember(html){mutableStateOf(true)}
- val result by key(html){produceState<RenderedMail?>(null,html,remote,owner,vault){
+ val renderKey=remember(html,remote){renderCacheKey(html,remote)}
+ val memoryHit=remember(owner,renderKey){RenderMemoryCache.shared.get(owner,renderKey)}
+ var loading by remember(html,owner){mutableStateOf(memoryHit==null)}
+ val result by key(html){produceState<RenderedMail?>(memoryHit,html,remote,owner,vault,renderKey){
+  if(memoryHit!=null){
+   value=memoryHit
+   loading=false
+   return@produceState
+  }
   loading=true
   try{
-   val cacheKey=renderCacheKey(html,remote)
-   val cached=runCatching{vault.read(owner,LocalVault.RENDER,cacheKey)}.getOrNull()
-   val hit=if(cached==null)null else runCatching{decodeRender(cached)}.getOrNull()
-   if(hit!=null){ value=hit }
-   else{
-    val fresh=pictures(html,remote)
-    value=fresh
-    if(fresh.content.length<=3_500_000)runCatching{
-     vault.write(owner,LocalVault.RENDER,cacheKey,encodeRender(fresh),4_000_000)
+   val loaded=withContext(Dispatchers.IO){
+    val cached=runCatching{vault.read(owner,LocalVault.RENDER,renderKey)}.getOrNull()
+    val hit=if(cached==null)null else runCatching{decodeRender(cached)}.getOrNull()
+    if(hit!=null){
+     RenderMemoryCache.shared.put(owner,renderKey,hit)
+     hit
+    }else{
+     val fresh=pictures(html,remote)
+     RenderMemoryCache.shared.put(owner,renderKey,fresh)
+     if(fresh.content.length<=3_500_000)runCatching{
+      val encoded=encodeRender(fresh)
+      if(encoded.toByteArray(Charsets.UTF_8).size<3_800_000){
+       vault.write(owner,LocalVault.RENDER,renderKey,encoded,4_000_000)
+      }
+     }
+     fresh
     }
    }
+   value=loaded
   }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){if(value==null)fallback()}finally{loading=false}
  }}
  if(policy!=3 && html.contains("data-sx=\"https",true) && !remote)Action("加载本封图片"){remote=true}
- if(loading && result==null)T("正在排版…",13)
+ val showLoadingHint=rememberDelayedLoadingHint(loading && result==null,renderKey,owner)
+ if(showLoadingHint)T("正在排版…",13)
  val rendered=result
  val emptyRendered=remember(rendered?.content){rendered!=null && !hasRenderableMailHtml(rendered.content)}
  if(rendered==null || emptyRendered){
@@ -330,11 +346,39 @@ import kotlin.coroutines.resume
     placeables.forEach{it.placeRelative(0,0)}
    }
   }
-  if(layers.items.any{it.visible && !it.revealed}){
+  val awaitingReveal=layers.items.firstOrNull{it.visible && !it.revealed}
+  val showRevealHint=rememberDelayedLoadingHint(awaitingReveal!=null,awaitingReveal?.id)
+  if(showRevealHint){
    T("正在排版…",13,c=colors.onSurfaceVariant,m=Modifier.padding(vertical=4.dp))
   }
  }
  }
+}
+
+/**
+ * Delays a pending-state hint until it has been active for [READER_LOADING_HINT_DELAY_MS].
+ * The timer restarts when [active] or any key changes, and cancellation clears it immediately.
+ */
+@Composable
+private fun rememberDelayedLoadingHint(active:Boolean,vararg keys:Any?):Boolean{
+ var visible by remember(*keys){mutableStateOf(false)}
+ LaunchedEffect(active,*keys){
+  if(!active){
+   visible=false
+   return@LaunchedEffect
+  }
+  visible=false
+  val startedNs=System.nanoTime()
+  while(true){
+   val elapsedMs=(System.nanoTime()-startedNs)/1_000_000L
+   if(readerLoadingVisible(elapsedMs)){
+    visible=true
+    break
+   }
+   delay((READER_LOADING_HINT_DELAY_MS-elapsedMs).coerceAtLeast(1L))
+  }
+ }
+ return active && visible
 }
 
 private data class WebPage(val html:String)
@@ -481,7 +525,6 @@ private fun mailWebView(
  loadDataWithBaseURL("https://mail.invalid/",layer.page.html,"text/html","UTF-8",null)
 }
 
-private fun renderCacheKey(html:String,remote:Boolean) = fingerprint("sx-render-v1",html,if(remote)"remote" else "local")
 private fun encodeRender(r:RenderedMail)=JSONObject().put("c",r.content).put("m",r.missing).put("w",r.designWidth?:JSONObject.NULL).toString()
 private fun decodeRender(raw:String):RenderedMail{
  val o=JSONObject(raw)

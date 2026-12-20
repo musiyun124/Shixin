@@ -290,6 +290,7 @@ internal fun LazyListScope.folderItems(feed:FolderFeed, results:List<FolderMessa
 
 @Composable internal fun FolderDetail(stores:Accounts,account:Account,tab:MailTab,item:FolderMessage,size:Int,pad:PaddingValues) {
     val ctx=LocalContext.current.applicationContext
+    val toast=LocalShixinToast.current
     var body by remember(item){mutableStateOf<MailBody?>(null)}
     var error by remember(item){mutableStateOf("")}
     var attempt by remember(item){mutableIntStateOf(0)}
@@ -311,7 +312,12 @@ internal fun LazyListScope.folderItems(feed:FolderFeed, results:List<FolderMessa
         ReaderAddresses(if(outgoing)account.address else item.mail.from,if(outgoing)item.mail.from else account.address)
         val content=body
         val code=remember(item,content){if(outgoing)null else verificationCode(item.mail.title,content?.plain)}
-        if(code!=null)VerifyCodeCard(code,true){note=if(copyVerifyCode(ctx,code))"验证码已复制" else "复制失败，请长按正文手动选择"}
+        if(code!=null)VerifyCodeCard(code,true){
+            if(copyVerifyCode(ctx,code)){
+                if(note=="验证码已复制" || note=="复制失败，请长按正文手动选择")note=""
+                toast.show("已复制到剪贴板")
+            }else note="复制失败，请长按正文手动选择"
+        }
         if(note.isNotEmpty())T(note,13,c=colors.onSurfaceVariant,lines=2)
         val html=content?.html
         when {

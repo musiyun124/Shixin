@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 116
-  versionName = "0.6.96-qq-body-reader-reveal"
+  versionCode = 117
+  versionName = "0.6.97-cache-pager-verify-ui"
  }
  buildFeatures { compose = true }
  packaging {

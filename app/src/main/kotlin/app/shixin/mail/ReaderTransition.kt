@@ -77,3 +77,12 @@ internal class ReaderHeightStability(private val required: Int = 3) {
 /** True once the reveal height-stability wait reaches its cap; reveal at the current height. */
 internal fun readerHeightWaitExpired(elapsedMs: Long, maxWaitMs: Long): Boolean =
     elapsedMs >= maxWaitMs
+
+/** Delay before showing the "正在排版…" hint so fast/cached loads never flash it. */
+internal const val READER_LOADING_HINT_DELAY_MS = 300L
+
+/** The loading hint is visible only after a pending load has lasted at least [delayMs]. */
+internal fun readerLoadingVisible(
+    elapsedMs: Long,
+    delayMs: Long = READER_LOADING_HINT_DELAY_MS
+): Boolean = elapsedMs >= delayMs

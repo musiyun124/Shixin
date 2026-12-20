@@ -76,6 +76,7 @@ class MainActivity: ComponentActivity(){
   val initialAccounts=runCatching{stores.load()}.getOrNull()
   setContent { MailWindow {
    val a=colors.accentOnSurface;val muted=colors.onSurfaceVariant
+   val toast=LocalShixinToast.current
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
    var page by remember{mutableIntStateOf(0)};var filter by remember{mutableStateOf(MailTab.ALL)}
    val stack=remember{androidx.compose.runtime.snapshots.SnapshotStateList<String>().apply{add("home")}}
@@ -669,7 +670,7 @@ class MainActivity: ComponentActivity(){
             onOpenManual={if(!busy){note="";push("manual-config")}},
             onDelete={if(!busy)job("删除中…",done={if(it.isEmpty() && scopeSlot==acc.slot){selected=-1;search=""}}){
                 check(stores.load().matchingAccount(acc)!=null)
-                vault.removeAccount(acc.owner);stores.db(acc.slot).wipe();""
+                vault.removeAccount(acc.owner);RenderMemoryCache.shared.removeOwner(acc.owner);stores.db(acc.slot).wipe();""
             }})
        }
       }
@@ -729,13 +730,12 @@ class MainActivity: ComponentActivity(){
        ){pad->FolderDetail(stores,owner,filter,item,size,pad)}
       }
       "reader" -> {
-       val allMail=remember(snapshot){snapshot.rowsFor(-1).map{it.mail}}
-       val mailList=remember{mutableStateOf(allMail)}
-       mailList.value=allMail
-       val startIndex=allMail.indexOfFirst{it.identity==open}
+       val mailList=remember(snapshot){snapshot.rowsFor(-1).map{it.mail}}
+       val latestMailList=rememberUpdatedState(mailList)
+       val startIndex=mailList.indexOfFirst{it.identity==open}
        if(open==0L || startIndex<0){LaunchedEffect(stack.lastOrNull()){if(stack.lastOrNull()=="reader")backFrom("reader")}}
        else {
-        val pagerState=rememberPagerState(initialPage=startIndex,pageCount={mailList.value.size})
+        val pagerState=rememberPagerState(initialPage=startIndex,pageCount={latestMailList.value.size})
         val translatingIds=remember{mutableStateListOf<Long>()}
         var readerTranslationEngine by remember{mutableStateOf<String?>(null)}
         LaunchedEffect(Unit){
@@ -746,7 +746,7 @@ class MainActivity: ComponentActivity(){
         // A previously opened pager page is not authorization to start a new request.
         // Clear Google mode only when leaving the reader or settling on a different mail;
         // an unsettled drag/scroll jitter must not cancel or clear the current translation.
-        val settledIdentity=mailList.value.getOrNull(pagerState.settledPage)?.identity
+        val settledIdentity=mailList.getOrNull(pagerState.settledPage)?.identity
         LaunchedEffect(pagerState.settledPage,settledIdentity,stack.lastOrNull(),readerTranslationEngine){
             val drop=googleTranslatingIdsToClear(stack.lastOrNull(),readerTranslationEngine,settledIdentity,translatingIds)
             drop.forEach{translatingIds.remove(it)}
@@ -759,14 +759,14 @@ class MainActivity: ComponentActivity(){
         }
         LaunchedEffect(pagerState){
             snapshotFlow{pagerState.settledPage}.collect{ page->
-                val target=mailList.value.getOrNull(page) ?: return@collect
+                val target=latestMailList.value.getOrNull(page) ?: return@collect
                 if(open!=target.identity)open=target.identity
                 val old=needsMailLayout(target.html)
                 if(target.body==null || old){ if(!busy)sync(id=target.uid,mark=auto && target.unread) }
                 else if(auto && target.unread)update(target.copy(unread=false))
             }
         }
-        val current=mailList.value.getOrNull(pagerState.currentPage) ?: allMail.getOrNull(startIndex) ?: allMail.first()
+        val current=mailList.getOrNull(pagerState.currentPage) ?: mailList.getOrNull(startIndex) ?: mailList.first()
         val acc=accounts.firstOrNull{it.slot==current.slot}
         if(acc==null){LaunchedEffect(stack.lastOrNull()){if(stack.lastOrNull()=="reader")backFrom("reader")}}
         else {
@@ -804,8 +804,9 @@ class MainActivity: ComponentActivity(){
            }
           }
          ){pad->
-          HorizontalPager(state=pagerState,modifier=Modifier.fillMaxSize(),pageSpacing=12.dp,beyondViewportPageCount=0){ page->
-           val mail=mailList.value.getOrNull(page)
+          // Pre-compose adjacent pages so their WebViews finish layout before the swipe reaches them.
+          HorizontalPager(state=pagerState,modifier=Modifier.fillMaxSize(),pageSpacing=12.dp,beyondViewportPageCount=1){ page->
+           val mail=latestMailList.value.getOrNull(page)
            val pageAcc=if(mail==null)null else accounts.firstOrNull{it.slot==mail.slot}
            if(mail!=null && pageAcc!=null){
             val readerScroll=key(mail.identity){rememberScrollState()}
@@ -826,7 +827,10 @@ class MainActivity: ComponentActivity(){
              if(details) ReaderAddresses(mail.from,pageAcc.address)
              val code=remember(mail.identity,mail.title,mail.body){verificationCode(mail.title,mail.body)}
              if(code!=null)VerifyCodeCard(code,!busy){
-              note=if(copyVerifyCode(this@MainActivity,code))"验证码已复制" else "复制失败，请长按正文手动选择"
+              if(copyVerifyCode(this@MainActivity,code)){
+               if(note=="验证码已复制" || note=="复制失败，请长按正文手动选择")note=""
+               toast.show("已复制到剪贴板")
+              }else note="复制失败，请长按正文手动选择"
              }
              if(note.isNotEmpty())T(note,14,c=muted,lines=3)
              val googleBarVisible=(googleActive || aiActive) && googlePageActive
@@ -891,7 +895,7 @@ class MainActivity: ComponentActivity(){
                   onOriginal={translatingIds.remove(mail.identity)},state=aiState,
                   language=translationLanguage)
              }
-             IncomingFiles(pageAcc,mail,stores,!busy)
+             IncomingFiles(pageAcc,mail,stores,!busy && page==pagerState.settledPage)
             }
            }
           }
@@ -986,8 +990,12 @@ internal fun navIcon(i:Int):ImageVector {
 // As in the Demo root: popups sample the window, bars sample Scaffold content.
 @Composable private fun MailWindow(content: @Composable () -> Unit) {
     CouiTheme(darkTheme = isSystemInDarkTheme()) {
+        val toast = remember { ShixinToastState() }
         com.itos.coui.menu.ProvideCouiMenuBackdrop(isolateContent = false) { windowSource ->
-            Box(Modifier.fillMaxSize().then(windowSource).background(colors.background)) { content() }
+            Box(Modifier.fillMaxSize().then(windowSource).background(colors.background)) {
+                CompositionLocalProvider(LocalShixinToast provides toast) { content() }
+                ShixinToastHost(toast, Modifier.align(Alignment.BottomCenter))
+            }
         }
     }
 }

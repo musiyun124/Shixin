@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.96-qq-body-reader-reveal`（versionCode 116），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 当前源码版本：`0.6.97-cache-pager-verify-ui`（versionCode 117），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
 - 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.85 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `4be6661063ffc479713176dd09e3f4bd3d3973f9f3c8032e0ef2185df981e0c7`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `a2cb40b3f4ab36270a706d50cf1dd136e337d092da0789f1234c36c9451bc507`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -536,3 +536,26 @@ git push origin main
 - 改动文件：`app/src/main/kotlin/app/shixin/mail/Qq.kt`、`MailBody.kt`、`GoogleMail.kt`、`Reader.kt`、`ReaderTransition.kt`；`app/src/check/MailLayoutCheck.kt`、`ReaderTransitionCheck.kt`；`app/build.gradle.kts`、`README.md`、`HANDOFF.md`。
 - 验证：`bash check-mail.sh` 全部离线测试通过（exit 0）；Gradle `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease` BUILD SUCCESSFUL（2m 46s，含 `lintVitalRelease`，无编译修正）；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；QEMU `zipalign -c -P 16 4` exit 0；`unzip -tq` 无错误且包含 `lib/arm64-v8a/libshixin.so`；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 116 / versionName `0.6.96-qq-body-reader-reveal` 且非 debuggable；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `4be6661063ffc479713176dd09e3f4bd3d3973f9f3c8032e0ef2185df981e0c7`，`cmp` 与两端 `sha256sum` 一致）。
 - 限制/未验证：未在真机安装新 APK 实测 QQ IMAP 重新下载该单部分 HTML 邮件与普通邮件首帧视觉过渡；未读取或使用用户验证码/邮件正文，仅使用合成数据做离线、编译与 ART 冒烟校验。
+
+
+## v0.6.97 阅读器渲染缓存、横滑预加载与验证码卡片 Toast
+
+- 用户反馈：看过的邮件每次进入仍闪「正在排版…」；横滑切换邮件卡顿、下一页出现正在排版半截页面；验证码复制按钮不好看，复制成功希望改用目标图样式的底部 Toast。
+- 根因：
+  - `HtmlReader` 初值 `loading=true`、`result=null`，每次进入都从磁盘缓存重新读取/解码并在组合主线程处理图片与编码，即使命中缓存也先显示「正在排版…」。
+  - 阅读器高度稳定采样最少约 200ms，期间无条件显示「正在排版…」，快速加载与缓存命中也会闪烁提示。
+  - 阅读页 `HorizontalPager` 的 `beyondViewportPageCount=0`，相邻页滑入后才创建 WebView 并开始加载/排版，滑动时看到下一页半截「正在排版」。
+  - 验证码卡片仅有一个 Action 文本按钮，复制成功把提示写到顶部 `note` 文字；系统 Toast 无法自定义成目标图样式（深灰胶囊 + 白色对勾与白字）。
+- 修复：
+  - 新增 `RenderCache.kt`：`renderCacheKey(html, remote)` 移至纯文件（保持 `sx-render-v1` 前缀与 local/remote 分离）；新增线程安全 `RenderMemoryCache` LRU（默认 8,000,000 字符/16 条，按 `owner` + 缓存键隔离，支持 `get`/`put`/`removeOwner`/`clear`，单封超过总预算不保留，替换更新不重复计数）。
+  - `Reader.kt`：组合早期同步命中内存缓存作为 `produceState` 初值与 `loading` 初值，命中后直接返回不再读盘/解析；磁盘缓存读取/解码、`pictures`、编码与写入全部包在 `withContext(Dispatchers.IO)`；写入前按 UTF-8 字节数 `<3_800_000` 判断（替代原字符数阈值）；两处「正在排版…」（结果加载占位与 WebView awaitingReveal 占位）改为 `rememberDelayedLoadingHint` 延迟 300ms 显示，键变化重置计时、取消立即清除；空白/失败/重新下载回退立即显示逻辑保持不变。
+  - `ReaderTransition.kt`：新增 `READER_LOADING_HINT_DELAY_MS=300L` 与纯函数 `readerLoadingVisible(elapsedMs, delayMs)`。
+  - `MainActivity.kt`：阅读页 `mailList` 去掉组合期 `mutableStateOf` 写入，改为 `remember(snapshot)` + `rememberUpdatedState`；`HorizontalPager` 设置 `beyondViewportPageCount=1` 预组合相邻页，使相邻邮件 WebView 提前加载与高度稳定；`IncomingFiles` 仅在 `!busy && page == pagerState.settledPage` 时加载；删除账号时同步调用 `RenderMemoryCache.shared.removeOwner(acc.owner)`；`MailWindow` 提供全局 `LocalShixinToast` 并挂载底部 `ShixinToastHost`；阅读页验证码复制成功改弹全局 Toast（清除旧顶部提示文字），失败保留原因提示。
+  - 新增 `ToastUi.kt`：`ShixinToastState`、`LocalShixinToast`、`ShixinToastHost`；底部居中深灰胶囊（`0xE6333333`）、白色对勾矢量图标与白字，`navigationBarsPadding` + 底部 88dp 避开底栏，1800ms 自动消失，180ms 淡入/240ms 淡出。
+  - `VerifyCodeUi.kt`：验证码卡片重设计为白卡圆角、左侧小灰字「邮件中的验证码」+ 24sp 蓝色自适应验证码（`BasicText` + `TextAutoSize.StepBased`，最小 12sp）、竖分隔线、右侧浅蓝胶囊「复制」按钮带复制图标，48dp 最小触控、禁用态与无障碍描述。
+  - `FolderView.kt`：文件夹详情验证码复制成功改用全局 Toast，不再写顶部 `note`；失败保留原提示。
+  - 新增 `RenderCacheCheck.kt`，更新 `ReaderTransitionCheck.kt`、`check-mail.sh`：覆盖缓存键隔离、LRU 字符预算与条目淘汰、同键更新、owner 前缀隔离、removeOwner/clear、超大邮件不保留，以及 300ms 延迟提示边界断言，均纳入离线测试。
+- 版本：versionCode 116→117，versionName `0.6.96-qq-body-reader-reveal`→`0.6.97-cache-pager-verify-ui`；`app/build.gradle.kts`、`README.md` 同步。
+- 改动文件：`app/src/main/kotlin/app/shixin/mail/RenderCache.kt`（新增）、`ToastUi.kt`（新增）、`Reader.kt`、`ReaderTransition.kt`、`MainActivity.kt`、`VerifyCodeUi.kt`、`FolderView.kt`；`app/src/check/RenderCacheCheck.kt`（新增）、`ReaderTransitionCheck.kt`；`check-mail.sh`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（exit 0，含新增 `RenderCacheCheckKt`）；Gradle `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease` BUILD SUCCESSFUL（5m 42s，含 `lintVitalRelease`，无编译修正）；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；QEMU `zipalign -c -P 16 4` exit 0；`unzip -tq` 无错误且包含 `lib/arm64-v8a/libshixin.so`；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 117 / versionName `0.6.97-cache-pager-verify-ui` 且非 debuggable；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `a2cb40b3f4ab36270a706d50cf1dd136e337d092da0789f1234c36c9451bc507`，`cmp` 与两端 `sha256sum` 一致）。
+- 限制/未验证：未在真机安装新 APK 实测已看邮件缓存首帧无闪烁、相邻页 WebView 预组合的内存占用与横滑帧率、延迟 300ms 提示观感，以及 Toast 与验证码卡片在浅色/深色主题下的视觉与触控体验；相关逻辑由离线 `RenderCacheCheck`、`ReaderTransitionCheck`、编译与 ART 冒烟覆盖。
