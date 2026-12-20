@@ -22,7 +22,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
-import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 
@@ -75,8 +74,7 @@ import kotlin.coroutines.resume
  BoxWithConstraints(Modifier.fillMaxWidth()) {
  val designWidth=rendered.designWidth
  val viewport=if(designWidth!=null && designWidth>maxWidth.value) "width=$designWidth" else "width=device-width,initial-scale=1"
- var retryTick by remember(baseContent,size,viewport){mutableIntStateOf(0)}
- key(baseContent,size,viewport,retryTick){
+ key(baseContent,size,viewport){
   val content=shownContent
   var reloadTick by remember{mutableIntStateOf(0)}
   val page=remember(content,size,viewport,reloadTick){WebPage(mailHtml(content,size,viewport,googleIncrementalNonce()))}
@@ -100,32 +98,16 @@ import kotlin.coroutines.resume
   var layoutTick by remember{mutableIntStateOf(0)}
   var incrementalFailed by remember{mutableStateOf(!isBase)}
   val maxHeightDp=height*8
-  var failed by remember{mutableStateOf(false)}
-  LaunchedEffect(page){failed=false}
-  val failLayer:(ReaderLayer)->Unit={ layer->
-   layers.discard(layer)
-   failure()
-   if(layers.items.none{it.visible && it.ready})failed=true
-  }
-  val requestMeasure:(WebView,Long,Boolean)->Unit={ view,delayMs,emptyCheck->
-   val task=Runnable{
-    val layer=layers.items.lastOrNull{it.webView===view}
-    if(layer!=null)measureWebViewContentHeight(view,maxHeightDp){dp,empty->
-     if(layer.webView===view && layers.items.contains(layer)){
-      if(empty){
-       if(emptyCheck && layer.measuredHeightDp<=0)failLayer(layer)
-      }else if(dp>0){
-       if(layer.measuredHeightDp!=dp)layer.measuredHeightDp=dp
-       layoutTick++
-       view.requestLayout()
-       view.invalidate()
-      }else if(emptyCheck && layer.measuredHeightDp<=0){
-       failLayer(layer)
-      }
-     }
+  // After an in-place DOM edit, keep a short page's one-off fallback height in sync.
+  val refreshFallbackHeight:(WebView)->Unit={ view->
+   val layer=layers.items.lastOrNull{it.webView===view}
+   if(layer!=null && layer.fallbackHeightDp>0){
+    val dp=readerFallbackHeightDp(view.contentHeight,view.resources.displayMetrics.density,80,maxHeightDp)
+    if(dp>0 && dp!=layer.fallbackHeightDp){
+     layer.fallbackHeightDp=dp
+     layoutTick++
     }
    }
-   if(delayMs>0L)view.postDelayed(task,delayMs) else view.post(task)
   }
   LaunchedEffect(googlePlan,aiPlan){
    val gen=renderGeneration.start()
@@ -147,8 +129,7 @@ import kotlin.coroutines.resume
        incremental.applied=false
        incremental.touched=false
        view.requestLayout();view.invalidate();layoutTick++
-       requestMeasure(view,0L,false)
-       requestMeasure(view,120L,false)
+       view.postDelayed({refreshFallbackHeight(view)},120L)
       }else{
        incremental.applied=false
        incremental.touched=false
@@ -188,8 +169,7 @@ import kotlin.coroutines.resume
          incremental.applied=edits.edits.isNotEmpty()
          if(!incremental.applied)incremental.touched=false
          view.requestLayout();view.invalidate();layoutTick++
-       requestMeasure(view,0L,false)
-       requestMeasure(view,120L,false)
+         view.postDelayed({refreshFallbackHeight(view)},120L)
          return@collect
         }
         fallbackMode=true
@@ -240,8 +220,7 @@ import kotlin.coroutines.resume
         incremental.applied=edits.edits.isNotEmpty()
         if(!incremental.applied)incremental.touched=false
         view.requestLayout();view.invalidate();layoutTick++
-       requestMeasure(view,0L,false)
-       requestMeasure(view,120L,false)
+        view.postDelayed({refreshFallbackHeight(view)},120L)
         return@collect
        }
        fallbackMode=true
@@ -260,34 +239,40 @@ import kotlin.coroutines.resume
    }
   }
   val visibility=layers.items.map{it.visible}
-  val measuredHeights=layers.items.map{it.measuredHeightDp}
+  val fallbackHeights=layers.items.map{it.fallbackHeightDp}
   val measureKey=layoutTick
-  if(failed){
-   Column(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-    if(fallbackContent.isNullOrBlank())T("排版加载失败",13,c=colors.onSurfaceVariant,lines=2)
-    else{
-     T("排版加载失败，已显示纯文本",13,c=colors.onSurfaceVariant,lines=2)
-     androidx.compose.foundation.text.selection.SelectionContainer{T(fallbackContent,size,lines=Int.MAX_VALUE)}
-    }
-    Action("重试排版"){retryTick++}
-   }
-  }else{
   Layout(
    content={
     layers.items.forEach { layer ->
      key(layer.id){
-      LaunchedEffect(layer.id){
-       delay(12000)
-       if(layers.items.contains(layer) && (!layer.ready || layer.measuredHeightDp<=0))failLayer(layer)
+      LaunchedEffect(layer.id,layer.ready){
+       if(!layer.ready){
+        delay(12000)
+        if(!layer.ready && layers.items.contains(layer)){layers.discard(layer);failure()}
+        return@LaunchedEffect
+       }
+       // Re-measure once after content is committed so a WebView that was first measured
+       // before load can report its wrap_content height.
+       layer.webView?.requestLayout()
+       layoutTick++
+       // Very short HTML can still collapse to zero under WRAP_CONTENT. Only in that case,
+       // read contentHeight (physical px -> dp) as a one-off height for this layer.
+       for(wait in listOf(300L,800L)){
+        delay(wait)
+        val view=layer.webView ?: return@LaunchedEffect
+        if(!layers.items.contains(layer))return@LaunchedEffect
+        if(view.height>0)return@LaunchedEffect
+        val dp=readerFallbackHeightDp(view.contentHeight,view.resources.displayMetrics.density,80,maxHeightDp)
+        if(dp>0){
+         layer.fallbackHeightDp=dp
+         view.requestLayout()
+         layoutTick++
+         return@LaunchedEffect
+        }
+       }
       }
-      AndroidView(modifier=Modifier.fillMaxWidth()
-         .then(if(layer.measuredHeightDp>0)Modifier.height(layer.measuredHeightDp.dp) else Modifier)
-         .zIndex(if(layer.visible)1f else 0f),factory={ctx->
-       mailWebView(ctx,layer,
-        onReady={layers.onReady(layer)},
-        onError={failLayer(layer)},
-        onLink={u->if(pendingLink==null)pendingLink=u},
-        onMeasure={view,delayMs,emptyCheck->requestMeasure(view,delayMs,emptyCheck)})
+      AndroidView(modifier=Modifier.fillMaxWidth().zIndex(if(layer.visible)1f else 0f),factory={ctx->
+       mailWebView(ctx,layer,onReady={layers.onReady(layer)},onError={layers.discard(layer);failure()},onLink={u->if(pendingLink==null)pendingLink=u})
       },onRelease={view->
        if(layer.webView===view)layer.webView=null
        view.destroy()
@@ -305,24 +290,20 @@ import kotlin.coroutines.resume
    // measureKey forces a remeasure after in-place DOM edits change the WebView content height.
    val tick=measureKey
    val childConstraints=constraints.copy(minHeight=0)
-   val placeables=measurables.map{it.measure(childConstraints)}
-   val visibleIndices=placeables.indices.filter{visibility.getOrElse(it){true} && tick>=0}
-   val visibleHeights=visibleIndices.map{index->
-    val explicit=measuredHeights.getOrElse(index){0}
-    val explicitPx=if(explicit>0)explicit.dp.roundToPx() else 0
-    val placeablePx=placeables[index].height
-    when{
-     explicitPx>0 && placeablePx>0->maxOf(explicitPx,placeablePx)
-     explicitPx>0->explicitPx
-     else->placeablePx
-    }
+   val placeables=measurables.mapIndexed { index, measurable ->
+    val fallback=fallbackHeights.getOrElse(index){0}
+    if(fallback>0 && visibility.getOrElse(index){true}){
+     val fallbackPx=fallback.dp.roundToPx().coerceAtMost(constraints.maxHeight)
+     if(fallbackPx>0)measurable.measure(constraints.copy(minHeight=fallbackPx,maxHeight=fallbackPx))
+     else measurable.measure(childConstraints)
+    }else measurable.measure(childConstraints)
    }
+   val visibleHeights=placeables.indices.filter{visibility.getOrElse(it){true} && tick>=0}.map{placeables[it].height}
    val targetHeight=(visibleHeights.maxOrNull() ?: placeables.maxOfOrNull{it.height} ?: 0)
        .coerceIn(constraints.minHeight,constraints.maxHeight)
    layout(constraints.maxWidth,targetHeight){
     placeables.forEach{it.placeRelative(0,0)}
    }
-  }
   }
  }
  }
@@ -335,7 +316,7 @@ private class ReaderLayer(val id:Long,val page:WebPage,visible:Boolean,val base:
  var ready by mutableStateOf(false)
  var scriptReady by mutableStateOf(false)
  var webView:WebView?=null
- var measuredHeightDp by mutableIntStateOf(0)
+ var fallbackHeightDp by mutableIntStateOf(0)
 }
 
 private class ReaderIncrementalState{
@@ -427,8 +408,7 @@ private suspend fun applyIncrementalScript(view:WebView,script:String,waitMs:Lon
 private fun mailHtml(content:String,size:Int,viewport:String,nonce:String)="""<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="${googleIncrementalCsp(nonce)}"><meta name="viewport" content="$viewport"><style>${mobileStyle(size)}</style>${googleIncrementalHelperTag(nonce)}<body>$content</body>"""
 
 private fun mailWebView(
- ctx:Context,layer:ReaderLayer,onReady:()->Unit,onError:()->Unit,onLink:(Uri)->Unit,
- onMeasure:(WebView,Long,Boolean)->Unit
+ ctx:Context,layer:ReaderLayer,onReady:()->Unit,onError:()->Unit,onLink:(Uri)->Unit
 ):WebView=WebView(ctx).apply{
  layoutParams=ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT)
  setBackgroundColor(android.graphics.Color.WHITE)
@@ -444,24 +424,15 @@ private fun mailWebView(
    if(readyPosted)return
    readyPosted=true
    // Wait for commit plus two drawn frames before revealing the layer.
-   view.postOnAnimation{view.postOnAnimation{
-    onReady()
-    onMeasure(view,0L,false)
-    onMeasure(view,120L,false)
-   }}
+   view.postOnAnimation{view.postOnAnimation{onReady()}}
   }
   override fun onPageCommitVisible(view:WebView,url:String){
    layer.scriptReady=true
-   // Measure early if the DOM is already available, but do not mark ready before finish.
-   onMeasure(view,0L,false)
-   onMeasure(view,120L,false)
+   postReady(view)
   }
   override fun onPageFinished(view:WebView,url:String){
    layer.scriptReady=true
    postReady(view)
-   onMeasure(view,0L,false)
-   onMeasure(view,160L,false)
-   onMeasure(view,600L,true)
   }
   override fun onReceivedError(view:WebView,r:WebResourceRequest,error:WebResourceError){if(r.isForMainFrame)onError()}
   override fun shouldOverrideUrlLoading(view:WebView,r:WebResourceRequest):Boolean{
@@ -474,42 +445,6 @@ private fun mailWebView(
  tag=layer.page
  layer.webView=this
  loadDataWithBaseURL("https://mail.invalid/",layer.page.html,"text/html","UTF-8",null)
-}
-
-private const val READER_HEIGHT_SCRIPT = "(function(){try{var b=document.body,d=document.documentElement;if(!b&&!d)return null;var h=0;if(b){var r=b.getBoundingClientRect();h=Math.max(h,(r&&r.height)||0,b.scrollHeight||0,b.offsetHeight||0);}if(h<=0&&d){var dr=d.getBoundingClientRect();h=Math.max(h,(dr&&dr.height)||0,d.scrollHeight||0,d.offsetHeight||0);}var w=(d&&d.clientWidth)||window.innerWidth||0;return JSON.stringify({h:Math.ceil(Math.max(0,h)),w:Math.ceil(Math.max(0,w))});}catch(e){return null;}})()"
-
-private fun measureWebViewContentHeight(view:WebView,maxHeightDp:Int,onMeasured:(Int,Boolean)->Unit){
- val done=AtomicBoolean(false)
- val timeout=Runnable{
-  if(done.compareAndSet(false,true))onMeasured(0,true)
- }
- fun finish(dp:Int,empty:Boolean):Boolean{
-  if(!done.compareAndSet(false,true))return false
-  runCatching{view.removeCallbacks(timeout)}
-  onMeasured(dp,empty)
-  return true
- }
- try{
-  view.postDelayed(timeout,1500L)
-  view.evaluateJavascript(READER_HEIGHT_SCRIPT){raw->
-   val size=parseReaderCssSize(raw)
-   if(size==null || size.height<=0.0 || size.width<=0.0){
-    finish(0,true)
-    return@evaluateJavascript
-   }
-   val dm=view.resources.displayMetrics
-   val density=dm.density.let{if(it.isFinite()&&it>0f)it.toDouble() else 1.0}
-   val widthPx=view.width.takeIf{it>0} ?: view.measuredWidth.takeIf{it>0} ?: dm.widthPixels
-   val viewWidthDp=widthPx.toDouble()/density
-   if(!viewWidthDp.isFinite() || viewWidthDp<=0.0){
-    finish(0,true)
-    return@evaluateJavascript
-   }
-   val maxDp=maxHeightDp.coerceAtLeast(READER_MIN_HEIGHT_DP)
-   val dp=readerHeightDp(size.height,size.width,viewWidthDp,READER_MIN_HEIGHT_DP,maxDp,READER_HEIGHT_BUFFER_DP)
-   if(finish(dp,false))view.requestLayout()
-  }
- }catch(_:Exception){finish(0,true)}
 }
 
 private fun renderCacheKey(html:String,remote:Boolean) = fingerprint("sx-render-v1",html,if(remote)"remote" else "local")

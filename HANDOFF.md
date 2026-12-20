@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.93-reader-height-fix2`（versionCode 113），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 当前源码版本：`0.6.94-reader-stable`（versionCode 114），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
 - 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.85 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `9236afec0e09661e2e402e04d47d27b8883c2358f5127d97d51ec415719efdc9`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `dc4f839b46f6cad98c108bfa409d14b81359ba6b722e9b94152d1fc40fad6e00`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -487,3 +487,18 @@ git push origin main
 - 改动文件：`app/src/main/kotlin/app/shixin/mail/Reader.kt`、`ReaderTransition.kt`、`app/src/check/ReaderTransitionCheck.kt`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`。
 - 验证：`bash check-mail.sh` 全部离线测试通过（exit 0，无 error）；Gradle `:app:assembleRelease` BUILD SUCCESSFUL；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；`zipalign -c 4` exit 0；`unzip -tq` 无错误；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 113 / versionName `0.6.93-reader-height-fix2`；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `9236afec0e09661e2e402e04d47d27b8883c2358f5127d97d51ec415719efdc9`，两端一致）。
 - 限制/未验证：未在真机上安装新 APK 实测极短 HTML 验证码邮件与普通长邮件的 WebView 实际高度、固定宽度 viewport 缩放、测量超时/失败后回退纯文本与「重试排版」的视觉和交互；未读取或使用用户验证码/邮件正文，仅用合成数据做离线与 ART 冒烟校验。
+
+## v0.6.94 回退阅读器高度测量恢复稳定渲染
+
+- 用户反馈：v0.6.92/v0.6.93 引入严重回归——极短 HTML 验证码邮件直接显示「排版加载失败」+「重试排版」（无纯文本回退），普通 HTML 邮件（如测试3）正文被硬截断，只显示前三段、下面大片空白。
+- 根因：v0.6.92/93 试图用 `evaluateJavascript` 显式测量内容高度并通过 `Modifier.height(measuredHeightDp.dp)` 写回 WebView 高度，换算/空值/回调失败分支导致普通邮件高度被缩小截断，并把正常加载或极短页面误判为测量失败而进入失败 UI；同时 `onPageCommitVisible`/600ms 空检查与 12 秒超时把失败逻辑接入正常加载路径。
+- 回退方案：
+  - `Reader.kt` 恢复 v0.6.89（bcce628）稳定渲染路径：WebView `MATCH_PARENT × WRAP_CONTENT`，外层 `Layout` 取可见层 placeable 高度并限制在 80dp..8 倍屏高（`clipToBounds`）；删除 `READER_HEIGHT_SCRIPT`、`measureWebViewContentHeight`、`requestMeasure`、`measuredHeightDp`、`Modifier.height(...)`、`failLayer`/`failed`/600ms 空检查/「重试排版」UI。
+  - `onPageCommitVisible` 与 `onPageFinished` 设置 `scriptReady` 并复用两帧 `postOnAnimation` 后 `onReady`；保留主帧 `onReceivedError` 时 `layers.discard(layer); failure()` 与 12 秒未就绪层丢弃；保留 v0.6.90/91 的 Google/AI 逐块增量脚本、CSP nonce、`renderGeneration` 防旧结果覆盖、双层 `ReaderLayers` 硬切、`onReady` 仅最新层切换、`discard` 提升已就绪隐藏层、滚动位置复制、安全设置（无 `addJavascriptInterface`、禁文件/网络/domStorage、`blockNetworkLoads/blockNetworkImage`）。增量写回与 reset 后只触发 `requestLayout`/`layoutTick` 重排，不再测量高度。
+  - 保留 `fallbackContent` 纯文本回退，但仅当排版结果为 `null` 且 `loading=false`（解析抛异常/空结果）时显示，WebView 正常加载路径不再判失败。
+  - 极短邮件低风险兜底：层就绪后触发一次重排；若 WebView 实测高度仍为 0，则读取 `WebView.contentHeight`（物理像素 ÷ density，+2dp 缓冲，限制 80dp..8 倍屏高）写入该层 `fallbackHeightDp`，Layout 仅对该层使用精确高度约束重排；正常邮件 placeable 高度不受影响，若 `contentHeight` 也为 0 则保持 80dp 容器且不报错；增量 DOM 更新后同步刷新兜底高度。
+  - `ReaderTransition.kt` 删除 `readerHeightDp`/`parseReaderCssSize`/`ReaderCssSize` 等显式测量函数，新增纯函数 `readerFallbackHeightDp` 并更新 `ReaderTransitionCheck.kt` 断言（保留 terminal/incremental/result-current/content-changed 与合成极短 HTML 校验）。
+- 版本：versionCode 113→114，versionName `0.6.93-reader-height-fix2`→`0.6.94-reader-stable`；`app/build.gradle.kts`、`README.md` 同步。
+- 改动文件：`app/src/main/kotlin/app/shixin/mail/Reader.kt`、`ReaderTransition.kt`、`app/src/check/ReaderTransitionCheck.kt`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（exit 0）；Gradle `:app:assembleRelease` BUILD SUCCESSFUL；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；`zipalign -c 4` exit 0；`unzip -tq` 无错误；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 114 / versionName `0.6.94-reader-stable`；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `dc4f839b46f6cad98c108bfa409d14b81359ba6b722e9b94152d1fc40fad6e00`，两端一致）。
+- 限制/未验证：未在真机上安装新 APK 实测普通长邮件完整显示、极短 HTML 验证码邮件（WebView `WRAP_CONTENT` 实测为 0 时 `contentHeight` 兜底是否生效）以及 Google/AI 逐块增量更新后的高度变化；未读取或使用用户验证码/邮件正文，仅使用合成数据做离线与 ART 冒烟校验。
