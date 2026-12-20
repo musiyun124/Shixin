@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.95-empty-body-fix`（versionCode 115），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 当前源码版本：`0.6.96-qq-body-reader-reveal`（versionCode 116），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
 - 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.85 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `891b7e648f9a4ee00ebfa32db5e8bec2396fdb3cc84dd7caed8ffa8d7b9e1cb3`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `4be6661063ffc479713176dd09e3f4bd3d3973f9f3c8032e0ef2185df981e0c7`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -520,3 +520,19 @@ git push origin main
 - 改动文件：`app/src/main/kotlin/app/shixin/mail/MailLayout.kt`、`Reader.kt`、`MainActivity.kt`、`Qq.kt`、`GoogleMail.kt`；`app/src/check/MailLayoutCheck.kt`、`ReaderTransitionCheck.kt`；`check-mail.sh`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`。
 - 验证：`bash check-mail.sh` 全部离线测试通过（exit 0）；Gradle `:app:assembleRelease` BUILD SUCCESSFUL（首次编译因 `T()` 参数名应为 `m` 报错，修正后通过）；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；`zipalign -c 4` exit 0；`unzip -tq` 无错误；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 115 / versionName `0.6.95-empty-body-fix`；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `891b7e648f9a4ee00ebfa32db5e8bec2396fdb3cc84dd7caed8ffa8d7b9e1cb3`，两端一致）。
 - 限制/未验证：未在真机上安装新 APK 实测空白验证码邮件自动重下与「正文为空或尚未下载」+「重新下载」回退、历史空白缓存自动重下、以及普通邮件打开时首帧透明占位到完整高度硬切的视觉观感；未读取或使用用户验证码/邮件正文，仅使用合成数据做离线与 ART 冒烟校验。
+
+## v0.6.96 修复 QQ 单部分 HTML 正文与阅读器首帧高度
+
+- 用户反馈：重新下载后验证码邮件仍空白；普通邮件仍先半屏再全屏。
+- 根因：
+  - QQ 对单部分 7bit `text/html` 的 BODYSTRUCTURE size 异常（常为 0 或异常值），JavaMail `IMAPInputStream` 上限为 0/异常导致取回空串；v0.6.95 的空白守卫使 `receive(one>0)` 直接返回 skipped 且旧空白缓存不动；全量同步 `prior.cached()` 继续复用空白缓存；`receive(one>0)` 使用 `old.getValue(one)` 在缓存 reset/缺失行时有崩溃风险；`GoogleMail` 同链路缺少不可渲染正文过滤与缺失行/映射安全返回；阅读器 `onPageCommitVisible` 过早 `postReady`，`reveal` 在最终高度前发生。
+- 修复：
+  - `Qq.kt`：设置 `$prefix.ignorebodystructuresize=true`；单部分 text 大小检查改为仅拒绝 `p.size > 524288` 并限制解码后 `raw.length > 524288`；`receive(one>0)` 安全查找旧行（缺失时从邮件头构造 `Letter`），正文为空白且无可渲染 HTML 时返回 1 且不改缓存；全量同步对抓取正文过滤空白/不可渲染内容并计入 skipped。
+  - `MailBody.kt`：`Letter.cached()` 过滤空白或不可渲染的旧缓存。
+  - `GoogleMail.kt`：`read` 过滤不可渲染正文；`sync(one>0)` 在缺失行或 uid 映射时安全返回 1。
+  - `Reader.kt` / `ReaderTransition.kt`：`onPageCommitVisible` 只标记脚本就绪不再 `postReady`；`onPageFinished` 后等待高度连续 3 次 50ms 采样稳定（最大 1.4 秒），超时或稳定后如有需要写 `contentHeight` 兜底高度，最终重排并等待一帧再 `reveal`；新增纯逻辑 `ReaderHeightStability` / `readerHeightWaitExpired`。
+  - `MailLayoutCheck.kt` / `ReaderTransitionCheck.kt`：新增对应测试断言。
+- 版本：versionCode 115→116，versionName `0.6.95-empty-body-fix`→`0.6.96-qq-body-reader-reveal`；`app/build.gradle.kts`、`README.md` 同步。
+- 改动文件：`app/src/main/kotlin/app/shixin/mail/Qq.kt`、`MailBody.kt`、`GoogleMail.kt`、`Reader.kt`、`ReaderTransition.kt`；`app/src/check/MailLayoutCheck.kt`、`ReaderTransitionCheck.kt`；`app/build.gradle.kts`、`README.md`、`HANDOFF.md`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（exit 0）；Gradle `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease` BUILD SUCCESSFUL（2m 46s，含 `lintVitalRelease`，无编译修正）；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；QEMU `zipalign -c -P 16 4` exit 0；`unzip -tq` 无错误且包含 `lib/arm64-v8a/libshixin.so`；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 116 / versionName `0.6.96-qq-body-reader-reveal` 且非 debuggable；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `4be6661063ffc479713176dd09e3f4bd3d3973f9f3c8032e0ef2185df981e0c7`，`cmp` 与两端 `sha256sum` 一致）。
+- 限制/未验证：未在真机安装新 APK 实测 QQ IMAP 重新下载该单部分 HTML 邮件与普通邮件首帧视觉过渡；未读取或使用用户验证码/邮件正文，仅使用合成数据做离线、编译与 ART 冒烟校验。

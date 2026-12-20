@@ -45,3 +45,35 @@ internal fun readerFallbackHeightDp(
     val dp = (contentHeightPx / density).toInt() + 2
     return dp.coerceIn(safeMin, safeMax)
 }
+
+/**
+ * Consecutive height-sample gate for the reader WebView before its first reveal.
+ *
+ * A WRAP_CONTENT height can keep growing after onPageFinished while long tables, fonts or
+ * data-URL images finish laying out. Only a positive height repeated [required] times in a
+ * row is considered stable; zero/negative heights are rejected and reset the streak.
+ */
+internal class ReaderHeightStability(private val required: Int = 3) {
+    private val needed = required.coerceAtLeast(1)
+    private var lastHeightPx = 0
+    private var streak = 0
+
+    fun observe(heightPx: Int): Boolean {
+        if (heightPx <= 0) {
+            lastHeightPx = 0
+            streak = 0
+            return false
+        }
+        if (heightPx == lastHeightPx) {
+            streak++
+        } else {
+            lastHeightPx = heightPx
+            streak = 1
+        }
+        return streak >= needed
+    }
+}
+
+/** True once the reveal height-stability wait reaches its cap; reveal at the current height. */
+internal fun readerHeightWaitExpired(elapsedMs: Long, maxWaitMs: Long): Boolean =
+    elapsedMs >= maxWaitMs

@@ -66,7 +66,7 @@ internal class GoogleMail(private val bearer:String){
  private fun read(id:String):MailBody? {
   // A small text body can belong to a large message. Limit the actual response instead
   // of refusing to open messages based on the combined size of all attachments.
-  return try { body(get("messages/${Uri.encode(id)}?format=full&fields=payload").getJSONObject("payload"),id) }
+  return try { body(get("messages/${Uri.encode(id)}?format=full&fields=payload").getJSONObject("payload"),id)?.takeIf{it.plain.isNotBlank() || hasRenderableMailHtml(it.html)} }
   catch (_: FileLimit) { null }
  }
  internal fun listFiles(gid:String,source:String):List<RemoteFile> {
@@ -213,7 +213,9 @@ internal class GoogleMail(private val bearer:String){
   val meta=cache.info();require(meta.optString("user",addr)==addr && !meta.has("key"))
   val ids=meta.optJSONObject("ids")?:JSONObject();val old=cache.list().associateBy{it.uid}
   if(one>0){
-   val x=old.getValue(one);val gid=ids.getString(one.toString())
+   // A cache reset may have dropped the row or uid mapping; without envelope metadata
+   // there is nothing safe to write back, so report skipped instead of throwing.
+   val x=old[one]?:return 1;val gid=ids.optString(one.toString()).takeIf{it.isNotBlank()}?:return 1
    val s=read(gid)?:return 1
    if(mark)setFlags(gid,unread=false,star=null)
    cache.save(x.copy(body=s.plain,html=s.html,unread=x.unread&&!mark))

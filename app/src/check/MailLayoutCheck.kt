@@ -46,6 +46,25 @@ fun main() {
     val blankBody = parseBody("   \n", true)
     check(blankBody.html == MAIL_HTML_VERSION && needsMailLayout(blankBody.html))
     check(parseBody("正文", false) == MailBody("正文", ""))
+    // QQ single-part 7bit HTML verification mail must parse as a real body.
+    val codeHtml = "<p>Your verification code is: <strong>123456</strong></p><p>This code will expire in 10 minutes.</p>"
+    val code = parseBody(codeHtml, true)
+    check(code.plain.isNotBlank() && "123456" in code.plain) { code.plain }
+    check(code.html!!.startsWith(MAIL_HTML_VERSION)) { code.html!! }
+    check(hasRenderableMailHtml(code.html)) { code.html!! }
+    check(!needsMailLayout(code.html)) { code.html!! }
+    // Blank or version-only caches must not be reused as valid bodies.
+    fun letter(body: String?, html: String?) = Letter(1L, "sender@example.org", "subject", 0L, true, false, body = body, slot = 0, html = html)
+    check(letter("", MAIL_HTML_VERSION).cached() == null)
+    check(letter("", "<!--sx5-->").cached() == null)
+    check(letter("", "   ").cached() == null)
+    check(letter(null, MAIL_HTML_VERSION).cached() == null)
+    check(letter(null, "<p>Hi</p>").cached() == null)
+    // Valid caches: plain text, blank body with renderable HTML, and image-only HTML.
+    check(letter("正文", "").cached() == MailBody("正文", ""))
+    check(letter("", "<p>正文</p>").cached() == MailBody("", "<p>正文</p>"))
+    check(letter("  ", "<img src=\"data:image/png;base64,AAAA\">").cached() != null)
+    check(letter("", "<table style=\"background-image:url('https://example.org/bg.png')\"><tr><td></td></tr></table>").cached() != null)
     // Pictures are still marked for download/CID inline.
     val image = parseBody("<div style='position:relative'><img width='640' src='cid:img'><div style='position:absolute;top:12%;left:8%'>文字</div></div>", true) { "data:image/png;base64,AAAA" }
     check("data-sx=\"data:image/png;base64,AAAA\"" in image.html!! && "position:absolute" in image.html!!)

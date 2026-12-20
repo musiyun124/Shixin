@@ -60,6 +60,45 @@ fun main() {
     check(readerFallbackHeightDp(600, Float.POSITIVE_INFINITY, 80, 1000) == 0)
     check(readerFallbackHeightDp(600, 3f, 100, 50) == 100)
 
+    // Height stability gate: only a positive height repeated `required` times in a row reveals.
+    val stable = ReaderHeightStability(3)
+    check(!stable.observe(0))
+    check(!stable.observe(-1))
+    check(!stable.observe(1200)) // first positive sample is not stable yet
+    check(!stable.observe(1200))
+    check(stable.observe(1200)) // third identical positive sample
+    check(stable.observe(1200)) // stays stable while the height is unchanged
+    // Any height change resets the streak.
+    check(!stable.observe(1500))
+    check(!stable.observe(1500))
+    check(stable.observe(1500))
+    // A zero sample in the middle resets the streak as well.
+    val interrupted = ReaderHeightStability(3)
+    check(!interrupted.observe(900))
+    check(!interrupted.observe(900))
+    check(!interrupted.observe(0))
+    check(!interrupted.observe(900))
+    check(!interrupted.observe(900))
+    check(interrupted.observe(900))
+    // Negative heights are rejected like zero and reset the streak.
+    val negative = ReaderHeightStability(2)
+    check(!negative.observe(800))
+    check(!negative.observe(-3))
+    check(!negative.observe(800))
+    check(negative.observe(800))
+    // required = 1 reveals on the first positive sample, but still rejects non-positive values.
+    val immediate = ReaderHeightStability(1)
+    check(!immediate.observe(0))
+    check(!immediate.observe(-5))
+    check(immediate.observe(640))
+    check(!immediate.observe(0))
+    check(immediate.observe(640))
+    // Height wait cap: reveal at the current height once the limit is reached.
+    check(!readerHeightWaitExpired(0, 1400))
+    check(!readerHeightWaitExpired(1399, 1400))
+    check(readerHeightWaitExpired(1400, 1400))
+    check(readerHeightWaitExpired(1500, 1400))
+
     // Synthetic very short HTML mail still produces non-empty sanitized body content.
     val shortHtml = "<p>Hello</p><p>Code: <strong>123456</strong></p><p>Only a synthetic test.</p>"
     val shortBody = parseBody(shortHtml, true)

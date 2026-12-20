@@ -257,27 +257,42 @@ import kotlin.coroutines.resume
         if(!layer.ready && layers.items.contains(layer)){layers.discard(layer);failure()}
         return@LaunchedEffect
        }
-       // Re-measure once after content is committed so a WebView that was first measured
-       // before load can report its wrap_content height. Reveal only after that remeasure so
-       // the reader never flashes a white 80dp block before the real height is known.
-       layer.webView?.requestLayout()
-       layoutTick++
-       layers.reveal(layer)
-       // Very short HTML can still collapse to zero under WRAP_CONTENT. Only in that case,
-       // read contentHeight (physical px -> dp) as a one-off height for this layer.
-       for(wait in listOf(300L,800L)){
-        delay(wait)
-        val view=layer.webView ?: return@LaunchedEffect
-        if(!layers.items.contains(layer))return@LaunchedEffect
-        if(view.height>0)return@LaunchedEffect
-        val dp=readerFallbackHeightDp(view.contentHeight,view.resources.displayMetrics.density,80,maxHeightDp)
-        if(dp>0){
-         layer.fallbackHeightDp=dp
-         view.requestLayout()
-         layoutTick++
-         return@LaunchedEffect
-        }
+       if(!layers.items.contains(layer))return@LaunchedEffect
+       val view=layer.webView
+       if(view==null){
+        layers.reveal(layer)
+        return@LaunchedEffect
        }
+       // Wait for the WRAP_CONTENT height to settle before revealing the layer. Long mails,
+       // tables and data-URL images can keep growing after onPageFinished, and revealing on
+       // the first remeasure would show a half-height reader that jumps to full height later.
+       val stability=ReaderHeightStability(3)
+       val maxWaitMs=1_400L
+       val sampleMs=50L
+       val startedNs=System.nanoTime()
+       while(true){
+        if(!layers.items.contains(layer) || layer.webView!==view)return@LaunchedEffect
+        view.requestLayout()
+        layoutTick++
+        delay(sampleMs)
+        if(!layers.items.contains(layer) || layer.webView!==view)return@LaunchedEffect
+        if(stability.observe(view.height))break
+        val elapsedMs=(System.nanoTime()-startedNs)/1_000_000L
+        if(readerHeightWaitExpired(elapsedMs,maxWaitMs))break
+       }
+       if(!layers.items.contains(layer) || layer.webView!==view)return@LaunchedEffect
+       // Very short HTML can stay collapsed at zero under WRAP_CONTENT. Only in that case,
+       // read contentHeight (physical px -> dp) as a one-off height for this layer before reveal.
+       if(view.height<=0){
+        val dp=readerFallbackHeightDp(view.contentHeight,view.resources.displayMetrics.density,80,maxHeightDp)
+        if(dp>0)layer.fallbackHeightDp=dp
+       }
+       // Final remeasure and one frame so the first visible frame already has the final height.
+       view.requestLayout()
+       layoutTick++
+       withFrameNanos{}
+       if(!layers.items.contains(layer) || layer.webView!==view)return@LaunchedEffect
+       layers.reveal(layer)
       }
       AndroidView(modifier=Modifier.fillMaxWidth()
        .zIndex(if(layer.visible)1f else 0f)
@@ -442,12 +457,12 @@ private fun mailWebView(
   private fun postReady(view:WebView){
    if(readyPosted)return
    readyPosted=true
-   // Wait for commit plus two drawn frames before revealing the layer.
+   // Wait for two drawn frames after onPageFinished before the height stability check.
    view.postOnAnimation{view.postOnAnimation{onReady()}}
   }
   override fun onPageCommitVisible(view:WebView,url:String){
+   // Commit only enables incremental scripts; reveal waits for onPageFinished.
    layer.scriptReady=true
-   postReady(view)
   }
   override fun onPageFinished(view:WebView,url:String){
    layer.scriptReady=true

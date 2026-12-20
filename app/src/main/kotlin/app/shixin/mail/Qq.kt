@@ -12,8 +12,9 @@ private fun text(p:Part,depth:Int=0,root:Part=p):MailBody?{
   return preferHtml(minOf(mp.count,80),p.isMimeType("multipart/alternative")){text(mp.getBodyPart(it),depth+1,root)}
  }
  if(!p.isMimeType("text/plain")&&!p.isMimeType("text/html"))return null
- if(p.size !in 0..524288)return null
+ if(p.size > 524288)return null
  val raw=p.content as? String?:return null
+ if(raw.length > 524288)return null
  val html=p.isMimeType("text/html")
  // Never cache a blank HTML alternative as an empty rendered body; let callers fall back
  // to text/plain or retry downloading the body later.
@@ -40,6 +41,9 @@ internal fun <R> withMailStore(user:String,key:String,action:(IMAPStore)->R):R {
   setProperty("$prefix.timeout","18000")
   setProperty("$prefix.writetimeout","12000")
   setProperty("$prefix.peek","true")
+  // QQ may report an invalid BODYSTRUCTURE size (often 0) for single-part HTML
+  // messages; JavaMail otherwise caps the stream there and returns an empty body.
+  setProperty("$prefix.ignorebodystructuresize","true")
   if(!ssl){setProperty("mail.imap.starttls.enable","true");setProperty("mail.imap.starttls.required","true")}
  }
  val store:IMAPStore=if(ssl) IMAPSSLStore(Session.getInstance(props),URLName("imaps",host,cfg.imapPort,null,null,null))
@@ -56,10 +60,18 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
    val reset=meta.optLong("v")!=validity||meta.optString("user")!=user
    val old=if(reset)emptyMap() else db.list().associateBy{it.uid}
    if(one>0){
-    val row=old.getValue(one);val msg=f.getMessageByUID(one)?:error("missing")
-    val content=text(msg)?:return@withInbox 1
+    val row=old[one]?:db.list().firstOrNull{it.uid==one}
+    val msg=f.getMessageByUID(one)?:error("missing")
+    val content=text(msg)
+    if(content==null||(content.plain.isBlank()&&!hasRenderableMailHtml(content.html)))return@withInbox 1
+    val base=row?:Letter(one,
+      msg.from?.firstOrNull()?.let{(it as? javax.mail.internet.InternetAddress)?.toUnicodeString()?:it.toString()}?:"未知发件人",
+      msg.subject?:"无主题",msg.sentDate?.time?:0,!msg.isSet(Flags.Flag.SEEN),msg.isSet(Flags.Flag.FLAGGED),
+      slot=db.slot,
+      replyTo=runCatching{(msg.replyTo?.singleOrNull() as? javax.mail.internet.InternetAddress)?.address}.getOrNull().orEmpty(),
+      messageId=(msg as? com.sun.mail.imap.IMAPMessage)?.messageID.orEmpty())
     if(mark)msg.setFlag(Flags.Flag.SEEN,true)
-    db.save(row.copy(body=content.plain,html=content.html,unread=row.unread&&!mark));return@withInbox 0
+    db.save(base.copy(body=content.plain,html=content.html,unread=base.unread&&!mark));return@withInbox 0
    }
    // With no cached rows left after a move, load the newest page and reset its paging state.
    val anchor=if(older)old.keys.minOrNull() else null
@@ -67,7 +79,11 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
    var skipped=0
    val rows=messages.map{m->
     val id=f.getUID(m);require(id>0);val prior=old[id]
-    val body=prior?.cached()?:if(eager)runCatching{text(m)}.getOrNull().also{if(it==null)skipped++} else null
+    val body=prior?.cached()?:if(eager){
+     val fetched=runCatching{text(m)}.getOrNull()?.takeIf{it.plain.isNotBlank()||hasRenderableMailHtml(it.html)}
+     if(fetched==null)skipped++
+     fetched
+    }else null
     Letter(id,m.from?.firstOrNull()?.let{(it as? javax.mail.internet.InternetAddress)?.toUnicodeString()?:it.toString()}?:"未知发件人",m.subject?:"无主题",m.sentDate?.time?:0,!m.isSet(Flags.Flag.SEEN),m.isSet(Flags.Flag.FLAGGED),body?.plain,html=body?.html,replyTo=runCatching{(m.replyTo?.singleOrNull() as? javax.mail.internet.InternetAddress)?.address}.getOrNull().orEmpty(),messageId=(m as? com.sun.mail.imap.IMAPMessage)?.messageID.orEmpty())
    }
    meta.put("user",user).put("key",key).put("v",validity)

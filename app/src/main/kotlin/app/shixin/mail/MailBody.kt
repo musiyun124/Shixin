@@ -6,7 +6,7 @@ import org.jsoup.nodes.Element
 
 // null: old text cache; empty: no HTML alternative
 internal data class MailBody(val plain:String,val html:String?)
-internal fun Letter.cached()=body?.let{MailBody(it,html)}
+internal fun Letter.cached()=body?.takeIf{it.isNotBlank() || hasRenderableMailHtml(html)}?.let{MailBody(it,html)}
 internal fun preferHtml(n:Int,alternative:Boolean,part:(Int)->MailBody?):MailBody?{
  var first:MailBody?=null
  for(i in 0 until n){

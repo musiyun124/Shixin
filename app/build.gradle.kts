@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 115
-  versionName = "0.6.95-empty-body-fix"
+  versionCode = 116
+  versionName = "0.6.96-qq-body-reader-reveal"
  }
  buildFeatures { compose = true }
  packaging {
