@@ -22,6 +22,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 
@@ -110,14 +111,16 @@ import kotlin.coroutines.resume
    val task=Runnable{
     val layer=layers.items.lastOrNull{it.webView===view}
     if(layer!=null)measureWebViewContentHeight(view,maxHeightDp){dp,empty->
-     if(layer.webView===view){
-      if(empty && emptyCheck){
-       if(layer.visible && layer.ready && layers.items.none{it!==layer && it.visible && it.ready})failLayer(layer)
-      }else{
+     if(layer.webView===view && layers.items.contains(layer)){
+      if(empty){
+       if(emptyCheck && layer.measuredHeightDp<=0)failLayer(layer)
+      }else if(dp>0){
        if(layer.measuredHeightDp!=dp)layer.measuredHeightDp=dp
        layoutTick++
        view.requestLayout()
        view.invalidate()
+      }else if(emptyCheck && layer.measuredHeightDp<=0){
+       failLayer(layer)
       }
      }
     }
@@ -273,10 +276,9 @@ import kotlin.coroutines.resume
    content={
     layers.items.forEach { layer ->
      key(layer.id){
-      LaunchedEffect(layer.id,layer.ready){
-       if(layer.ready)return@LaunchedEffect
+      LaunchedEffect(layer.id){
        delay(12000)
-       if(!layer.ready && layers.items.contains(layer))failLayer(layer)
+       if(layers.items.contains(layer) && (!layer.ready || layer.measuredHeightDp<=0))failLayer(layer)
       }
       AndroidView(modifier=Modifier.fillMaxWidth()
          .then(if(layer.measuredHeightDp>0)Modifier.height(layer.measuredHeightDp.dp) else Modifier)
@@ -362,14 +364,23 @@ private class ReaderLayers(initial:WebPage, initialBase:Boolean){
  }
  fun discard(layer:ReaderLayer){
   items.remove(layer)
+  if(items.none{it.visible}){
+   val ready=items.lastOrNull{it.ready}
+   if(ready!=null){
+    ready.visible=true
+    items.removeAll{it!==ready}
+   }
+  }
  }
  fun onReady(layer:ReaderLayer){
   if(!items.contains(layer) || layer.ready)return
   layer.ready=true
+  // Only the newest requested layer may take over; older hidden layers are discarded once it
+  // switches so a ready layer can never be stranded invisible behind a pending one.
+  if(items.lastOrNull()!==layer)return
   val previous=items.lastOrNull{it.visible && it!==layer}
   val scroll=previous?.webView?.scrollY ?: 0
   layer.webView?.let{view->if(scroll>0)view.scrollY=scroll}
-  if(items.any{it!==layer && !it.visible})return
   layer.visible=true
   items.removeAll{it!==layer}
  }
@@ -441,9 +452,9 @@ private fun mailWebView(
   }
   override fun onPageCommitVisible(view:WebView,url:String){
    layer.scriptReady=true
+   // Measure early if the DOM is already available, but do not mark ready before finish.
    onMeasure(view,0L,false)
    onMeasure(view,120L,false)
-   postReady(view)
   }
   override fun onPageFinished(view:WebView,url:String){
    layer.scriptReady=true
@@ -465,30 +476,40 @@ private fun mailWebView(
  loadDataWithBaseURL("https://mail.invalid/",layer.page.html,"text/html","UTF-8",null)
 }
 
-private const val READER_HEIGHT_SCRIPT = "(function(){try{var b=document.body,d=document.documentElement;if(!b&&!d)return 0;var h=0;if(b){h=Math.max(h,b.scrollHeight||0,b.offsetHeight||0,Math.ceil(b.getBoundingClientRect().height||0));}if(h<=0&&d){h=Math.max(d.scrollHeight||0,d.offsetHeight||0);}return Math.max(0,Math.ceil(h));}catch(e){return 0;}})()"
+private const val READER_HEIGHT_SCRIPT = "(function(){try{var b=document.body,d=document.documentElement;if(!b&&!d)return null;var h=0;if(b){var r=b.getBoundingClientRect();h=Math.max(h,(r&&r.height)||0,b.scrollHeight||0,b.offsetHeight||0);}if(h<=0&&d){var dr=d.getBoundingClientRect();h=Math.max(h,(dr&&dr.height)||0,d.scrollHeight||0,d.offsetHeight||0);}var w=(d&&d.clientWidth)||window.innerWidth||0;return JSON.stringify({h:Math.ceil(Math.max(0,h)),w:Math.ceil(Math.max(0,w))});}catch(e){return null;}})()"
 
 private fun measureWebViewContentHeight(view:WebView,maxHeightDp:Int,onMeasured:(Int,Boolean)->Unit){
- val density=view.resources.displayMetrics.density
- val safeDensity=if(density.isFinite()&&density>0f)density else 1f
- val scale=runCatching{view.scale}.getOrDefault(safeDensity).let{if(it.isFinite()&&it>0f)it else safeDensity}
- fun fallback(){
-  val px=runCatching{view.contentHeight}.getOrDefault(0)
-  if(px>0){
-   val maxDp=maxHeightDp.coerceAtLeast(READER_MIN_HEIGHT_DP)
-   val dp=kotlin.math.ceil(px.toDouble()/safeDensity).toInt().coerceIn(READER_MIN_HEIGHT_DP,maxDp)
-   onMeasured(dp,false)
-  }
+ val done=AtomicBoolean(false)
+ val timeout=Runnable{
+  if(done.compareAndSet(false,true))onMeasured(0,true)
+ }
+ fun finish(dp:Int,empty:Boolean):Boolean{
+  if(!done.compareAndSet(false,true))return false
+  runCatching{view.removeCallbacks(timeout)}
+  onMeasured(dp,empty)
+  return true
  }
  try{
+  view.postDelayed(timeout,1500L)
   view.evaluateJavascript(READER_HEIGHT_SCRIPT){raw->
-   val css=parseReaderCssHeight(raw)
-   if(css!=null){
-    val dp=readerHeightDp(css,scale,safeDensity,READER_MIN_HEIGHT_DP,maxHeightDp)
-    onMeasured(dp,css<=0.0)
-    view.requestLayout()
-   }else fallback()
+   val size=parseReaderCssSize(raw)
+   if(size==null || size.height<=0.0 || size.width<=0.0){
+    finish(0,true)
+    return@evaluateJavascript
+   }
+   val dm=view.resources.displayMetrics
+   val density=dm.density.let{if(it.isFinite()&&it>0f)it.toDouble() else 1.0}
+   val widthPx=view.width.takeIf{it>0} ?: view.measuredWidth.takeIf{it>0} ?: dm.widthPixels
+   val viewWidthDp=widthPx.toDouble()/density
+   if(!viewWidthDp.isFinite() || viewWidthDp<=0.0){
+    finish(0,true)
+    return@evaluateJavascript
+   }
+   val maxDp=maxHeightDp.coerceAtLeast(READER_MIN_HEIGHT_DP)
+   val dp=readerHeightDp(size.height,size.width,viewWidthDp,READER_MIN_HEIGHT_DP,maxDp,READER_HEIGHT_BUFFER_DP)
+   if(finish(dp,false))view.requestLayout()
   }
- }catch(_:Exception){fallback()}
+ }catch(_:Exception){finish(0,true)}
 }
 
 private fun renderCacheKey(html:String,remote:Boolean) = fingerprint("sx-render-v1",html,if(remote)"remote" else "local")

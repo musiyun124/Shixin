@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.92-reader-height-fix`（versionCode 112），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 当前源码版本：`0.6.93-reader-height-fix2`（versionCode 113），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
 - 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.85 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `df6f65d3f8576e712fec7cd0cd3651fcb6284f7cbfcad7fe2abe45b83439e702`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `9236afec0e09661e2e402e04d47d27b8883c2358f5127d97d51ec415719efdc9`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -471,3 +471,19 @@ git push origin main
 - 改动文件：`app/src/main/kotlin/app/shixin/mail/Reader.kt`、`ReaderTransition.kt`、`MainActivity.kt`、`app/src/check/ReaderTransitionCheck.kt`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`。
 - 验证：`bash check-mail.sh` 全部离线测试通过（含新增高度换算与合成极短 HTML 断言）；Gradle `:app:assembleRelease` BUILD SUCCESSFUL；v3 签名证书 `8c4b5631...3dc417`、`zipalign -c 4`、`unzip -tq` 完整性、`aapt2 dump badging` versionCode 112 / versionName `0.6.92-reader-height-fix` 通过；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `df6f65d3f8576e712fec7cd0cd3651fcb6284f7cbfcad7fe2abe45b83439e702`，两端一致）。
 - 限制/未验证：未安装 APK 在真机上实测极短 HTML 邮件（登录验证码）阅读页的 WebView 真实高度测量、`WebView.scale` 换算、极短/极长邮件高度收缩增长与回退纯文本重试 UI 的视觉观感；未读取或使用用户验证码邮件内容，仅使用合成极短 HTML 做离线校验；逻辑由离线测试、编译与 ART 冒烟覆盖。
+
+
+## v0.6.93 修正阅读器高度换算与测量失败回退
+
+- 用户反馈：v0.6.92 出现两个严重回归——① 极短 HTML 验证码邮件仍显示约 80dp 白色空矩形、无「排版加载失败」回退提示；② 普通 HTML 邮件正文被硬截断（只显示前约 3 段，下面空白）。
+- 根因：
+  - `ReaderTransition.readerHeightDp` 把 JS 返回的 CSS px 高度多除了一次 density：`cssScrollHeight * scale / density`。Android WebView 在 `width=device-width,initial-scale=1` 下 1 CSS px 约等于 1dp（物理像素 = CSS px × density），`view.scale` 是页面缩放比例（默认 1.0，固定宽度页面才约 0.6）。在 density≈3 设备上高度被缩成 1/3，外层 `Modifier.height(measuredHeightDp.dp)` + `clipToBounds` 把普通邮件截断在约 600dp；极短邮件高度被夹到 80dp。
+  - `measureWebViewContentHeight` 在 `evaluateJavascript` 回调为 null/`"null"`/空、解析失败且 `view.contentHeight<=0` 时既不回调也不报失败，`measuredHeightDp` 永远为 0；`onReady` 已把 `layer.ready=true`，`LaunchedEffect(layer.id, layer.ready)` 的 12 秒超时被取消，`onPageFinished` 600ms 空检查又依赖回调与 `visible && ready`，导致永不 `failLayer`，Layout 停在下限 80dp 空白且无回退。`onPageCommitVisible` 过早 `postReady` 置 ready 也提前废掉失败超时；`ReaderLayers.onReady` 的 `items.any{it!==layer && !it.visible}` return 可能留下 ready=true 但不可见的死锁层。
+- 修复：
+  - `ReaderTransition.kt`：重写纯函数 `readerHeightDp(cssHeight, cssViewportWidth, viewWidthDp, minDp, maxDp, bufferDp=0)`，按 `h * viewWidthDp / w` 换算 dp（density 不再作为参数，响应式页面 w≈viewWidthDp 比例≈1，固定宽度页面按视口比例缩放），加 2dp 缓冲后 clamp 到 `minDp..maxDp`；h/w/viewWidthDp 非正或非有限返回 minDp，超大值 clamp 到 maxDp。新增 `parseReaderCssSize(raw)` 轻量解析 `{"h":...,"w":...}`（兼容 `JSON.stringify` 经 `evaluateJavascript` 返回的带引号 JSON 字符串），处理 null/undefined/NaN/Infinity/负数/缺字段/非法 JSON 返回 null。
+  - `Reader.kt`：`READER_HEIGHT_SCRIPT` 改为返回 `JSON.stringify({h: Math.ceil(max(body.getBoundingClientRect().height, body.scrollHeight, body.offsetHeight)), w: documentElement.clientWidth || innerWidth})`，body 缺失或高度<=0 时退回 documentElement，异常返回 null；`measureWebViewContentHeight` 使用 `view.width（或 measuredWidth/displayMetrics.widthPixels）/ density` 得到 viewWidthDp 并调用新换算函数，所有失败分支（返回 null/解析失败/1.5 秒无回调/异常）均通过一次性 `AtomicBoolean` 回调 `onMeasured(0, true)`，不再静默，也不再使用单位不确定的 `view.contentHeight` 兜底；测量成功写回高度并 `requestLayout/invalidate`。`onPageCommitVisible` 只提前测量不再 `postReady`；`onPageFinished` 触发两帧 `postReady` 并安排 0/160/600ms 测量（600ms 为最终空检查）；`LaunchedEffect(layer.id)` 12 秒超时不再因 `ready` 取消，若层仍在且 `!ready || measuredHeightDp<=0` 则 `failLayer`；`requestMeasure` 在最终检查时若测量为空/失败且无有效高度则 `failLayer(layer)`，有效高度不会被瞬时失败清零；`ReaderLayers.onReady` 仅最新层可切换可见，`discard` 在无可见层时提升已就绪隐藏层，消除不可见死锁；保留双层硬切、`renderGeneration`、滚动位置复制、Google/AI 增量 helper 与写回后重新测量、CSP nonce、安全设置、8 倍屏高上限、纯文本回退 + 「重试排版」。
+  - 测试：`ReaderTransitionCheck.kt` 删除 density 换算旧断言，新增 density 无关的视口比例换算、最小/最大/非法/NaN/无穷/超大值、2dp 缓冲以及 JS JSON 解析各种情况断言。
+- 版本：versionCode 112→113，versionName `0.6.92-reader-height-fix`→`0.6.93-reader-height-fix2`；`app/build.gradle.kts`、`README.md` 同步。
+- 改动文件：`app/src/main/kotlin/app/shixin/mail/Reader.kt`、`ReaderTransition.kt`、`app/src/check/ReaderTransitionCheck.kt`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（exit 0，无 error）；Gradle `:app:assembleRelease` BUILD SUCCESSFUL；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；`zipalign -c 4` exit 0；`unzip -tq` 无错误；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 113 / versionName `0.6.93-reader-height-fix2`；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `9236afec0e09661e2e402e04d47d27b8883c2358f5127d97d51ec415719efdc9`，两端一致）。
+- 限制/未验证：未在真机上安装新 APK 实测极短 HTML 验证码邮件与普通长邮件的 WebView 实际高度、固定宽度 viewport 缩放、测量超时/失败后回退纯文本与「重试排版」的视觉和交互；未读取或使用用户验证码/邮件正文，仅用合成数据做离线与 ART 冒烟校验。
