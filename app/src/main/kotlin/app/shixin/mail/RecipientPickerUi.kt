@@ -311,8 +311,11 @@ private fun RecipientPickerLetterIndex(
     BoxWithConstraints(modifier.fillMaxHeight().width(24.dp)) {
         val count = recipientPickerIndexLetters.size
         val itemHeight = (maxHeight / count).coerceAtMost(20.dp)
-        val columnHeight = itemHeight * count
-        val columnTop = (maxHeight - columnHeight) / 2
+        val columnHeight = (itemHeight * count).coerceAtMost(maxHeight)
+        // Dp is Float: (maxHeight / count) * count can round a hair above maxHeight and
+        // make the centred top padding negative, which Compose rejects with
+        // "Padding must be non-negative". Clamp both the column height and the top offset.
+        val columnTop = ((maxHeight - columnHeight) / 2).coerceAtLeast(0.dp)
         Column(
             Modifier.align(Alignment.TopCenter)
                 .padding(top = columnTop)

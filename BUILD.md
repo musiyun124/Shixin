@@ -37,10 +37,11 @@ bash check-mail.sh
 在项目根目录运行：
 
 ```bash
-.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 \
+.tools/gradle-9.6.0/bin/gradle --offline --max-workers=4 \
   -PshixinDeviceApk=true :app:assembleRelease
 ```
 
+- 构建提速配置：Gradle daemon 默认启用（不再使用 `--no-daemon`，后续构建复用同一 daemon 省去 JVM 与配置冷启动）；`gradle.properties` 已启用 build cache 与 configuration cache（`org.gradle.caching=true`、`org.gradle.configuration-cache=true`，并设 `org.gradle.configuration-cache.problems=warn`，遇不兼容的构建逻辑只告警并回退、不让构建失败）；`--max-workers=4` 适配本机 8 核，兼顾并行与内存；需要查看各任务耗时时追加 `--profile`（报告写入 `build/reports/profile/`）。
 - 仅在缺少 Gradle 缓存依赖时去掉 `--offline`，先确认网络与依赖来源。
 - 必须到 `assembleRelease` 成功，且包含 `lintVitalRelease`；不要用跳过 Lint 的结果冒充正式发布验证。
 - 产出未签名包：`app/build/outputs/apk/release/app-release-unsigned.apk`。

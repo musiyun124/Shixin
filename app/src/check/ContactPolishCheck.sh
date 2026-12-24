@@ -1284,6 +1284,11 @@ require("RecipientPickerUi", picker_text, r'"跳转到 \$letter"', "letter ancho
 require("RecipientPickerUi", picker_text, r"listState\s*\.\s*scrollToItem\s*\(\s*anchor\s*\)", "letter jump")
 require("RecipientPickerUi", picker_text, r"BoxWithConstraints\s*\(", "height-adaptive letter column")
 require("RecipientPickerUi", picker_text, r"coerceAtMost\s*\(\s*20\s*\.\s*dp\s*\)", "capped letter row height")
+# Dp is Float: (maxHeight / count) * count can round slightly above maxHeight, so the
+# centred top padding used to go negative and Compose threw
+# "IllegalArgumentException: Padding must be non-negative". Both values are clamped.
+require("RecipientPickerUi", picker_text, r"val\s+columnHeight\s*=\s*\(?\s*itemHeight\s*\*\s*count\s*\)?\s*\.\s*coerceAtMost\s*\(\s*maxHeight\s*\)", "letter column height clamped to maxHeight")
+require("RecipientPickerUi", picker_text, r"val\s+columnTop\s*=\s*\(\(\s*maxHeight\s*-\s*columnHeight\s*\)\s*/\s*2\s*\)\s*\.\s*coerceAtLeast\s*\(\s*0\s*\.\s*dp\s*\)", "non-negative letter column padding")
 require("RecipientPickerUi", picker_text, r"pointerInput\s*\(\s*Unit\s*\)", "letter column pointer input")
 require("RecipientPickerUi", picker_text, r"awaitEachGesture\s*\{", "press-and-drag gesture loop")
 require("RecipientPickerUi", picker_text, r"awaitFirstDown\s*\(\s*requireUnconsumed\s*=\s*false\s*\)", "press reacts immediately")
@@ -1501,6 +1506,7 @@ print(
     "picker confirm sits top-right in the title row (no bottom 取消/添加 row) and duplicate "
     "addresses are deduped so LazyColumn keys cannot collide, plus the empty-flow capacity guard; "
     "full A-Z+# letter index with drag scrubbing and floating letter bubble; "
+    "non-negative letter column padding; "
     "save draft dialog buttons share one white surface with red discard label; "
     "borderless 44dp add-mailbox input, both mail LazyColumns overscrollEffect=null with older-pull/refresh, "
     "domain notice rules and crash-guard fallbacks OK; "
