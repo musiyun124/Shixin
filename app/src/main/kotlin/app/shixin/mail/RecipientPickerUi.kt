@@ -138,6 +138,10 @@ internal fun RecipientContactPickerDialog(
     val chosen = remember(activeSelected, allModel) { chosenPickerAddresses(activeSelected, allModel) }
     // The confirm action lives in the title row now; it stays inert until a row is picked.
     val canAdd = enabled && chosen.isNotEmpty()
+    // The letter column is an overlay pinned to the safe area (outside imePadding), so it
+    // is only drawn when the list branch below actually renders rows.
+    val showLetterIndex = !loading && loadError.isBlank() && people.isNotEmpty() &&
+        pinyinReady && !visibleModel.isEmpty
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -147,131 +151,132 @@ internal fun RecipientContactPickerDialog(
         )
     ) {
         BackHandler { onDismiss() }
-        Box(
-            Modifier.fillMaxSize()
-                .background(colors.background)
-                .safeDrawingPadding()
-                .imePadding()
-        ) {
-            Column(Modifier.fillMaxSize()) {
-                Row(
-                    Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    StandaloneRoundBack { onDismiss() }
-                    T(
-                        field.pickerTitle, 18, true, colors.onSurface,
-                        Modifier.weight(1f).padding(start = 4.dp), lines = 1
-                    )
-                    // Top-right confirm, matching the 编辑 button on the contact detail page.
-                    Box(
-                        Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
-                            .semantics { contentDescription = "添加（${chosen.size}）" }
-                            .clickable(enabled = canAdd, role = Role.Button) {
-                                if (canAdd) onConfirm(chosen)
-                            }
-                            .padding(horizontal = 12.dp),
-                        contentAlignment = Alignment.Center
+        // The letter column is an overlay of this outer Box: it only sees the safe
+        // area (never imePadding), so opening/closing the keyboard cannot shift it.
+        Box(Modifier.fillMaxSize().background(colors.background)) {
+            Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {
+                Column(Modifier.fillMaxSize()) {
+                    Row(
+                        Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        StandaloneRoundBack { onDismiss() }
                         T(
-                            "添加（${chosen.size}）", 15, true,
-                            if (canAdd) colors.accentOnSurface
-                            else colors.accentOnSurface.copy(alpha = .38f),
-                            lines = 1
+                            field.pickerTitle, 18, true, colors.onSurface,
+                            Modifier.weight(1f).padding(start = 4.dp), lines = 1
                         )
-                    }
-                }
-                RecipientPickerSearchBar(query) { query = it }
-                when {
-                    loading -> {
-                        T(
-                            "正在读取联系人…", 14, c = colors.onSurfaceVariant,
-                            m = Modifier.padding(horizontal = 24.dp, vertical = 12.dp), lines = 2
-                        )
-                    }
-                    loadError.isNotBlank() -> {
-                        Row(
-                            Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                        // Top-right confirm, matching the 编辑 button on the contact detail page.
+                        Box(
+                            Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                                .semantics { contentDescription = "添加（${chosen.size}）" }
+                                .clickable(enabled = canAdd, role = Role.Button) {
+                                    if (canAdd) onConfirm(chosen)
+                                }
+                                .padding(horizontal = 12.dp),
+                            contentAlignment = Alignment.Center
                         ) {
                             T(
-                                loadError, 14, c = ContactErrorColor,
-                                m = Modifier.weight(1f), lines = 3
+                                "添加（${chosen.size}）", 15, true,
+                                if (canAdd) colors.accentOnSurface
+                                else colors.accentOnSurface.copy(alpha = .38f),
+                                lines = 1
                             )
-                            ContactLinkText("重试", enabled = !store.saving) {
-                                if (!store.saving) store.retry()
-                            }
                         }
                     }
-                    people.isEmpty() -> {
-                        T(
-                            "还没有已保存的联系人，请先在联系人页新建联系人。", 14,
-                            c = colors.onSurfaceVariant,
-                            m = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
-                            lines = 3
-                        )
-                    }
-                    !pinyinReady -> {
-                        T(
-                            "正在整理联系人…", 14, c = colors.onSurfaceVariant,
-                            m = Modifier.padding(horizontal = 24.dp, vertical = 12.dp), lines = 2
-                        )
-                    }
-                    visibleModel.isEmpty -> {
-                        T(
-                            "没有匹配的联系人", 14, c = colors.onSurfaceVariant,
-                            m = Modifier.padding(horizontal = 24.dp, vertical = 12.dp), lines = 2
-                        )
-                    }
-                    else -> {
-                        Box(Modifier.weight(1f).fillMaxWidth()) {
-                            LazyColumn(
-                                state = listState,
-                                modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
-                                contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp),
-                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    RecipientPickerSearchBar(query) { query = it }
+                    when {
+                        loading -> {
+                            T(
+                                "正在读取联系人…", 14, c = colors.onSurfaceVariant,
+                                m = Modifier.padding(horizontal = 24.dp, vertical = 12.dp), lines = 2
+                            )
+                        }
+                        loadError.isNotBlank() -> {
+                            Row(
+                                Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                visibleModel.groups.forEach { group ->
-                                    item(key = "header:${group.letter}", contentType = "header") {
-                                        T(
-                                            group.letter, 13, false, colors.onSurfaceVariant,
-                                            Modifier.padding(start = 8.dp, top = 8.dp, bottom = 2.dp),
-                                            lines = 1
-                                        )
-                                    }
-                                    items(
-                                        count = group.entries.size,
-                                        key = { index -> "${group.letter}:$index:${group.entries[index].key}" },
-                                        contentType = { "entry" }
-                                    ) { index ->
-                                        val entry = group.entries[index]
-                                        val checked = entry.key in activeSelected
-                                        val selectable = enabled && !entry.added
-                                        RecipientPickerRow(
-                                            entry = entry,
-                                            checked = checked,
-                                            selectable = selectable,
-                                            onToggle = {
-                                                selected = toggleRecipientPickerSelection(
-                                                    activeSelected, entry.key, selectable
-                                                )
-                                            }
-                                        )
-                                    }
-                                }
-                                item(key = "end", contentType = "spacer") {
-                                    Spacer(Modifier.height(8.dp))
+                                T(
+                                    loadError, 14, c = ContactErrorColor,
+                                    m = Modifier.weight(1f), lines = 3
+                                )
+                                ContactLinkText("重试", enabled = !store.saving) {
+                                    if (!store.saving) store.retry()
                                 }
                             }
-                            RecipientPickerLetterIndex(
-                                model = visibleModel,
-                                listState = listState,
-                                scope = scope,
-                                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 2.dp)
+                        }
+                        people.isEmpty() -> {
+                            T(
+                                "还没有已保存的联系人，请先在联系人页新建联系人。", 14,
+                                c = colors.onSurfaceVariant,
+                                m = Modifier.padding(horizontal = 24.dp, vertical = 12.dp),
+                                lines = 3
                             )
+                        }
+                        !pinyinReady -> {
+                            T(
+                                "正在整理联系人…", 14, c = colors.onSurfaceVariant,
+                                m = Modifier.padding(horizontal = 24.dp, vertical = 12.dp), lines = 2
+                            )
+                        }
+                        visibleModel.isEmpty -> {
+                            T(
+                                "没有匹配的联系人", 14, c = colors.onSurfaceVariant,
+                                m = Modifier.padding(horizontal = 24.dp, vertical = 12.dp), lines = 2
+                            )
+                        }
+                        else -> {
+                            Box(Modifier.weight(1f).fillMaxWidth()) {
+                                LazyColumn(
+                                    state = listState,
+                                    modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+                                    contentPadding = PaddingValues(top = 8.dp, bottom = 16.dp),
+                                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                                ) {
+                                    visibleModel.groups.forEach { group ->
+                                        item(key = "header:${group.letter}", contentType = "header") {
+                                            T(
+                                                group.letter, 13, false, colors.onSurfaceVariant,
+                                                Modifier.padding(start = 8.dp, top = 8.dp, bottom = 2.dp),
+                                                lines = 1
+                                            )
+                                        }
+                                        items(
+                                            count = group.entries.size,
+                                            key = { index -> "${group.letter}:$index:${group.entries[index].key}" },
+                                            contentType = { "entry" }
+                                        ) { index ->
+                                            val entry = group.entries[index]
+                                            val checked = entry.key in activeSelected
+                                            val selectable = enabled && !entry.added
+                                            RecipientPickerRow(
+                                                entry = entry,
+                                                checked = checked,
+                                                selectable = selectable,
+                                                onToggle = {
+                                                    selected = toggleRecipientPickerSelection(
+                                                        activeSelected, entry.key, selectable
+                                                    )
+                                                }
+                                            )
+                                        }
+                                    }
+                                    item(key = "end", contentType = "spacer") {
+                                        Spacer(Modifier.height(8.dp))
+                                    }
+                                }
+                            }
                         }
                     }
                 }
+            }
+            if (showLetterIndex) {
+                RecipientPickerLetterIndex(
+                    model = visibleModel,
+                    listState = listState,
+                    scope = scope,
+                    modifier = Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(end = 2.dp)
+                )
             }
         }
     }

@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.134-picker-padding-crash-fix`（versionCode 154，正式 Release 已构建、签名并校验；APK 32,154,272 bytes，SHA-256 `47b7e2a74050e03b3981a8556bad3ea5da760bc3c17b1a97217ff3d87301f3d3`），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。本版修选择收件人页右侧字母列在真机上的闪退：`RecipientPickerLetterIndex` 的列高改为 `columnHeight = (itemHeight * count).coerceAtMost(maxHeight)`、居中偏移改为 `columnTop = ((maxHeight - columnHeight) / 2).coerceAtLeast(0.dp)`，消除 `Dp`（底层 Float）浮点舍入导致的负 `padding`（真机栈 `IllegalArgumentException: Padding must be non-negative` at `RecipientPickerUi.kt:318`）；同时加快构建：`gradle.properties` 新增 `org.gradle.caching=true`、`org.gradle.configuration-cache=true`、`org.gradle.configuration-cache.problems=warn`，`BUILD.md` 第 4 节构建命令改为复用 Gradle daemon（不再 `--no-daemon`）并 `--max-workers=4`。上一已交付稳定版为 `0.6.133-contact-picker-fixes`（versionCode 153，SHA-256 `ca3a7f9ee1b9a50c6b67fa2114c1470d8e46c78b0982237c3234c6ac883d3629`），其验证记录见文末 v0.6.133 章节。
+- 当前源码版本：`0.6.135-letter-index-fixed`（versionCode 155，正式 Release 已构建、签名并校验；APK 32,154,272 bytes，SHA-256 `f433d9ba71d97e31f96c17c881338f5aa01c3d029acc80397cb27c8d6f82f78b`），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。本版修选择收件人页右侧字母列随输入法上下移动：字母列原来画在 `imePadding()` 的列表分支里（`BoxWithConstraints` 按列表区 `maxHeight` 垂直居中），键盘还开着时列表区被压到约 510dp、字母列贴顶（每项约 18.9dp），键盘收起后列表区约 743dp、字母列下移约 100dp；现改为外层 `Box` 只放背景、内层内容 `Box` 保留 `safeDrawingPadding().imePadding()`，字母列作为外层 overlay 以 `align(Alignment.CenterEnd).safeDrawingPadding().padding(end = 2.dp)` 固定在安全区垂直居中，并用 `showLetterIndex = !loading && loadError.isBlank() && people.isNotEmpty() && pinyinReady && !visibleModel.isEmpty` 与列表分支同条件门控（列表不显示时字母列也不显示）。上一已交付稳定版为 `0.6.134-picker-padding-crash-fix`（versionCode 154，SHA-256 `47b7e2a74050e03b3981a8556bad3ea5da760bc3c17b1a97217ff3d87301f3d3`），其验证记录见文末 v0.6.134 章节。
 - 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.85 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：v0.6.134 正式 Release，`output/ref154-build/Shixin-0.6.134-release.apk`、`output/Shixin-release.apk`、`/var/minis/shared/Shixin/Shixin-release.apk` 与 `/var/minis/attachments/Shixin-0.6.134-release.apk` 四份一致（32,154,272 bytes，SHA-256 `47b7e2a74050e03b3981a8556bad3ea5da760bc3c17b1a97217ff3d87301f3d3`）；本沙箱无 `/storage/emulated/0`，未同步 Download。上一交付为 v0.6.133（SHA-256 `ca3a7f9ee1b9a50c6b67fa2114c1470d8e46c78b0982237c3234c6ac883d3629`），旧包备份为 `/var/minis/shared/Shixin/Shixin-0.6.133-release.apk`。本地提交信息 `拾信 v0.6.134：修选择收件人字母列负 padding 闪退 + 构建提速（daemon/4 workers/缓存）`（上一提交 `a856795`（v0.6.133），本版提交哈希以 `git log -1` 为准），最新 bundle 为 `/var/minis/shared/Shixin/shixin-v0.6.134.bundle`。未安装、未打 tag、未推送 GitHub、未上传 Release。
+- 当前交付 APK：v0.6.135 正式 Release，`output/ref155-build/Shixin-0.6.135-release.apk`、`output/Shixin-release.apk`、`/var/minis/shared/Shixin/Shixin-release.apk` 与 `/var/minis/attachments/Shixin-0.6.135-release.apk` 四份一致（32,154,272 bytes，SHA-256 `f433d9ba71d97e31f96c17c881338f5aa01c3d029acc80397cb27c8d6f82f78b`）；本沙箱无 `/storage/emulated/0`，未同步 Download。上一交付为 v0.6.134（SHA-256 `47b7e2a74050e03b3981a8556bad3ea5da760bc3c17b1a97217ff3d87301f3d3`），旧包备份为 `/var/minis/shared/Shixin/Shixin-0.6.134-release.apk`。本地提交信息 `拾信 v0.6.135：选择收件人页字母列固定到安全区（不再随输入法上下移动）`（上一提交 `48b053d`（v0.6.134），本版提交哈希以 `git log -1` 为准），最新 bundle 为 `/var/minis/shared/Shixin/shixin-v0.6.135.bundle`。未安装、未打 tag、未推送 GitHub、未上传 Release。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -1323,4 +1323,60 @@ git push origin main
     - 未全面审计其它 `BoxWithConstraints`／自定义布局里是否也存在浮点舍入导致的负 `padding` 或负 `offset`，本版只修真机栈指向的这一处；
     - 上一版遗留的真机项（联系人页首帧闪烁是否消除、最近联系人折叠跨进程保持、顶部「添加（N）」按钮观感与热区、草稿弹窗三按钮白底观感等）本版未重测。
   - 构建耗时受缓存状态影响：本次 configuration cache 只是首次存入（未命中），daemon 复用的是先前 `gradle help` 启动的进程；后续同参数构建若命中配置缓存与 build cache 可能更快，而 daemon 被回收（空闲超时或进程重启）后的首次构建会变慢。因此 `1m 40s` 只能作为「首次启用缓存配置 + 复用已有 daemon」的实测值，不代表稳定耗时。
+  - 未访问真实邮箱；离线逻辑回归、Release 构建（含 `lintVitalRelease`）与签名／对齐／完整性校验通过不代表真机视觉与交互结果；本版不声称所有历史问题均已解决。
+
+## v0.6.135 选择收件人页字母列固定到安全区（正式稳定版）
+
+- 版本：`app/build.gradle.kts` 的 versionCode 154 → 155，versionName `0.6.134-picker-padding-crash-fix` → `0.6.135-letter-index-fixed`；正式稳定版。修复、回归断言、版本号、构建、签名、校验与文档同步均由本发布阶段一次完成，无编译修复（`compileReleaseKotlin` 一次通过）。
+- 提交：`拾信 v0.6.135：选择收件人页字母列固定到安全区（不再随输入法上下移动）`（上一提交 `48b053d`（v0.6.134），本版提交哈希以 `git log -1` 为准）；本地 bundle `/var/minis/shared/Shixin/shixin-v0.6.135.bundle`。未推送 GitHub、未打 tag、未发 Release、未上传 APK。
+- 上一已交付稳定版：`0.6.134-picker-padding-crash-fix`（versionCode 154，32,154,272 bytes，SHA-256 `47b7e2a74050e03b3981a8556bad3ea5da760bc3c17b1a97217ff3d87301f3d3`），旧包已核对原 SHA-256 后备份为 `/var/minis/shared/Shixin/Shixin-0.6.134-release.apk`；本版不覆盖其历史记录。
+- 用户需求（原话）：「进入通讯录时，字母筛选栏会从上移到下，不是固定的吗？」并附两张截图：进入选择收件人页时输入法还开着，字母列贴在列表顶部、每项被压到约 19dp；键盘收起后列表区变高，字母列又垂直居中下移约 100dp。
+- 根因：
+  - `RecipientPickerUi.kt` 的 `RecipientContactPickerDialog` 根 `Box(Modifier.fillMaxSize().background(...).safeDrawingPadding().imePadding())` 里包着 `Column`，列表分支 `else -> { Box(Modifier.weight(1f).fillMaxWidth()) { LazyColumn(...); RecipientPickerLetterIndex(..., modifier = Modifier.align(Alignment.CenterEnd).padding(end = 2.dp)) } }`。
+  - `RecipientPickerLetterIndex` 用 `BoxWithConstraints(modifier.fillMaxHeight().width(24.dp))`，`itemHeight = (maxHeight / count).coerceAtMost(20.dp)`、`columnHeight = (itemHeight * count).coerceAtMost(maxHeight)`、`columnTop = ((maxHeight - columnHeight) / 2).coerceAtLeast(0.dp)`，即字母列在**列表区**内垂直居中。
+  - 从写信页点通讯录图标时输入法还开着：`imePadding()` 把列表区压矮（约 510dp）→ itemHeight≈18.9dp、columnTop=0、字母列贴顶；输入法收起后列表区变高（约 743dp）→ itemHeight=20dp、columnTop≈100dp → 字母列下移。这就是用户看到的「从上移到下」。
+- 改动文件与实现要点：
+  - `app/src/main/kotlin/app/shixin/mail/RecipientPickerUi.kt`（本次唯一的逻辑改动）：
+    - 根布局改为 `Box(Modifier.fillMaxSize().background(colors.background)) { Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) { Column(Modifier.fillMaxSize()) { …标题行、搜索栏、when{…}… } }; if (showLetterIndex) { RecipientPickerLetterIndex(…) } }`：外层 `Box` 只放背景（不套 `imePadding`），内层内容 `Box` 保留 `safeDrawingPadding().imePadding()`；`Column` 及其内部（标题行、搜索栏、`when` 各分支、`LazyColumn`）整体多缩进一层（纯空白改动，逻辑未变）。
+    - 列表分支 `else -> { Box(Modifier.weight(1f).fillMaxWidth()) { LazyColumn(...) } }` 内删除原来的 `RecipientPickerLetterIndex(...)` 调用，只留 `LazyColumn`。
+    - 字母列作为外层 `Box` 的最后一个子节点（绘制在上层、可点击）：`modifier = Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(end = 2.dp)`，因此 `BoxWithConstraints` 拿到的 `maxHeight` 是安全区高度（不含 IME），屏幕不变则位置固定。
+    - 新增门控 `val showLetterIndex = !loading && loadError.isBlank() && people.isNotEmpty() && pinyinReady && !visibleModel.isEmpty`，与 `when` 进入 `else`（列表显示）分支的条件等价（`when` 各分支依次是 `loading`、`loadError.isNotBlank()`、`people.isEmpty()`、`!pinyinReady`、`visibleModel.isEmpty`、`else`），列表不显示时字母列也不显示；上方加两行注释说明 overlay 只吃安全区。
+    - `RecipientPickerLetterIndex` 内部逻辑一字未改：仍 `BoxWithConstraints(modifier.fillMaxHeight().width(24.dp))`，`itemHeight`／`columnHeight`／`columnTop` 计算与 v0.6.134 的 `coerceAtMost(maxHeight)`／`coerceAtLeast(0.dp)` clamp 保留，手势、气泡、语义（`跳转到 $letter`）、`recipientPickerLetterAnchor`、`scrollToItem` 均未动；`RecipientPickerRow`、搜索栏、顶部按钮与 `Outbox.kt` 均未改。
+  - `app/src/check/ContactPolishCheck.sh`：保留全部现有 picker 断言（`RecipientPickerLetterIndex( model = visibleModel`、`BoxWithConstraints(`、`coerceAtMost(20.dp)`、`columnHeight`／`columnTop` clamp、`pointerInput(Unit)`、手势与气泡等），均未因结构变化失配；新增：
+    - require `Box(Modifier.fillMaxSize().background(colors.background)) { Box(Modifier.fillMaxSize().safeDrawingPadding().imePadding()) {` 外层／内层结构；
+    - require `val showLetterIndex = !loading && loadError.isBlank() && people.isNotEmpty() && pinyinReady && !visibleModel.isEmpty`；
+    - require `if (showLetterIndex) { RecipientPickerLetterIndex(`；
+    - require 字母列调用带 `Modifier.align(Alignment.CenterEnd).safeDrawingPadding().padding(end = 2.dp)`；
+    - forbid 旧的 `Modifier.align(Alignment.CenterEnd).padding(end = 2.dp)`（无 `safeDrawingPadding()`）写法，并用 `block_after_marker` 取出 `else ->` 列表分支块后 forbid 其中出现 `RecipientPickerLetterIndex`。
+    - 收尾摘要追加 `letter index pinned to the safe area outside imePadding; `。
+    - 回退验证（`/tmp` 副本，验证后已删除）：A 用 v0.6.134 原文件（字母列放回内层列表 Box）→ FAIL（缺外层结构断言）；B 去掉字母列 modifier 的 `safeDrawingPadding()` → FAIL（缺「pinned to the safe area」）；C 去掉 `showLetterIndex` 门控（改 `if (true)`）→ FAIL（缺门控断言）；D 保留门控但把调用移回列表分支 → FAIL（`else` 分支 forbid 命中）。四项均按预期失败，工作区 `bash app/src/check/ContactPolishCheck.sh` exit 0。
+  - `app/build.gradle.kts`、`README.md`、`HANDOFF.md`：版本递增与文档同步（`README.md` 第 5 行当前基线、第 9 行功能版本说明、选择收件人条目追加 v0.6.135 说明；`HANDOFF.md` 顶部「当前状态」的当前源码版本与当前交付 APK 两条与本章节）。`AGENTS.md`、`MEMORY.md`、`BUILD.md` 未改。
+- 验证命令与退出码（证据位于 `output/ref155-build/`）：
+  - `bash app/src/check/ContactPolishCheck.sh`：exit 0（摘要含 `… non-negative letter column padding; letter index pinned to the safe area outside imePadding; …`）。
+  - `bash check-mail.sh`（`. /opt/shixin-env.sh` 后运行；按用户提速约定只在构建前跑这一次，提交后不再重跑）：exit 0（`check-mail.log`、`check-mail.exit`）。
+  - `.tools/gradle-9.6.0/bin/gradle --offline --max-workers=4 -PshixinDeviceApk=true :app:assembleRelease`：exit 0（`assembleRelease.log`、`assembleRelease.exit`），`BUILD SUCCESSFUL in 2m 54s`，`47 actionable tasks: 17 executed, 30 up-to-date`；日志含 `> Task :app:lintVitalRelease`（另有 `lintVitalAnalyzeRelease`／`lintVitalReportRelease`），未使用 `--no-daemon`，未设 `SHIXIN_OFFLINE_DEVICE=1`。
+  - daemon 与配置缓存：日志首行 `Starting a Gradle Daemon, 1 incompatible and 1 stopped Daemons could not be reused`（本次重新起了一个 daemon）；`Calculating task graph as configuration cache cannot be reused because file 'app/build.gradle.kts' has changed.` → **配置缓存未命中**（`build.gradle.kts` 改了版本号），结束时 `Configuration cache entry stored.`，下次同参数构建才会复用。
+  - 编译警告：仅 1 条 `w: RecipientPickerUi.kt:463:13` `BasicTextField(value: String, …)` 重载废弃（v0.6.133 起已记录，本版不改）；本次 `compileReleaseKotlin` 重编了整个 `RecipientPickerUi.kt`（缩进变化），无编译错误，未做编译修复。
+  - `git diff --check`：exit 0。
+- 签名、完整性与对齐校验：
+  - 按 `BUILD.md` 第 5 节用 `.tools/sdk/build-tools/37.0.0/lib/apksigner.jar sign`（`--ks .signing/shixin-release.jks`、`--ks-key-alias shixin-release`、`--ks-pass file:.signing/apksigner-passwords.txt`、`--key-pass file:.signing/apksigner-passwords.txt`、`--v4-signing-enabled false`，未读取／打印任何密钥或密码内容）签名至 `output/ref155-build/Shixin-0.6.135-release.apk`，exit 0（`apksigner-sign.exit`；`apksigner-sign.log` 447 bytes，仅 JVM 的 restricted-method 警告，无任何密码内容）。
+  - `apksigner verify --verbose --print-certs`：exit 0（`apksigner-verify.txt`，汇总进 `output/release-155-verify.txt`）：`Verifies`、`Number of signers: 1`，`Verified using v3 scheme (APK Signature Scheme v3): true`，v1／v2／v3.1／v3.2／v4 均 false，`SourceStamp` false；证书 DN `CN=Shixin Release, O=Shixin, C=CN`，RSA 3072，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`、SHA-1 `6c7d49fb305df31c01dcd01655ae97aef9e8e549`（与规范 `6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49` 一致）。
+  - QEMU `zipalign -c -P 16 4`：exit 0（`zipalign.exit`，`zipalign.log` 为空）；`unzip -tq`：exit 0（`unzip-test.log`：`No errors detected in compressed data of output/ref155-build/Shixin-0.6.135-release.apk.`）；`unzip -Z1 | grep -Fx 'lib/arm64-v8a/libshixin.so'`：exit 0，输出 `lib/arm64-v8a/libshixin.so`（`libshixin-entry.txt`；`unzip -p` 该库 2360 bytes）。
+  - `./aapt2 dump badging`：exit 0（`badging.txt`，同步为 `output/release-badging.txt`）：`package: name='app.shixin.mail' versionCode='155' versionName='0.6.135-letter-index-fixed' platformBuildVersionName='17' platformBuildVersionCode='37' compileSdkVersion='37' compileSdkVersionCodename='17'`，`minSdkVersion:'31'`，`targetSdkVersion:'37'`，`grep -c application-debuggable` = 0。
+  - dex 抽查（`unzip -p <apk> 'classes*.dex' | grep -a -c 'RecipientPickerLetterIndex'`，`dex-spot-check.txt`）：7（> 0，确认新代码进包）。
+  - APK 大小与 SHA-256：32,154,272 bytes，SHA-256 `f433d9ba71d97e31f96c17c881338f5aa01c3d029acc80397cb27c8d6f82f78b`；`output/release-SHA256SUMS` 记录 `output/Shixin-release.apk`，`sha256sum -c` 输出 `output/Shixin-release.apk: OK`（exit 0）。
+- 交付路径：同步前先核对 `/var/minis/shared/Shixin/Shixin-release.apk` 的 SHA-256 确为 `47b7e2a74050e03b3981a8556bad3ea5da760bc3c17b1a97217ff3d87301f3d3`（v0.6.134）并备份为 `/var/minis/shared/Shixin/Shixin-0.6.134-release.apk`；随后以下四份经 `cmp`（exit 0）与四端 `sha256sum` 逐对复核完全一致（32,154,272 bytes，SHA-256 `f433d9ba71d97e31f96c17c881338f5aa01c3d029acc80397cb27c8d6f82f78b`）：
+  - `output/ref155-build/Shixin-0.6.135-release.apk`（构建签名源包）
+  - `output/Shixin-release.apk`（`output/release-SHA256SUMS` 已更新且 `sha256sum -c` 通过；`output/release-badging.txt`、`output/release-155-verify.txt` 已同步，两者与 `output/release-SHA256SUMS` 另复制到 `/var/minis/shared/Shixin/` 与 `/var/minis/attachments/`）
+  - `/var/minis/shared/Shixin/Shixin-release.apk`（v0.6.134 旧包备份为 `/var/minis/shared/Shixin/Shixin-0.6.134-release.apk`）
+  - `/var/minis/attachments/Shixin-0.6.135-release.apk`
+  - 本沙箱无 `/storage/emulated/0`，未同步手机 Download；未安装 APK、未打 tag、未推送 GitHub、未上传 GitHub Release。
+- 限制／未验证：
+  - 本沙箱没有 Android 运行时（无 ART／`app_process` 运行环境），未执行 ART 冒烟测试（`BUILD.md` 第 7 节固定 10 项 Smoke 均未运行）；离线桌面 JVM 回归不编译 Compose UI，也不验证 Android 运行时布局行为。
+  - 未在真机或模拟器验证，以下均待真机确认：
+    - 字母列是否真的不再移动：根因来自源码推断（`imePadding()` 压矮列表区 + `BoxWithConstraints` 按列表区 `maxHeight` 居中），没有真机录屏或帧数据；装后请进入选择收件人页（键盘开着→收起键盘）观察字母列是否保持不动；
+    - 字母列现在覆盖在整屏安全区右侧、与列表内容重叠：它宽 24dp、`align(CenterEnd)`，会压在列表右侧行尾的 Checkbox 上方（旧的列表区内版本同样贴最右），是否遮挡多选框或抢点击未真机确认；
+    - 小屏／横屏下 27 项 × 20dp = 540dp 的字母列可能超出安全区高度，此时按 `coerceAtMost(maxHeight)` 压缩每项高度（与 v0.6.134 行为一致），最小可读高度与气泡位置未真机确认；
+    - 键盘弹出时字母列仍固定在安全区居中（不再跟随列表变矮），而列表区可能很矮，字母列会延伸到列表可见范围之外——这是本版有意的行为，是否符合用户预期未确认；
+    - 上一版遗留的真机项（闪退是否消除、`crash-last.txt` 停留旧记录、顶部「添加（N）」按钮观感与热区、联系人页首帧闪烁、最近联系人折叠跨进程保持等）本版未重测。
   - 未访问真实邮箱；离线逻辑回归、Release 构建（含 `lintVitalRelease`）与签名／对齐／完整性校验通过不代表真机视觉与交互结果；本版不声称所有历史问题均已解决。

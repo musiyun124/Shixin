@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 154
-  versionName = "0.6.134-picker-padding-crash-fix"
+  versionCode = 155
+  versionName = "0.6.135-letter-index-fixed"
  }
  buildFeatures { compose = true }
  packaging {

@@ -1290,6 +1290,52 @@ require("RecipientPickerUi", picker_text, r"coerceAtMost\s*\(\s*20\s*\.\s*dp\s*\
 require("RecipientPickerUi", picker_text, r"val\s+columnHeight\s*=\s*\(?\s*itemHeight\s*\*\s*count\s*\)?\s*\.\s*coerceAtMost\s*\(\s*maxHeight\s*\)", "letter column height clamped to maxHeight")
 require("RecipientPickerUi", picker_text, r"val\s+columnTop\s*=\s*\(\(\s*maxHeight\s*-\s*columnHeight\s*\)\s*/\s*2\s*\)\s*\.\s*coerceAtLeast\s*\(\s*0\s*\.\s*dp\s*\)", "non-negative letter column padding")
 require("RecipientPickerUi", picker_text, r"pointerInput\s*\(\s*Unit\s*\)", "letter column pointer input")
+# 3c-2a-4. The letter column is an overlay of the dialog's outer Box, pinned to the safe
+# area instead of the IME-padded list viewport. When it lived inside the imePadding list
+# branch it centred on that viewport's maxHeight, so the open keyboard (~510dp list)
+# pushed every letter to the top and closing the keyboard (~743dp) slid the column down
+# by ~100dp. The outer Box carries only the background; only the inner content Box keeps
+# safeDrawingPadding().imePadding(), and the column is gated exactly like the list branch.
+require(
+    "RecipientPickerUi",
+    picker_text,
+    r"Box\s*\(\s*Modifier\s*\.\s*fillMaxSize\s*\(\s*\)\s*\.\s*background\s*\(\s*colors\s*\.\s*background\s*\)\s*\)\s*\{\s*Box\s*\(\s*Modifier\s*\.\s*fillMaxSize\s*\(\s*\)\s*\.\s*safeDrawingPadding\s*\(\s*\)\s*\.\s*imePadding\s*\(\s*\)\s*\)\s*\{",
+    "outer background Box wrapping the inner safeDrawing+imePadding content Box",
+)
+require(
+    "RecipientPickerUi",
+    picker_text,
+    r"val\s+showLetterIndex\s*=\s*!\s*loading\s*&&\s*loadError\s*\.\s*isBlank\s*\(\s*\)\s*&&\s*people\s*\.\s*isNotEmpty\s*\(\s*\)\s*&&\s*pinyinReady\s*&&\s*!\s*visibleModel\s*\.\s*isEmpty",
+    "letter column gated exactly like the list branch",
+)
+require(
+    "RecipientPickerUi",
+    picker_text,
+    r"if\s*\(\s*showLetterIndex\s*\)\s*\{\s*RecipientPickerLetterIndex\s*\(",
+    "letter column drawn as the outer overlay",
+)
+require(
+    "RecipientPickerUi",
+    picker_text,
+    r"RecipientPickerLetterIndex\s*\([^)]*modifier\s*=\s*Modifier\s*\.\s*align\s*\(\s*Alignment\s*\.\s*CenterEnd\s*\)\s*\.\s*safeDrawingPadding\s*\(\s*\)\s*\.\s*padding\s*\(\s*end\s*=\s*2\s*\.\s*dp\s*\)",
+    "letter column pinned to the safe area instead of the IME-padded list",
+)
+forbid(
+    "RecipientPickerUi",
+    picker_text,
+    r"RecipientPickerLetterIndex\s*\([^)]*modifier\s*=\s*Modifier\s*\.\s*align\s*\(\s*Alignment\s*\.\s*CenterEnd\s*\)\s*\.\s*padding\s*\(\s*end\s*=\s*2\s*\.\s*dp\s*\)",
+    "letter column pinned to the IME-padded list viewport (old align(CenterEnd).padding(end = 2.dp) call)",
+)
+picker_list_branch, _ = block_after_marker(
+    "RecipientPickerUi", picker_text, picker_text,
+    r"else\s*->", "picker list branch",
+)
+forbid(
+    "RecipientPickerUi list branch",
+    norm(picker_list_branch),
+    r"RecipientPickerLetterIndex",
+    "letter column rendered inside the IME-padded list branch",
+)
 require("RecipientPickerUi", picker_text, r"awaitEachGesture\s*\{", "press-and-drag gesture loop")
 require("RecipientPickerUi", picker_text, r"awaitFirstDown\s*\(\s*requireUnconsumed\s*=\s*false\s*\)", "press reacts immediately")
 require("RecipientPickerUi", picker_text, r"awaitPointerEvent\s*\(\s*\)", "drag keeps tracking the finger")
@@ -1507,6 +1553,7 @@ print(
     "addresses are deduped so LazyColumn keys cannot collide, plus the empty-flow capacity guard; "
     "full A-Z+# letter index with drag scrubbing and floating letter bubble; "
     "non-negative letter column padding; "
+    "letter index pinned to the safe area outside imePadding; "
     "save draft dialog buttons share one white surface with red discard label; "
     "borderless 44dp add-mailbox input, both mail LazyColumns overscrollEffect=null with older-pull/refresh, "
     "domain notice rules and crash-guard fallbacks OK; "
