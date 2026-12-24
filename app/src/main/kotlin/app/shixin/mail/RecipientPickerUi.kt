@@ -3,23 +3,32 @@ package app.shixin.mail
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -27,18 +36,33 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.itos.coui.checkbox.Checkbox
+import com.itos.coui.icon.Icon
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -138,14 +162,7 @@ internal fun RecipientContactPickerDialog(
                         Modifier.weight(1f).padding(start = 4.dp), lines = 1
                     )
                 }
-                MailForm {
-                    Field(
-                        "搜索姓名 / 邮箱 / 公司 / 备注 / 拼音",
-                        query,
-                        enabled = true,
-                        limit = 100
-                    ) { query = it }
-                }
+                RecipientPickerSearchBar(query) { query = it }
                 when {
                     loading -> {
                         T(
@@ -227,30 +244,12 @@ internal fun RecipientContactPickerDialog(
                                     Spacer(Modifier.height(8.dp))
                                 }
                             }
-                            if (visibleModel.anchors.size >= 2) {
-                                Column(
-                                    Modifier.align(Alignment.CenterEnd)
-                                        .padding(end = 3.dp, top = 16.dp, bottom = 16.dp)
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .background(colors.card.copy(alpha = .94f))
-                                        .padding(vertical = 2.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    visibleModel.anchors.forEach { (letter, index) ->
-                                        Box(
-                                            Modifier.size(width = 18.dp, height = 20.dp)
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .semantics { contentDescription = "跳转到 $letter" }
-                                                .clickable(role = Role.Button) {
-                                                    scope.launch { listState.scrollToItem(index) }
-                                                },
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            T(letter, 10, true, colors.accentOnSurface, lines = 1)
-                                        }
-                                    }
-                                }
-                            }
+                            RecipientPickerLetterIndex(
+                                model = visibleModel,
+                                listState = listState,
+                                scope = scope,
+                                modifier = Modifier.align(Alignment.CenterEnd).padding(end = 2.dp)
+                            )
                         }
                     }
                 }
@@ -265,6 +264,104 @@ internal fun RecipientContactPickerDialog(
                         if (enabled && chosen.isNotEmpty()) onConfirm(chosen)
                     }
                 }
+            }
+        }
+    }
+}
+
+// Right-edge A-Z (+ #) scrubber for the picker. Every letter is always rendered no
+// matter how many contacts exist or what the search filter leaves; pressing or dragging
+// maps the finger's y offset onto a letter, scrolls the list to that group when the
+// model has one, and mirrors the letter in a magnified round bubble left of the column.
+@Composable
+private fun RecipientPickerLetterIndex(
+    model: RecipientPickerModel,
+    listState: LazyListState,
+    scope: CoroutineScope,
+    modifier: Modifier = Modifier
+) {
+    val latestModel = rememberUpdatedState(model)
+    var activeLetter by remember { mutableStateOf<String?>(null) }
+    var columnHeightPx by remember { mutableIntStateOf(0) }
+    val scrollJob = remember { mutableStateOf<Job?>(null) }
+    val letterAt: (Float) -> String = { y ->
+        val count = recipientPickerIndexLetters.size
+        val slot = if (columnHeightPx > 0) columnHeightPx / count.toFloat() else 1f
+        val index = (y / slot).toInt().coerceIn(0, count - 1)
+        recipientPickerIndexLetters[index]
+    }
+    val pick: (String) -> Unit = { letter ->
+        if (activeLetter != letter) {
+            activeLetter = letter
+            val anchor = recipientPickerLetterAnchor(letter, latestModel.value)
+            if (anchor != null) {
+                scrollJob.value?.cancel()
+                scrollJob.value = scope.launch { listState.scrollToItem(anchor) }
+            }
+        }
+    }
+    BoxWithConstraints(modifier.fillMaxHeight().width(24.dp)) {
+        val count = recipientPickerIndexLetters.size
+        val itemHeight = (maxHeight / count).coerceAtMost(20.dp)
+        val columnHeight = itemHeight * count
+        val columnTop = (maxHeight - columnHeight) / 2
+        Column(
+            Modifier.align(Alignment.TopCenter)
+                .padding(top = columnTop)
+                .fillMaxWidth()
+                .height(columnHeight)
+                .onSizeChanged { columnHeightPx = it.height }
+                .pointerInput(Unit) {
+                    try {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            pick(letterAt(down.position.y))
+                            down.consume()
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                if (!change.pressed) break
+                                pick(letterAt(change.position.y))
+                                change.consume()
+                            }
+                            activeLetter = null
+                        }
+                    } finally {
+                        activeLetter = null
+                    }
+                },
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            recipientPickerIndexLetters.forEach { letter ->
+                val selected = activeLetter == letter
+                Box(
+                    Modifier.fillMaxWidth().weight(1f)
+                        .semantics { contentDescription = "跳转到 $letter" },
+                    contentAlignment = Alignment.Center
+                ) {
+                    T(
+                        letter, 11, selected,
+                        if (selected) colors.accentOnSurface else colors.onSurfaceVariant,
+                        lines = 1
+                    )
+                }
+            }
+        }
+        val current = activeLetter
+        if (current != null) {
+            val position = recipientPickerIndexLetters.indexOf(current).coerceAtLeast(0)
+            val bubbleTop = (columnTop + itemHeight * (position + .5f) - 32.dp)
+                .coerceIn(0.dp, (maxHeight - 64.dp).coerceAtLeast(0.dp))
+            Box(
+                Modifier.align(Alignment.TopStart)
+                    .offset(x = (-70).dp, y = bubbleTop)
+                    .size(64.dp)
+                    .shadow(6.dp, CircleShape)
+                    .clip(CircleShape)
+                    .background(colors.card),
+                contentAlignment = Alignment.Center
+            ) {
+                T(current, 30, true, colors.onSurface, lines = 1)
             }
         }
     }
@@ -286,7 +383,6 @@ private fun RecipientPickerRow(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Checkbox(checked = checked, enabled = selectable)
         ContactAvatar(entry.name, entry.address, sizeDp = 36)
         Column(Modifier.weight(1f)) {
             Row(
@@ -299,8 +395,6 @@ private fun RecipientPickerRow(
                     colors.onSurface.copy(alpha = alpha),
                     m = Modifier.weight(1f), lines = 1
                 )
-                if (entry.primary) T("默认", 11, c = colors.accentOnSurface, lines = 1)
-                if (entry.notification) T("通知", 11, c = colors.onSurfaceVariant, lines = 1)
                 if (entry.added) T("已添加", 11, c = colors.onSurfaceVariant, lines = 1)
             }
             T(
@@ -308,6 +402,78 @@ private fun RecipientPickerRow(
                 c = colors.onSurfaceVariant.copy(alpha = alpha),
                 m = Modifier.padding(top = 2.dp), lines = 1
             )
+        }
+        Checkbox(checked = checked, enabled = selectable)
+    }
+}
+
+// Monochrome magnifier glyph (24 viewport, round 1.8 stroke) for the compact picker search field.
+private val recipientSearchIcon: ImageVector by lazy {
+    ImageVector.Builder("RecipientSearch", 24.dp, 24.dp, 24f, 24f)
+        .addPath(
+            pathData = PathParser().parsePathString(
+                "M10.5 4A6.5 6.5 0 1 0 10.5 17A6.5 6.5 0 1 0 10.5 4Z M15.5 15.5L20 20"
+            ).toNodes(),
+            stroke = SolidColor(Color.Black),
+            strokeLineWidth = 1.8f,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round
+        )
+        .build()
+}
+
+// One compact rounded field: magnifier on the left, borderless input in the middle and a
+// round clear button on the right once something has been typed. State stays hoisted.
+@Composable
+private fun RecipientPickerSearchBar(
+    query: String,
+    onQueryChange: (String) -> Unit
+) {
+    Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 42.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.onSurfaceVariant.copy(alpha = .10f))
+                .padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(
+                modifier = Modifier.size(18.dp),
+                imageVector = recipientSearchIcon,
+                contentDescription = null,
+                tint = colors.onSurfaceVariant
+            )
+            BasicTextField(
+                value = query,
+                onValueChange = { typed -> if (typed.length <= 100) onQueryChange(typed) },
+                singleLine = true,
+                textStyle = TextStyle(fontSize = 15.sp, color = colors.onSurface),
+                cursorBrush = SolidColor(colors.accent),
+                modifier = Modifier.weight(1f).semantics { contentDescription = "搜索联系人" },
+                decorationBox = { inner ->
+                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                        if (query.isEmpty()) {
+                            T(
+                                "搜索姓名 / 邮箱 / 公司 / 备注 / 拼音", 14,
+                                c = colors.onSurfaceVariant, lines = 1
+                            )
+                        }
+                        inner()
+                    }
+                }
+            )
+            if (query.isNotEmpty()) {
+                Box(
+                    Modifier.size(24.dp).clip(CircleShape)
+                        .background(colors.onSurfaceVariant.copy(alpha = .22f))
+                        .semantics { contentDescription = "清空搜索" }
+                        .clickable(role = Role.Button) { onQueryChange("") },
+                    contentAlignment = Alignment.Center
+                ) {
+                    T("×", 14, true, colors.onSurfaceVariant, lines = 1)
+                }
+            }
         }
     }
 }

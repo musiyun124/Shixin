@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 151
-  versionName = "0.6.131-recipient-inline-chips"
+  versionCode = 152
+  versionName = "0.6.132-picker-redesign"
  }
  buildFeatures { compose = true }
  packaging {

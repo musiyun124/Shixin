@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
@@ -116,8 +117,12 @@ internal fun RecipientEditor(
             }
             .focusRequester(focusRequester),
         trailing = {
-            // Always reserve the trailing slot so focusing never shifts the text.
-            Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+            // Always reserve the trailing slot so focusing never shifts the text. The
+            // 44dp slot keeps its place in the row, but the touch target slides 9dp into
+            // the row's 16dp end padding: ContactIconButton centres the 26dp glyph with
+            // 9dp of slack, so the glyph's right edge lands on the underline's 16dp
+            // inset instead of floating 25dp away from the card edge.
+            Box(Modifier.size(44.dp).offset(x = 9.dp), contentAlignment = Alignment.Center) {
                 if (enabled && focused) {
                     ContactIconButton(
                         icon = ContactAddressBookIcon,

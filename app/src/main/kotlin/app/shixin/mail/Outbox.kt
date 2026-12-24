@@ -342,6 +342,13 @@ internal fun buildRecipientPickerModel(
     return RecipientPickerModel(groups, anchors, totalContacts, totalEntries)
 }
 
+// Full A–Z (+ #) index for the recipient picker: the column always shows every
+// letter regardless of how many contacts exist; letters without a group are no-ops.
+internal val recipientPickerIndexLetters: List<String> = ('A'..'Z').map { it.toString() } + "#"
+
+internal fun recipientPickerLetterAnchor(letter: String, model: RecipientPickerModel): Int? =
+    model.anchors.firstOrNull { it.first == letter }?.second
+
 internal fun toggleRecipientPickerSelection(
     selected: Set<String>,
     key: String,

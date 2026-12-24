@@ -32,7 +32,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
-import com.itos.coui.button.CouiButtonDefaults
 import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.dialog.Dialog
@@ -254,17 +253,14 @@ private fun SaveDraftDialog(
     onSave: () -> Unit
 ) {
     val dark = CouiTheme.isDark
-    val danger = CouiButtonDefaults.secondaryColors(dark).copy(content = ContactErrorColor)
     Dialog(
         onDismissRequest = onDismiss,
         title = "要保存草稿吗？",
         dark = dark,
         material = CouiDialogDefaults.material(dark),
-        actionRows = listOf(
-            listOf(CouiDialogAction(text = "不保存", onClick = onDiscard, colors = danger)),
-            listOf(CouiDialogAction(text = "保存", onClick = onSave)),
-            listOf(CouiDialogAction(text = "取消", onClick = onDismiss))
-        )
+        neutralAction = CouiDialogAction(text = "不保存", onClick = onDiscard),
+        confirmAction = CouiDialogAction(text = "保存", onClick = onSave),
+        dismissAction = CouiDialogAction(text = "取消", onClick = onDismiss)
     )
 }
 

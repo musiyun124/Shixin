@@ -89,16 +89,19 @@ internal val ContactCopyIcon: ImageVector by lazy {
         .build()
 }
 
+// Tall booklet silhouette for the compose-page address book: a vertical rounded cover
+// (13.2 wide x 18.8 tall), three binding rings on the spine and a person bust centred
+// inside. The glyph box is 15.0 x 18.8 (ratio 0.80) so it reads as a booklet instead of
+// the old wide 17.4 x 16.0 shape that looked flattened next to the recipient text.
 internal val ContactAddressBookIcon: ImageVector by lazy {
     ImageVector.Builder("ContactAddressBook", 24.dp, 24.dp, 24f, 24f)
         .addPath(
             pathData = PathParser().parsePathString(
-                "M6.5 4H17.5Q20 4 20 6.5V17.5Q20 20 17.5 20H6.5Q4 20 4 17.5V6.5Q4 4 6.5 4Z " +
-                    "M7.5 4V20 " +
-                    "M4 8.5H2.6M4 12H2.6M4 15.5H2.6 " +
-                    "M13.5 10.2C14.5 10.2 15.3 11 15.3 12C15.3 13 14.5 13.8 13.5 13.8" +
-                    "C12.5 13.8 11.7 13 11.7 12C11.7 11 12.5 10.2 13.5 10.2Z " +
-                    "M9.8 17.2C10.1 15.5 11.6 14.6 13.5 14.6C15.4 14.6 16.9 15.5 17.2 17.2"
+                "M8 2.6H16Q18.6 2.6 18.6 5.2V18.8Q18.6 21.4 16 21.4H8Q5.4 21.4 5.4 18.8V5.2Q5.4 2.6 8 2.6Z " +
+                    "M3.6 7.4H5.4M3.6 12H5.4M3.6 16.6H5.4 " +
+                    "M12 8.4C13.22 8.4 14.2 9.38 14.2 10.6C14.2 11.82 13.22 12.8 12 12.8" +
+                    "C10.78 12.8 9.8 11.82 9.8 10.6C9.8 9.38 10.78 8.4 12 8.4Z " +
+                    "M8.1 18.3C8.1 16.2 9.8 14.9 12 14.9C14.2 14.9 15.9 16.2 15.9 18.3Z"
             ).toNodes(),
             stroke = SolidColor(Color.Black),
             strokeLineWidth = 1.6f,

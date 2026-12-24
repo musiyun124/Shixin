@@ -216,6 +216,19 @@ fun main(){
     selection = toggleRecipientPickerSelection(selection, "work@example.com", selectable = true)
     check(selection == setOf("home@example.org"))
 
+    // Letter index column: every letter A-Z plus # is always offered, and letters
+    // without a group resolve to no anchor so tapping them stays a no-op.
+    check(recipientPickerIndexLetters.size == 27)
+    check(recipientPickerIndexLetters.first() == "A")
+    check(recipientPickerIndexLetters.last() == "#")
+    check("Z" in recipientPickerIndexLetters)
+    check(recipientPickerLetterAnchor("A", allPicker) == 0)
+    check(recipientPickerLetterAnchor("L", allPicker) == 2)
+    check(recipientPickerLetterAnchor("W", allPicker) == 4)
+    check(recipientPickerLetterAnchor("#", allPicker) == 7)
+    check(recipientPickerLetterAnchor("C", allPicker) == null)
+    check(recipientPickerLetterAnchor("A", buildRecipientPickerModel(emptyList())) == null)
+
     // Pinyin readiness: uncached placeholders must not drive grouping or search;
     // once every label is cached off the main thread, letters and pinyin search work.
     var pickerPinyinCalls = 0

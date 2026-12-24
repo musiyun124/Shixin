@@ -31,6 +31,7 @@ paths = {
     "compose": os.path.join(mail_dir, "ComposeMail.kt"),
     "recipient": os.path.join(mail_dir, "RecipientUi.kt"),
     "picker": os.path.join(mail_dir, "RecipientPickerUi.kt"),
+    "outbox": os.path.join(mail_dir, "Outbox.kt"),
     "account_ui": os.path.join(mail_dir, "AccountUi.kt"),
     "account_flow": os.path.join(mail_dir, "AccountFlow.kt"),
     "notification_rules": os.path.join(mail_dir, "NotificationRules.kt"),
@@ -200,6 +201,85 @@ def extract_calls(text, structure, name):
             index += 1
     return calls
 
+PATH_TOKEN = re.compile(r"[MmLlHhVvQqCcSsTtAaZz]|-?\d*\.?\d+")
+
+def path_extent(data):
+    """Bounding box of an SVG-ish path string (M/L/H/V/Q/C/S/Z, absolute coords).
+
+    Quadratic and cubic control points are included so the box is a conservative
+    upper bound of the stroked glyph. Used to keep the address book glyph tall.
+    Unsupported commands (arcs, text) fail loudly instead of guessing.
+    """
+    tokens = PATH_TOKEN.findall(data)
+    xs = []
+    ys = []
+    x = y = 0.0
+    start_x = start_y = 0.0
+    last_ctrl = None
+    cmd = ""
+    index = 0
+
+    def take():
+        nonlocal index
+        value = float(tokens[index])
+        index += 1
+        return value
+
+    while index < len(tokens):
+        if re.match(r"[A-Za-z]", tokens[index]):
+            cmd = tokens[index]
+            index += 1
+        if cmd in ("Z", "z"):
+            x, y = start_x, start_y
+            last_ctrl = None
+            continue
+        if cmd == "M":
+            x, y = take(), take()
+            start_x, start_y = x, y
+            cmd = "L"
+            last_ctrl = None
+        elif cmd == "L":
+            x, y = take(), take()
+            last_ctrl = None
+        elif cmd == "H":
+            x = take()
+            last_ctrl = None
+        elif cmd == "V":
+            y = take()
+            last_ctrl = None
+        elif cmd == "Q":
+            qx, qy = take(), take()
+            x, y = take(), take()
+            xs.append(qx)
+            ys.append(qy)
+            last_ctrl = (qx, qy)
+        elif cmd == "C":
+            c1x, c1y = take(), take()
+            c2x, c2y = take(), take()
+            x, y = take(), take()
+            xs.append(c1x)
+            ys.append(c1y)
+            xs.append(c2x)
+            ys.append(c2y)
+            last_ctrl = (c2x, c2y)
+        elif cmd == "S":
+            px, py = x, y
+            c2x, c2y = take(), take()
+            x, y = take(), take()
+            if last_ctrl is not None:
+                xs.append(2 * px - last_ctrl[0])
+                ys.append(2 * py - last_ctrl[1])
+            xs.append(c2x)
+            ys.append(c2y)
+            last_ctrl = (c2x, c2y)
+        else:
+            fail("unsupported path command in address book glyph: " + cmd)
+        xs.append(x)
+        ys.append(y)
+    if not xs or not ys:
+        fail("address book glyph path has no coordinates")
+    return min(xs), min(ys), max(xs), max(ys)
+
 
 def block_after_marker(scope, text, structure, pattern, description):
     match = re.search(pattern, text)
@@ -255,6 +335,7 @@ icons_pair = scan_kotlin(read(paths["icons"]))
 compose_pair = scan_kotlin(read(paths["compose"]))
 recipient_pair = scan_kotlin(read(paths["recipient"]))
 picker_pair = scan_kotlin(read(paths["picker"]))
+outbox_pair = scan_kotlin(read(paths["outbox"]))
 account_pair = scan_kotlin(read(paths["account_ui"]))
 flow_pair = scan_kotlin(read(paths["account_flow"]))
 notice_rules_pair = scan_kotlin(read(paths["notification_rules"]))
@@ -271,6 +352,49 @@ icons_norm = norm(icons_no)
 forbid("ContactIcons", icons_norm, r"M\s*3\s+6\s+H\s*21\s+V\s*18\s+H\s*3\s+Z", "old straight envelope rectangle path")
 forbid("ContactIcons", icons_norm, r"M\s*3\s+7\s+L\s*12\s+13\s+L\s*21\s+7", "old straight envelope flap path")
 forbid("ContactIcons", icons_norm, r"\bContactNotificationArrowIcon\b", "removed notification arrow icon")
+
+# Compose-page address book glyph: a tall booklet, not the old flat one —
+# 24x24 viewport, monochrome round stroke, glyph box ~15.0 x 18.8 (ratio 0.80) while the
+# old path was 17.4 x 16.0 (ratio 1.09) and read as flattened.
+icon_book_match = re.search(r"\bval\s+ContactAddressBookIcon\b.*?\.build\s*\(\s*\)", icons_no, re.S)
+if not icon_book_match:
+    fail("ContactIcons ContactAddressBookIcon definition not found")
+icon_book = norm(icon_book_match.group(0))
+require(
+    "ContactIcons ContactAddressBookIcon",
+    icon_book,
+    r'ImageVector\s*\.\s*Builder\s*\(\s*"ContactAddressBook"\s*,\s*24\s*\.\s*dp\s*,\s*24\s*\.\s*dp\s*,\s*24f\s*,\s*24f\s*\)',
+    "24x24 viewport builder",
+)
+require("ContactIcons ContactAddressBookIcon", icon_book, r"SolidColor\s*\(\s*Color\s*\.\s*Black\s*\)", "monochrome stroke colour")
+require("ContactIcons ContactAddressBookIcon", icon_book, r"StrokeCap\s*\.\s*Round", "round stroke cap")
+require("ContactIcons ContactAddressBookIcon", icon_book, r"StrokeJoin\s*\.\s*Round", "round stroke join")
+require("ContactIcons ContactAddressBookIcon", icon_book, r"strokeLineWidth\s*=\s*1\s*\.\s*6f", "1.6 stroke width")
+forbid("ContactIcons ContactAddressBookIcon", icon_book, r"\bfill\s*=", "filled glyph instead of a stroke glyph")
+forbid("ContactIcons ContactAddressBookIcon", icon_book, r"M\s*6\s*\.\s*5\s+4\s+H\s*17\s*\.\s*5", "old wide address book cover path")
+forbid("ContactIcons ContactAddressBookIcon", icon_book, r"M\s*4\s+8\s*\.\s*5\s*H\s*2\s*\.\s*6", "old left binding ring row")
+icon_book_path_match = re.search(
+    r"parsePathString\s*\((.*?)\)\s*\.\s*toNodes\s*\(\s*\)", icon_book_match.group(0), re.S
+)
+if not icon_book_path_match:
+    fail("ContactIcons ContactAddressBookIcon path data not found")
+icon_book_path = "".join(re.findall(r'"([^"]*)"', icon_book_path_match.group(1)))
+icon_book_box = path_extent(icon_book_path)
+icon_book_width = icon_book_box[2] - icon_book_box[0]
+icon_book_height = icon_book_box[3] - icon_book_box[1]
+if icon_book_width <= 0 or icon_book_height <= 0:
+    fail("ContactIcons ContactAddressBookIcon path has an empty bounding box")
+if icon_book_height <= icon_book_width:
+    fail(
+        "ContactIcons ContactAddressBookIcon must be taller than wide, got %.2f x %.2f"
+        % (icon_book_width, icon_book_height)
+    )
+icon_book_ratio = icon_book_width / icon_book_height
+if not 0.7 <= icon_book_ratio <= 0.9:
+    fail(
+        "ContactIcons ContactAddressBookIcon width/height ratio %.3f outside 0.70-0.90 (%.2f x %.2f)"
+        % (icon_book_ratio, icon_book_width, icon_book_height)
+    )
 
 # 1. Real contact detail and unsaved entries.
 detail_page_no, detail_page_st = extract_fun("ContactDetailUi", detail_pair, "ContactDetailPage")
@@ -995,17 +1119,162 @@ require("RecipientFieldRow", row_text, r"remaining\s*<\s*minInput", "input moves
 require("RecipientFieldRow", row_text, r"placeRelative\s*\(\s*lefts\s*\[\s*index\s*\]", "chips placed per wrapped line")
 require("RecipientFieldRow", row_text, r"input\s*\.\s*placeRelative\s*\(\s*inputLeft", "input placed after the chips")
 
+# 3c-2. The address-book glyph hugs the trailing edge instead of floating 25dp in: the
+# 44dp slot keeps its reserved width but slides 9dp into the row's 16dp end padding, so
+# the 26dp glyph (9dp of centred slack inside ContactIconButton) ends on the underline's
+# 16dp inset: 16 + (44 - 26) / 2 - 9 = 16dp from the card edge.
+require(
+    "RecipientEditor",
+    recipient_editor,
+    r"Box\s*\(\s*Modifier\s*\.\s*size\s*\(\s*44\s*\.\s*dp\s*\)\s*\.\s*offset\s*\(\s*x\s*=\s*9\s*\.\s*dp\s*\)",
+    "44dp address book slot shifted 9dp towards the trailing edge",
+)
+require("RecipientEditor", recipient_editor, r"iconSize\s*=\s*26\s*\.\s*dp", "26dp address book glyph")
+forbid(
+    "RecipientEditor",
+    recipient_editor,
+    r"Box\s*\(\s*Modifier\s*\.\s*size\s*\(\s*44\s*\.\s*dp\s*\)\s*,\s*contentAlignment\s*=\s*Alignment\s*\.\s*Center\s*\)",
+    "centred address book slot without the trailing offset",
+)
+require(
+    "RecipientFieldRow",
+    row_text,
+    r"padding\s*\(\s*horizontal\s*=\s*16\s*\.\s*dp\s*,\s*vertical\s*=\s*10\s*\.\s*dp\s*\)",
+    "recipient row keeps its 16dp horizontal padding",
+)
+require(
+    "RecipientUi",
+    recipient_text,
+    r"import\s+androidx\s*\.\s*compose\s*\.\s*foundation\s*\.\s*layout\s*\.\s*offset\b",
+    "layout offset import",
+)
+book_slot = re.search(
+    r"Box\s*\(\s*Modifier\s*\.\s*size\s*\(\s*(\d+(?:\.\d+)?)\s*\.\s*dp\s*\)\s*\.\s*offset\s*\(\s*x\s*=\s*(\d+(?:\.\d+)?)\s*\.\s*dp\s*\)",
+    recipient_editor,
+)
+book_icon = re.search(r"iconSize\s*=\s*(\d+(?:\.\d+)?)\s*\.\s*dp", recipient_editor)
+row_padding = re.search(
+    r"padding\s*\(\s*horizontal\s*=\s*(\d+(?:\.\d+)?)\s*\.\s*dp\s*,\s*vertical\s*=\s*(\d+(?:\.\d+)?)\s*\.\s*dp\s*\)",
+    row_text,
+)
+line_inset = re.search(r"val\s+inset\s*=\s*(\d+(?:\.\d+)?)\s*\.\s*dp\s*\.\s*toPx\s*\(\s*\)", row_text)
+if not (book_slot and book_icon and row_padding and line_inset):
+    fail("RecipientUi address book slot geometry not found")
+slot_width = float(book_slot.group(1))
+slot_shift = float(book_slot.group(2))
+glyph_size = float(book_icon.group(1))
+row_end_padding = float(row_padding.group(1))
+underline_inset = float(line_inset.group(1))
+icon_right_gap = row_end_padding + (slot_width - glyph_size) / 2.0 - slot_shift
+if icon_right_gap > underline_inset + 3.0:
+    fail(
+        "RecipientUi address book glyph floats %.1fdp from the card edge, expected <= %.1fdp"
+        % (icon_right_gap, underline_inset + 3.0)
+    )
+if icon_right_gap < underline_inset - 0.01:
+    fail(
+        "RecipientUi address book glyph overruns the underline end: %.1fdp from the card edge, underline inset %.1fdp"
+        % (icon_right_gap, underline_inset)
+    )
+
 picker_text = norm(picker_pair[0])
 require("RecipientPickerUi", picker_text, r"StandaloneRoundBack\s*\{\s*onDismiss\s*\(\s*\)\s*\}", "standalone back")
 require("RecipientPickerUi", picker_text, r"BackHandler\s*\{\s*onDismiss\s*\(\s*\)\s*\}", "back handler")
 require("RecipientPickerUi", picker_text, r"Checkbox\s*\(\s*checked\s*=\s*checked\s*,\s*enabled\s*=\s*selectable\s*\)", "multi-select checkbox")
-require("RecipientPickerUi", picker_text, r"visibleModel\s*\.\s*anchors\s*\.\s*forEach", "letter index anchors")
+# Full A-Z (+ #) letter index: every letter is always rendered (never gated on how
+# many groups the model has), press/drag scrubs the list and a magnified round
+# bubble left of the column echoes the active letter.
+require("RecipientPickerUi", picker_text, r"recipientPickerIndexLetters\s*\.\s*forEach", "full A-Z+# letter column")
+forbid("RecipientPickerUi", picker_text, r"visibleModel\s*\.\s*anchors\s*\.\s*forEach", "group-only letter column")
+forbid("RecipientPickerUi", picker_text, r"anchors\s*\.\s*size\s*>=\s*2", "group-count gated letter column")
+forbid("RecipientPickerUi", picker_text, r"colors\s*\.\s*card\s*\.\s*copy\s*\(\s*alpha\s*=\s*\.\s*94f\s*\)", "white card behind the letter column")
+forbid("RecipientPickerUi", picker_text, r"scope\s*\.\s*launch\s*\{\s*listState\s*\.\s*scrollToItem\s*\(\s*index\s*\)", "per-letter click jump that swallows drags")
+require("RecipientPickerUi", picker_text, r"RecipientPickerLetterIndex\s*\(\s*model\s*=\s*visibleModel", "letter index wired to the visible model")
+require("RecipientPickerUi", picker_text, r"recipientPickerLetterAnchor\s*\(", "letter to group anchor mapping")
 require("RecipientPickerUi", picker_text, r'"跳转到 \$letter"', "letter anchor label")
-require("RecipientPickerUi", picker_text, r"listState\s*\.\s*scrollToItem\s*\(\s*index\s*\)", "letter jump")
+require("RecipientPickerUi", picker_text, r"listState\s*\.\s*scrollToItem\s*\(\s*anchor\s*\)", "letter jump")
+require("RecipientPickerUi", picker_text, r"BoxWithConstraints\s*\(", "height-adaptive letter column")
+require("RecipientPickerUi", picker_text, r"coerceAtMost\s*\(\s*20\s*\.\s*dp\s*\)", "capped letter row height")
+require("RecipientPickerUi", picker_text, r"pointerInput\s*\(\s*Unit\s*\)", "letter column pointer input")
+require("RecipientPickerUi", picker_text, r"awaitEachGesture\s*\{", "press-and-drag gesture loop")
+require("RecipientPickerUi", picker_text, r"awaitFirstDown\s*\(\s*requireUnconsumed\s*=\s*false\s*\)", "press reacts immediately")
+require("RecipientPickerUi", picker_text, r"awaitPointerEvent\s*\(\s*\)", "drag keeps tracking the finger")
+require("RecipientPickerUi", picker_text, r"activeLetter", "active letter state")
+require("RecipientPickerUi", picker_text, r"shadow\s*\(\s*6\s*\.\s*dp\s*,\s*CircleShape\s*\)", "bubble shadow")
+require("RecipientPickerUi", picker_text, r"clip\s*\(\s*CircleShape\s*\)", "round bubble")
+require("RecipientPickerUi", picker_text, r"T\s*\(\s*current\s*,\s*30\s*,\s*true\s*,\s*colors\s*\.\s*onSurface", "30sp bubble letter")
+require("RecipientPickerUi", picker_text, r"offset\s*\(\s*x\s*=\s*\(\s*-\s*70\s*\)\s*\.\s*dp\s*,\s*y\s*=\s*bubbleTop\s*\)", "bubble left of the column, aligned to the active letter")
 require("RecipientPickerUi", picker_text, r"selected\s*=\s*toggleRecipientPickerSelection\s*\(\s*activeSelected\s*,\s*entry\s*\.\s*key\s*,\s*selectable\s*\)", "multi-select toggle")
 require("RecipientPickerUi", picker_text, r'Action\s*\(\s*"添加（\$\{\s*chosen\s*\.\s*size\s*\}\s*）"', "multi-select confirm count")
 require("RecipientPickerUi", picker_text, r"onConfirm\s*\(\s*chosen\s*\)", "confirm chosen")
 forbid("RecipientPickerUi", picker_text, r"\b(?:SenderChoice|pendingCompose|closeOrigin)\b", "removed sender choice dependency")
+
+# 3c-2b. Picker rows: avatar, name/email column, then the multi-select checkbox on the
+# right. The old 默认/通知 text tags are gone so the row reads like a plain contact list.
+picker_row_no, _ = extract_fun("RecipientPickerUi", picker_pair, "RecipientPickerRow")
+picker_row = norm(picker_row_no)
+forbid("RecipientPickerRow", picker_row, r'T\s*\(\s*"默认"', "默认 tag")
+forbid("RecipientPickerRow", picker_row, r'T\s*\(\s*"通知"', "通知 tag")
+forbid("RecipientPickerRow", picker_row, r"\bentry\s*\.\s*(?:primary|notification)\b", "默认/通知 flag display")
+require("RecipientPickerRow", picker_row, r"ContactAvatar\s*\(\s*entry\s*\.\s*name\s*,\s*entry\s*\.\s*address\s*,\s*sizeDp\s*=\s*36\s*\)", "36dp contact avatar")
+require("RecipientPickerRow", picker_row, r"VipCrown\s*\(", "VIP crown kept")
+require("RecipientPickerRow", picker_row, r'T\s*\(\s*"已添加"', "added tag kept")
+require("RecipientPickerRow", picker_row, r"clickable\s*\(\s*enabled\s*=\s*selectable\s*,\s*role\s*=\s*Role\s*\.\s*Button\s*,\s*onClick\s*=\s*onToggle\s*\)", "whole-row toggle")
+picker_avatar = re.search(r"ContactAvatar\s*\(", picker_row)
+picker_column = re.search(r"Column\s*\(\s*Modifier\s*\.\s*weight\s*\(\s*1f\s*\)\s*\)", picker_row)
+picker_checkbox = re.search(
+    r"Checkbox\s*\(\s*checked\s*=\s*checked\s*,\s*enabled\s*=\s*selectable\s*\)", picker_row
+)
+if not picker_avatar or not picker_column or not picker_checkbox:
+    fail("RecipientPickerRow must contain avatar, weighted text column and checkbox")
+if not picker_avatar.start() < picker_column.start() < picker_checkbox.start():
+    fail("RecipientPickerRow must order avatar, name/email column, then checkbox on the right")
+require(
+    "RecipientPickerRow",
+    picker_row,
+    r"Checkbox\s*\(\s*checked\s*=\s*checked\s*,\s*enabled\s*=\s*selectable\s*\)\s*\}\s*\}\s*$",
+    "checkbox as the trailing row child",
+)
+
+# 3c-2c. Compact picker search bar replaces the labeled MailForm/Field block.
+forbid("RecipientPickerUi", picker_text, r'Field\s*\(\s*"搜索姓名', "legacy labeled search field")
+forbid("RecipientPickerUi", picker_text, r"MailForm\s*\{", "legacy MailForm search block")
+require("RecipientPickerUi", picker_text, r"RecipientPickerSearchBar\s*\(\s*query\s*\)", "compact search bar call")
+require("RecipientPickerUi", picker_text, r"private\s+val\s+recipientSearchIcon\s*:\s*ImageVector", "magnifier glyph")
+require("RecipientPickerUi", picker_text, r"recipientSearchIcon", "magnifier glyph used")
+require("RecipientPickerUi", picker_text, r"BasicTextField\s*\(", "borderless search input")
+require("RecipientPickerUi", picker_text, r"heightIn\s*\(\s*min\s*=\s*42\s*\.\s*dp\s*\)", "42dp search field height")
+require("RecipientPickerUi", picker_text, r"clip\s*\(\s*RoundedCornerShape\s*\(\s*12\s*\.\s*dp\s*\)\s*\)", "12dp search field radius")
+require("RecipientPickerUi", picker_text, r'"搜索联系人"', "search field label")
+require("RecipientPickerUi", picker_text, r'"清空搜索"', "clear-search button")
+require("RecipientPickerUi", picker_text, r'"搜索姓名 / 邮箱 / 公司 / 备注 / 拼音"', "search placeholder")
+
+# 3c-2d. Full A-Z (+ #) letter index helpers live in Outbox.kt as pure functions.
+outbox_text = norm(outbox_pair[0])
+require(
+    "Outbox",
+    outbox_text,
+    r"internal\s+val\s+recipientPickerIndexLetters\s*:\s*List<String>",
+    "A-Z letter index list",
+)
+require(
+    "Outbox",
+    outbox_text,
+    r"\(\s*'A'\s*\.\.\s*'Z'\s*\)\s*\.\s*map\s*\{\s*it\s*\.\s*toString\s*\(\s*\)\s*\}\s*\+\s*\"#\"",
+    "A-Z letters plus #",
+)
+require(
+    "Outbox",
+    outbox_text,
+    r"internal\s+fun\s+recipientPickerLetterAnchor\s*\(\s*letter\s*:\s*String\s*,\s*model\s*:\s*RecipientPickerModel\s*\)\s*:\s*Int\?",
+    "letter anchor lookup",
+)
+require(
+    "Outbox",
+    outbox_text,
+    r"model\s*\.\s*anchors\s*\.\s*firstOrNull\s*\{\s*it\s*\.\s*first\s*==\s*letter\s*\}\s*\?\s*\.\s*second",
+    "anchor lookup by letter",
+)
 
 account_text = norm(account_pair[0])
 account_input_no, _ = extract_fun("AccountUi", account_pair, "AccountEmailInput")
@@ -1017,6 +1286,18 @@ forbid("AccountEmailInput", account_input, r"\bborder\s*\(", "underline border")
 require("AccountSetup", account_text, r"AccountEmailInput\s*\(\s*address\s*,\s*!\s*busy\s*\)", "add-mailbox uses borderless input")
 forbid("AccountUi", account_text, r'Field\s*\(\s*"邮箱地址"\s*,\s*address', "legacy labeled add-mailbox field")
 require("AccountUi", account_text, r'"添加邮箱"', "add mailbox entry")
+
+# 3c-3. Save draft dialog: 不保存 keeps the red label but shares the same white
+# surface as 保存/取消, so it goes through neutralAction (destructiveAction) instead
+# of a hand-rolled grey secondaryColors row.
+draft_dialog_no, _ = extract_fun("ComposeMail", compose_pair, "SaveDraftDialog")
+draft_dialog = norm(draft_dialog_no)
+require("ComposeMail SaveDraftDialog", draft_dialog, r'neutralAction\s*=\s*CouiDialogAction\s*\(\s*text\s*=\s*"不保存"\s*,\s*onClick\s*=\s*onDiscard\s*\)', "red 不保存 on the shared dialog surface")
+require("ComposeMail SaveDraftDialog", draft_dialog, r'confirmAction\s*=\s*CouiDialogAction\s*\(\s*text\s*=\s*"保存"\s*,\s*onClick\s*=\s*onSave\s*\)', "保存 confirm action")
+require("ComposeMail SaveDraftDialog", draft_dialog, r'dismissAction\s*=\s*CouiDialogAction\s*\(\s*text\s*=\s*"取消"\s*,\s*onClick\s*=\s*onDismiss\s*\)', "取消 dismiss action")
+forbid("ComposeMail SaveDraftDialog", draft_dialog, r"CouiButtonDefaults\s*\.\s*secondaryColors", "grey secondary button colors")
+forbid("ComposeMail SaveDraftDialog", draft_dialog, r"colors\s*=\s*danger", "per-action danger colors")
+forbid("ComposeMail SaveDraftDialog", draft_dialog, r"actionRows\s*=", "manual actionRows layout")
 
 # 3d. Mail lists disable overscroll while keeping older pull and refresh.
 lazy_count = len(re.findall(r"\bLazyColumn\s*\(", main_pair[0]))
@@ -1097,7 +1378,11 @@ print(
     "默认邮箱 label and deletable default email rows, multiline note, fixed save button; pure email-rule tests referenced; "
     "home recent->VIP->all, collapsible full recent, no secondary dialog, notification arrow guards OK; "
     "direct compose sender without choice dialog or inline suggestions, focused address-book picker, "
+    "tall 15.0x18.8 address-book glyph hugging the 16dp underline end, "
     "recipient chips inline in the recipient input row, "
+    "picker rows put the checkbox on the right with no 默认/通知 tags and a compact search field; "
+    "full A-Z+# letter index with drag scrubbing and floating letter bubble; "
+    "save draft dialog buttons share one white surface with red discard label; "
     "borderless 44dp add-mailbox input, both mail LazyColumns overscrollEffect=null with older-pull/refresh, "
     "domain notice rules and crash-guard fallbacks OK"
 )
