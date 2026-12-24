@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.127-pull-hold-fix`（versionCode 147，正式 Release 已构建、签名并校验；APK 32,121,504 bytes，SHA-256 `2c7459a6b4b6717a912e458e46fc7dbab8660ec3993198e8d1369946875ef7c9`），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。本版修复按住上拉不松手一直拖到底部时底栏已滑出但列表底部仍留一大块空白的问题：底栏隐藏槽位的释放条件由“滑出完成+松手+滚动停止+非 Dragging+回弹归零”改为“底栏隐藏且滑出动画完成即释放”，不再被按住的手指、惯性滚动或上拉回弹状态阻塞。上一已交付稳定版为 `0.6.126-pull-blank-fix`（versionCode 146），其验证记录见文末 v0.6.126 章节。
+- 当前源码版本：`0.6.128-slide-follow-fix`（versionCode 148，正式 Release 已构建、签名并校验；APK 32,121,504 bytes，SHA-256 `341a100f0b15114e6b425ccbacc39655f780d938d9e9b5b7bb5cb8892a9a401f`），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。本版修复底栏滑出时列表底部占位在滑出结束瞬间单帧跳变的问题：列表底部 contentPadding 随 240ms 滑出进度从底栏实测高度连续收缩到系统安全区加 8dp 间距，释放底栏槽位前后数值恒等、零跳变，按住上拉到底不再出现被拉起再回弹。上一已交付稳定版为 `0.6.127-pull-hold-fix`（versionCode 147），其验证记录见文末 v0.6.127 章节。
 - 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.85 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：v0.6.127 正式 Release，`output/ref147-build/Shixin-0.6.127-release.apk`、`output/Shixin-release.apk`、`/var/minis/shared/Shixin/Shixin-release.apk` 与 `/var/minis/attachments/Shixin-0.6.127-release.apk` 四份一致（32,121,504 bytes，SHA-256 `2c7459a6b4b6717a912e458e46fc7dbab8660ec3993198e8d1369946875ef7c9`）；本沙箱无 `/storage/emulated/0`，未同步 Download。上一交付为 v0.6.126（SHA-256 `fe9393abcb6bfe139125909cca8feb6812d09caf14a0af238ba9c40af0540841`），旧包备份为 `/var/minis/shared/Shixin/Shixin-0.6.126-release.apk`。本地提交信息 `拾信 v0.6.127：修复按住上拉到底时底部空白（底栏滑出完成即释放占位）`（基线提交 `064d816`），最新 bundle 为 `/var/minis/shared/Shixin/shixin-v0.6.127.bundle`。未安装、卸载、联网或推送。
+- 当前交付 APK：v0.6.128 正式 Release，`output/ref148-build/Shixin-0.6.128-release.apk`、`output/Shixin-release.apk`、`/var/minis/shared/Shixin/Shixin-release.apk` 与 `/var/minis/attachments/Shixin-0.6.128-release.apk` 四份一致（32,121,504 bytes，SHA-256 `341a100f0b15114e6b425ccbacc39655f780d938d9e9b5b7bb5cb8892a9a401f`）；本沙箱无 `/storage/emulated/0`，未同步 Download。上一交付为 v0.6.127（SHA-256 `2c7459a6b4b6717a912e458e46fc7dbab8660ec3993198e8d1369946875ef7c9`），旧包备份为 `/var/minis/shared/Shixin/Shixin-0.6.127-release.apk`。本地提交信息 `拾信 v0.6.128：底栏滑出时列表底部占位同步连续收缩`（上一提交 `1ef8348`，本版提交哈希以 `git log -1` 为准），最新 bundle 为 `/var/minis/shared/Shixin/shixin-v0.6.128.bundle`。未安装、卸载、联网或推送。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -1009,3 +1009,35 @@ git push origin main
   - `/var/minis/attachments/Shixin-0.6.127-release.apk`
   - 本沙箱无 `/storage/emulated/0`，未同步手机 Download；未安装 APK、未推送 GitHub。本地 bundle：`/var/minis/shared/Shixin/shixin-v0.6.127.bundle`。
 - 限制／未验证：本沙箱没有 Android 运行时，未执行 ART 冒烟测试；未在真机验证按住上拉不松手到底、滑出中途反向重显底栏、多选切换、惯性滚动与上拉加载并发时的实际渲染、触摸与占位释放表现；离线逻辑回归与 Release 构建/Lint/签名校验通过不代表真机交互结果；未访问真实邮箱；本版不声称所有历史问题均已解决。
+
+## v0.6.128 底栏滑出同步收缩（正式稳定版）
+
+- 版本：`app/build.gradle.kts` 的 versionCode 147 → 148，versionName `0.6.127-pull-hold-fix` → `0.6.128-slide-follow-fix`；正式稳定版。源码修复已由上一 Subagent 完成并经主 Agent 审核通过；本发布阶段仅递增版本号、同步 `README.md`／`HANDOFF.md`，并执行离线回归、Release 构建、签名、校验与交付同步；未安装、未打 tag、未推送 GitHub、未上传 APK。Git 分支 `main`，上一提交 `1ef8348`（v0.6.127），本版提交信息 `拾信 v0.6.128：底栏滑出时列表底部占位同步连续收缩`（提交哈希以 `git log -1` 为准，避免提交内自引用哈希失效）；本地仓库 bundle：`/var/minis/shared/Shixin/shixin-v0.6.128.bundle`。
+- 上一已交付稳定版：`0.6.127-pull-hold-fix`（versionCode 147，32,121,504 bytes，SHA-256 `2c7459a6b4b6717a912e458e46fc7dbab8660ec3993198e8d1369946875ef7c9`），旧包已备份为 `/var/minis/shared/Shixin/Shixin-0.6.127-release.apk`；本版不覆盖其历史记录。
+- 问题（v0.6.127 遗留的跳变）：
+  - v0.6.127 在底栏滑出动画结束、`canReleaseMailBar(hideBar, slideFinished)` 成立的那一帧，把列表底部 contentPadding 从底栏实测高度（`WithBar`）**单帧直接切到**系统安全区（`SystemOnly`），同时 `endGap` 由 16dp 变为 8dp。
+  - 用户按住上拉到底不松手时，这一帧里列表底部可用空间整体上移（整条底栏高度 − 系统安全区 + 8dp），内容被重新布局上提，紧接着又被上拉拉伸／滚动约束拉回，表现为“被拉起后立刻回弹”。底栏重新滑入时同样是一次性的阶跃恢复。
+- 改动文件与逻辑：
+  - `app/src/main/kotlin/app/shixin/mail/MailTabs.kt`：新增纯函数 `mailBarShrinkPx(padBottomPx, systemBottomPx, progress) = (padBottomPx - systemBottomPx).coerceAtLeast(0f) * progress.coerceIn(0f, 1f)`（底部占位收缩量随滑出进度线性插值，两端钳位；底栏高小于系统安全区时不放大）与 `mailBarGapDp(hideBar, space) = if (hideBar) MailBottomSpace.SystemOnly.gapDp else space.gapDp`（隐藏期间固定使用释放后的 8dp 间距）。
+  - `app/src/main/kotlin/app/shixin/mail/MainActivity.kt`：新增 `private class AnimatedMailInset : PaddingValues`，包装 `header.contentPadding(pad, density)`，只在 `calculateBottomPadding()`（LazyList 的 measure 策略在 measure 阶段调用）读取 `barSlide.value`，组合阶段不读取，因此 240ms 滑出动画只触发重测量、不触发整页重组；`progress = (barSlide.value / BottomBarTravel.toPx()).coerceIn(0f, 1f)`，`bottomPx = (basePx - mailBarShrinkPx(basePx, systemBottomPx, progress)).coerceAtLeast(0f)`；`enabled = !remoteSel && !selecting`（远程筛选与多选批量操作栏保留原有空间）。`systemBottomPx` 在 Scaffold 之外、`consumeWindowInsets(pad)` 之前取 `WindowInsets.systemBars.union(WindowInsets.displayCutout).getBottom(density).toFloat()`，与 COUI Scaffold 在 bottomBar 槽为空时使用的 inset 并集一致。收件箱 `LazyColumn` 的 `contentPadding` 由 `if (remoteSel) pad else inset` 改为 `if (remoteSel) pad else animatedInset`；`endGap` 由 `bottomSpace.gapDp.dp` 改为 `mailBarGapDp(hideBar, bottomSpace).dp`。`canReleaseMailBar(hideBar, slideFinished)` 与 `remember(hideBar)` 把 `bottomSpace` 重置回 `WithBar` 的逻辑保持不变。
+  - `app/src/check/MailTabsCheck.kt`：新增 `mailBarShrinkPx` 断言（p=0 收缩 0、p=1 收缩到底栏高 − 安全区、p=0.5 收缩一半、`padBottom < systemBottom` 不放大、progress 越界钳位）与 `mailBarGapDp` 断言（隐藏时恒为 8dp、显示时 `WithBar` 为 16dp、隐藏态 `WithBar`/`SystemOnly` 相等）；对 safe ∈ {0,24,48} × measured ∈ {76,112,120} 以 1% 步进验证底部 padding 单调不增且不低于系统安全区，p=1 精确等于系统安全区。
+  - `app/build.gradle.kts`、`README.md`、`HANDOFF.md`：版本递增与文档同步。
+- 数值连续性说明（为什么释放槽位零跳变）：设 `S` 为系统安全区底部 inset（px），`H` 为 `WithBar` 时列表底部的 base bottom（底栏实测高 + 16dp，px）。滑出进度 `p` 从 0→1 时底部 padding = `H − (H − S) × p`；隐藏期间 `endGap` 恒为 8dp（`mailBarGapDp(true, *)`），所以 p=1 时底部 padding 正好是 `S + 8dp`。`bottomSpace` 从 `WithBar` 释放为 `SystemOnly` 后 base bottom 变为 `S`，`mailBarShrinkPx(S, S, p) = 0`，底部 padding 仍为 `S + 8dp`——释放前后恒等，没有任何单帧变化。底栏重新滑入时 `hideBar` 变 false、`remember(hideBar)` 把 `bottomSpace` 重置回 `WithBar`，`barSlide` 从 end→0 使 p 从 1→0，底部 padding 连续恢复为 `H`。
+- 验证命令与退出码（证据位于 `output/ref148-build/`）：
+  - `bash check-mail.sh`：exit 0（`check-mail.log`、`check-mail.exit`），输出含 `Mail tabs OK: ... mail bar release, continuous bottom shrink, safe area and 8dp gap` 及全部离线 Kotlin/shell 检查通过。
+  - 原生库：`app/src/main/jniLibs/arm64-v8a/libshixin.so` 已存在（2360 bytes），直接打包进 APK，`unzip -Z1` 验证存在。
+  - `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease`：exit 0（`assembleRelease.log`、`assembleRelease.exit`），`BUILD SUCCESSFUL in 1m 45s`（47 actionable tasks: 16 executed, 31 up-to-date），含 `:app:lintVitalRelease`，未跳过 Lint。
+  - `git diff --check`：exit 0。
+- 签名、完整性与对齐校验：
+  - 按 `BUILD.md` 第 5 节用 `.tools/sdk/build-tools/37.0.0/lib/apksigner.jar sign`（`--v4-signing-enabled false`，密码经 `--ks-pass file:...`／`--key-pass file:...` 读取）签名至 `output/ref148-build/Shixin-0.6.128-release.apk`，exit 0（`apksigner-sign.exit`）。
+  - `apksigner verify --verbose --print-certs`：exit 0（`apksigner-verify.txt`，同步为 `output/release-148-verify.txt`）：`Number of signers: 1`，v3 true，v1／v2／v3.1／v3.2／v4 false，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`、SHA-1 `6c7d49fb305df31c01dcd01655ae97aef9e8e549`。
+  - QEMU `zipalign -c -P 16 4`：exit 0（`zipalign.exit`、`zipalign.log`）；`unzip -tq`：exit 0（`No errors detected in compressed data`）；`unzip -Z1` 包含 `lib/arm64-v8a/libshixin.so`（exit 0）。
+  - `./aapt2 dump badging`：exit 0（`badging.txt`，同步为 `output/release-badging.txt`）：`package: name='app.shixin.mail' versionCode='148' versionName='0.6.128-slide-follow-fix'`，`minSdkVersion:'31'`，`targetSdkVersion:'37'`，无 `application-debuggable`。
+  - APK 大小与 SHA-256：32,121,504 bytes，SHA-256 `341a100f0b15114e6b425ccbacc39655f780d938d9e9b5b7bb5cb8892a9a401f`。
+- 交付路径：以下四份经 `sha256sum` 与 `cmp` 逐对复核完全一致（32,121,504 bytes，SHA-256 `341a100f0b15114e6b425ccbacc39655f780d938d9e9b5b7bb5cb8892a9a401f`）：
+  - `output/ref148-build/Shixin-0.6.128-release.apk`（构建签名源包）
+  - `output/Shixin-release.apk`（`output/release-SHA256SUMS` 已更新且 `sha256sum -c` 通过；`output/release-badging.txt`、`output/release-148-verify.txt` 已同步）
+  - `/var/minis/shared/Shixin/Shixin-release.apk`
+  - `/var/minis/attachments/Shixin-0.6.128-release.apk`
+  - 本沙箱无 `/storage/emulated/0`，未同步手机 Download；未安装 APK、未推送 GitHub。本地 bundle：`/var/minis/shared/Shixin/shixin-v0.6.128.bundle`。
+- 限制／未验证：本沙箱没有 Android 运行时，未执行 ART 冒烟测试；未在真机验证底栏滑出／滑入全过程、按住上拉不松手到底、惯性滚动、多选切换与上拉加载并发时的实际渲染、触摸与占位表现；`hideBar` 切换瞬间 `endGap` 在 16dp↔8dp 之间的 8dp 离散变化为已知行为（不随滑出进度插值）；离线逻辑回归与 Release 构建／Lint／签名校验通过不代表真机交互结果；未访问真实邮箱；本版不声称所有历史问题均已解决。

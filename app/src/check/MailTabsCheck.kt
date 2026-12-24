@@ -236,6 +236,30 @@ fun main() {
     val hidden=MailBottomSpace.SystemOnly
     check(shown.includeBar && shown.gapDp==16)
     check(!hidden.includeBar && hidden.gapDp==8)
+    check(mailBarShrinkPx(96f,40f,0f)==0f)
+    check(mailBarShrinkPx(96f,40f,1f)==56f)
+    check(mailBarShrinkPx(96f,40f,0.5f)==28f)
+    check(mailBarShrinkPx(40f,96f,0.5f)==0f) // padBottom < systemBottom never expands
+    check(mailBarShrinkPx(40f,96f,1f)==0f)
+    check(mailBarShrinkPx(96f,40f,-1f)==0f)
+    check(mailBarShrinkPx(96f,40f,2f)==56f)
+    check(mailBarGapDp(true,shown)==8)
+    check(mailBarGapDp(true,hidden)==8)
+    check(mailBarGapDp(false,shown)==16)
+    check(mailBarGapDp(false,hidden)==8)
+    // Release continuity: WithBar at p=1 under hideBar=true reaches exactly the
+    // SystemOnly resting bottom inset with the same 8dp end gap, monotonically.
+    for (safe in listOf(0f,24f,48f)) for (measured in listOf(76f,112f,120f)) {
+        var prev=measured
+        for (step in 0..100) {
+            val p=step/100f
+            val cur=measured-mailBarShrinkPx(measured,safe,p)
+            check(cur<=prev+1e-4f && cur>=safe-1e-4f)
+            prev=cur
+        }
+        check(kotlin.math.abs((measured-mailBarShrinkPx(measured,safe,1f))-safe)<1e-4f)
+        check(mailBarGapDp(true,shown)==mailBarGapDp(true,hidden))
+    }
     // COUI 17's bottom slot contract: measured height OR remaining system inset.
     for (safe in listOf(0,24,48)) for (measured in listOf(76,112)) {
         fun cardBottom(space:MailBottomSpace, footer:Boolean):Int {
@@ -262,5 +286,5 @@ fun main() {
             check(center-row/2f>=0f && center+row/2f<=row+gap)
         }
     }
-    println("Mail tabs OK: single filter menu, current-filter label, scoped keys, paging, search and pull-up older transitions; selection blocking overscroll consume; inline footer visibility, states, corners and stretch; mail bar release, safe area and 8dp gap")
+    println("Mail tabs OK: single filter menu, current-filter label, scoped keys, paging, search and pull-up older transitions; selection blocking overscroll consume; inline footer visibility, states, corners and stretch; mail bar release, continuous bottom shrink, safe area and 8dp gap")
 }
