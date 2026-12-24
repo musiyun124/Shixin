@@ -941,6 +941,60 @@ require("RecipientUi", recipient_text, r"pickerOpen\s*=\s*true", "focus icon ope
 require("RecipientUi", recipient_text, r"RecipientContactPickerDialog\s*\(", "full-screen picker dialog")
 require("RecipientUi", recipient_text, r"refocus\s*=\s*true", "restores focus after picker")
 
+# 3c-1. Recipient chips sit inside the input line: label + chips + cursor share one
+# wrapping row, the old chip row below the field is gone and the model stays raw text.
+recipient_editor_no, _ = extract_fun("RecipientUi", recipient_pair, "RecipientEditor")
+recipient_editor = norm(recipient_editor_no)
+require("RecipientUi", recipient_text, r"private\s+fun\s+RecipientFieldRow\s*\(", "inline recipient field row")
+require("RecipientUi", recipient_text, r"private\s+fun\s+RecipientChip\s*\(", "chip composable")
+require("RecipientEditor", recipient_editor, r"RecipientFieldRow\s*\(", "editor renders the inline field row")
+require("RecipientEditor", recipient_editor, r"RecipientChip\s*\(", "chips rendered inside the field row")
+require("RecipientEditor", recipient_editor, r"removeRecipient\s*\(\s*value\s*,\s*index\s*\)", "chip removal keeps token order")
+forbid("RecipientUi", recipient_text, r"\bhorizontalScroll\b", "legacy chip row below the field")
+forbid("RecipientUi", recipient_text, r"rememberScrollState\s*\(", "legacy scrolling chip row")
+forbid("RecipientUi", recipient_text, r"\bval\s+removable\b", "legacy removable chip list")
+forbid("RecipientUi", recipient_text, r"Arrangement\s*\.\s*spacedBy\s*\(\s*6\s*\.\s*dp\s*\)", "legacy chip row spacing")
+forbid("RecipientEditor", recipient_editor, r"\bRow\s*\(", "separate chip row in the editor")
+require("RecipientUi", recipient_text, r"recipientChipLabel\s*\(", "compact chip label")
+require("RecipientUi", recipient_text, r"widthIn\s*\(\s*max\s*=\s*200\s*\.\s*dp\s*\)", "chip label width cap")
+require("RecipientUi", recipient_text, r"\bBasicTextField\s*\(", "editable tail inside the field")
+require("RecipientUi", recipient_text, r"keyboardType\s*=\s*KeyboardType\s*\.\s*Email", "email keyboard kept")
+require("RecipientUi", recipient_text, r"cursorBrush\s*=\s*SolidColor\s*\(\s*colors\s*\.\s*accent\s*\)", "accent cursor")
+require("RecipientUi", recipient_text, r"limit\s*=\s*4096", "4096 limit kept")
+require("RecipientUi", recipient_text, r"\bLayout\s*\(", "chips wrap inside the line")
+require("RecipientUi", recipient_text, r"placeRelative\s*\(", "wrapped items placed per line")
+require("RecipientUi", recipient_text, r"animateFloatAsState\s*\(", "focus underline animation")
+require("RecipientUi", recipient_text, r"tween\s*\(\s*durationMillis\s*=\s*250\s*\)", "250ms underline animation")
+require("RecipientUi", recipient_text, r"drawBehind\s*\{", "focus underline draw")
+require("RecipientUi", recipient_text, r"16\s*\.\s*dp\s*\.\s*toPx\s*\(\s*\)", "underline 16dp inset")
+require("RecipientUi", recipient_text, r"0\s*\.\s*33\s*\.\s*dp\s*\.\s*toPx\s*\(\s*\)", "idle underline 0.33dp")
+require("RecipientUi", recipient_text, r"onFocusChanged\s*\{", "focus state kept")
+require("RecipientUi", recipient_text, r"contentDescription\s*=\s*label", "field semantics kept")
+# Chip/tail split: a separator after the last token commits it, a picker insert commits it,
+# focus changes commit a complete tail and typing resets the commit so the tail stays editable.
+require("RecipientEditor", recipient_editor, r"recipientTokens\s*\(\s*value\s*\)", "tokens drive chips")
+require("RecipientEditor", recipient_editor, r"value\s*\.\s*trimEnd\s*\(\s*\)\s*\.\s*length\s*>\s*lastToken\s*\.\s*end", "separator commits the last token")
+require("RecipientEditor", recipient_editor, r"committedTail\s*=\s*true\s+change\s*\(\s*pickRecipients\s*\(\s*value\s*,\s*picked\s*\)\s*\)", "picker result becomes chips")
+require("RecipientEditor", recipient_editor, r"committedTail\s*=\s*false", "typing keeps the tail editable")
+require("RecipientEditor", recipient_editor, r"committedTail\s*=\s*true", "focus change commits the tail")
+require("RecipientUi", recipient_text, r"tailPrefix\s*\+\s*typed", "typing rebuilds the raw value")
+require("RecipientUi", recipient_text, r"tailPrefix\s*\+", "tail prefix keeps earlier recipients")
+require("RecipientUi", recipient_text, r"chipCount", "chip count drives the inline chips")
+# The label, the chips and the text input must all be emitted inside the same flow block.
+row_no, row_st = extract_fun("RecipientUi", recipient_pair, "RecipientFieldRow")
+row_text = norm(row_no)
+require("RecipientFieldRow", row_text, r"for\s*\(\s*index\s+in\s+0\s+until\s+chipCount\s*\)\s*\{\s*key\s*\(\s*index\s*\)\s*\{\s*chip\s*\(\s*index\s*\)\s*\}\s*\}", "chips emitted inside the field row")
+row_flow, _ = block_after_marker("RecipientFieldRow", row_no, row_st, r"content\s*=", "inline flow content")
+row_flow_text = norm(row_flow)
+require("RecipientFieldRow", row_flow_text, r"\bT\s*\(\s*label\b", "label inside the inline flow")
+require("RecipientFieldRow", row_flow_text, r"\bkey\s*\(\s*index\s*\)\s*\{\s*chip\s*\(\s*index\s*\)\s*\}", "chips inside the inline flow")
+require("RecipientFieldRow", row_flow_text, r"\bBasicTextField\s*\(", "cursor input inside the inline flow")
+require("RecipientFieldRow", row_flow_text, r"tailPrefix\s*\+\s*typed", "typing appends to the committed prefix")
+require("RecipientFieldRow", row_text, r"if\s*\(\s*cursor\s*>\s*0\s*&&\s*cursor\s*\+\s*item\s*\.\s*width\s*>\s*rowWidth\s*\)", "chips wrap when the line is full")
+require("RecipientFieldRow", row_text, r"remaining\s*<\s*minInput", "input moves to its own line when the tail is cramped")
+require("RecipientFieldRow", row_text, r"placeRelative\s*\(\s*lefts\s*\[\s*index\s*\]", "chips placed per wrapped line")
+require("RecipientFieldRow", row_text, r"input\s*\.\s*placeRelative\s*\(\s*inputLeft", "input placed after the chips")
+
 picker_text = norm(picker_pair[0])
 require("RecipientPickerUi", picker_text, r"StandaloneRoundBack\s*\{\s*onDismiss\s*\(\s*\)\s*\}", "standalone back")
 require("RecipientPickerUi", picker_text, r"BackHandler\s*\{\s*onDismiss\s*\(\s*\)\s*\}", "back handler")
@@ -1043,6 +1097,7 @@ print(
     "默认邮箱 label and deletable default email rows, multiline note, fixed save button; pure email-rule tests referenced; "
     "home recent->VIP->all, collapsible full recent, no secondary dialog, notification arrow guards OK; "
     "direct compose sender without choice dialog or inline suggestions, focused address-book picker, "
+    "recipient chips inline in the recipient input row, "
     "borderless 44dp add-mailbox input, both mail LazyColumns overscrollEffect=null with older-pull/refresh, "
     "domain notice rules and crash-guard fallbacks OK"
 )

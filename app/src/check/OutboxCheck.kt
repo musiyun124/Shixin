@@ -63,6 +63,44 @@ fun main(){
     val mismatchMap = RecipientDisplayMap("a@example.com, b", listOf("a"))
     check(mismatchMap.display == "a@example.com, b" && mismatchMap.displayOffset(3) == 3)
 
+    // Compose recipients render committed addresses as inline chips and keep the trailing
+    // text editable. These checks pin the data contract that split relies on: a separator
+    // closes a token, a picker insert is already chip-ready and removal keeps the typed tail.
+    fun chipsAndTail(raw: String, committed: Boolean): Pair<List<String>, String> {
+        val tokens = recipientTokens(raw)
+        val last = tokens.lastOrNull() ?: return emptyList<String>() to raw
+        val separated = raw.trimEnd().length > last.end
+        val lastIsChip = separated || (last.address.isNotEmpty() && committed)
+        return if (lastIsChip) tokens.map { it.address.ifEmpty { it.raw } } to ""
+        else tokens.dropLast(1).map { it.address.ifEmpty { it.raw } } to raw.substring(last.start)
+    }
+    check(chipsAndTail("a@example.com, b", committed = false) == listOf("a@example.com") to "b")
+    check(chipsAndTail("a@example.com, b@example.com", committed = false)
+        == listOf("a@example.com") to "b@example.com")
+    check(chipsAndTail("a@example.com, b@example.com", committed = true)
+        == listOf("a@example.com", "b@example.com") to "")
+    check(chipsAndTail("a@example.com, ", committed = false) == listOf("a@example.com") to "")
+    check(chipsAndTail("a@example.com", committed = false) == emptyList<String>() to "a@example.com")
+    check(chipsAndTail("a@example.com", committed = true) == listOf("a@example.com") to "")
+    check(chipsAndTail("", committed = true) == emptyList<String>() to "")
+    check(chipsAndTail(" ,", committed = false) == emptyList<String>() to " ,")
+    check(chipsAndTail("\"Doe, John\" <john@example.com>, rob", committed = false)
+        == listOf("john@example.com") to "rob")
+    check(chipsAndTail("a@example.com，b@example.com；c", committed = false)
+        == listOf("a@example.com", "b@example.com") to "c")
+    val pickedTail = pickRecipients("a@example.com, rob", listOf("rob@example.com"))
+    check(pickedTail == "a@example.com, rob@example.com")
+    check(chipsAndTail(pickedTail, committed = true) == listOf("a@example.com", "rob@example.com") to "")
+    check(chipsAndTail(pickRecipients("", listOf("work@example.com", "home@example.org")), committed = true)
+        == listOf("work@example.com", "home@example.org") to "")
+    check(chipsAndTail(removeRecipient("a@example.com, b@example.com, rob", 1), committed = true)
+        == listOf("a@example.com") to "rob")
+    check(chipsAndTail(removeRecipient("a@example.com, b@example.com, rob", 0), committed = true)
+        == listOf("b@example.com") to "rob")
+    check(chipsAndTail(removeRecipient("a@example.com, b@example.com", 0), committed = true)
+        == listOf("b@example.com") to "")
+    check(chipsAndTail(removeRecipient("a@example.com", 0), committed = true) == emptyList<String>() to "")
+
     // Picking replaces an incomplete last item, appends after a complete one, and never drops earlier addresses.
     val replaced=pickRecipients("a@example.com, \"Doe, John\" <john@example.com>, rob",listOf("rob@example.com"))
     check(replaced=="a@example.com, \"Doe, John\" <john@example.com>, rob@example.com")

@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.130-notice-card-ui`（versionCode 150，正式 Release 已构建、签名并校验；APK 32,121,504 bytes，SHA-256 `5c6751438feb8d0b6a3d53b117ac8f494f0f583bc464d5e529743da5b650b903`），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。本版改版联系人详情的「发件类型」卡片：头部是大号加粗标题（通知号／普通发件人）＋右侧全圆角胶囊标签（自动识别为浅绿底深绿字、手动设置为 accent 淡底蓝字，深色模式自动换深绿配色），头部下方一条 16dp 缩进分割线，再往下是左对齐文字＋右侧灰色图标的操作行（「设为普通地址」／「设为通知号」带右箭头，手动设置时多一条分割线与带环形恢复箭头的「恢复自动识别」行）；删除旧的「标记为通知号」文案、右侧灰字状态与右对齐蓝色链接样式，禁用时文字与图标统一降到 38% 透明度。上一已交付稳定版为 `0.6.129-pull-static-fix`（versionCode 149），其验证记录见文末 v0.6.129 章节。
+- 当前源码版本：`0.6.131-recipient-inline-chips`（versionCode 151，正式 Release 已构建、签名并校验；APK 32,137,888 bytes，SHA-256 `0a98f48d83c32aa0bd6f53e5f2123e5708455b5bd0bbde660a138875db86d252`），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。本版改写信页的收件人／抄送／密送输入栏：已选联系人以圆角胶囊 chips 内联显示在灰色标签后的同一行里，多选自动换行，光标紧跟 chips 之后继续输入；删掉输入栏下方那一行单独的 chips；从通讯录多选确认后立即变成 chips；手动输入时按逗号／分号把完整地址收成 chip，不完整的文本留在输入区继续编辑；点 chip 或 × 移除；保留 VIP 皇冠、通讯录图标 44dp 槽位与聚焦蓝色下划线 250ms 动画。上一已交付稳定版为 `0.6.130-notice-card-ui`（versionCode 150），其验证记录见文末 v0.6.130 章节。
 - 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.85 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：v0.6.130 正式 Release，`output/ref150-build/Shixin-0.6.130-release.apk`、`output/Shixin-release.apk`、`/var/minis/shared/Shixin/Shixin-release.apk` 与 `/var/minis/attachments/Shixin-0.6.130-release.apk` 四份一致（32,121,504 bytes，SHA-256 `5c6751438feb8d0b6a3d53b117ac8f494f0f583bc464d5e529743da5b650b903`）；本沙箱无 `/storage/emulated/0`，未同步 Download。上一交付为 v0.6.129（SHA-256 `b4da7d10fcb6d8b3914d016684c2b4c1cecb2f2de297b2ce6dc00e5646c4579a`），旧包备份为 `/var/minis/shared/Shixin/Shixin-0.6.129-release.apk`。本地提交信息 `拾信 v0.6.130：发件类型卡片改版（胶囊标签、分割线、带箭头操作行）`（上一提交 `3de30ab`，本版提交哈希以 `git log -1` 为准），最新 bundle 为 `/var/minis/shared/Shixin/shixin-v0.6.130.bundle`。未安装、卸载、联网或推送。
+- 当前交付 APK：v0.6.131 正式 Release，`output/ref151-build/Shixin-0.6.131-release.apk`、`output/Shixin-release.apk`、`/var/minis/shared/Shixin/Shixin-release.apk` 与 `/var/minis/attachments/Shixin-0.6.131-release.apk` 四份一致（32,137,888 bytes，SHA-256 `0a98f48d83c32aa0bd6f53e5f2123e5708455b5bd0bbde660a138875db86d252`）；本沙箱无 `/storage/emulated/0`，未同步 Download。上一交付为 v0.6.130（SHA-256 `5c6751438feb8d0b6a3d53b117ac8f494f0f583bc464d5e529743da5b650b903`），旧包备份为 `/var/minis/shared/Shixin/Shixin-0.6.130-release.apk`。本地提交信息 `拾信 v0.6.131：写信页收件人 chips 内联到输入栏（多选换行，去掉下方标签行）`（上一提交 `27b7e8d`，本版提交哈希以 `git log -1` 为准），最新 bundle 为 `/var/minis/shared/Shixin/shixin-v0.6.131.bundle`。未安装、卸载、联网或推送。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -1111,3 +1111,43 @@ git push origin main
   - `/var/minis/attachments/Shixin-0.6.130-release.apk`
   - 本沙箱无 `/storage/emulated/0`，未同步手机 Download；未安装 APK、未推送 GitHub。本地 bundle：`/var/minis/shared/Shixin/shixin-v0.6.130.bundle`。
 - 限制／未验证：本沙箱没有 Android 运行时，未执行 ART 冒烟测试（`BUILD.md` 第 7 节的固定 10 项 Smoke 未运行）；未在真机或模拟器查看新卡片的实际渲染与触摸表现（胶囊圆角与字重、16dp 缩进分割线、48dp 行高、深色模式下深绿胶囊配色、手动设置态两行操作与第二条分割线、禁用态 38% 透明度）；离线逻辑回归与 Release 构建／Lint／签名校验通过不代表真机视觉与交互结果；未访问真实邮箱；本版不声称所有历史问题均已解决。
+
+## v0.6.131 写信页收件人 chips 内联输入栏（正式稳定版）
+
+- 版本：`app/build.gradle.kts` 的 versionCode 150 → 151，versionName `0.6.130-notice-card-ui` → `0.6.131-recipient-inline-chips`；正式稳定版。UI 与回归断言由阶段 1 Subagent 完成并经主 Agent 审核 diff 与断言通过，本发布阶段递增版本号、同步 `README.md`／`HANDOFF.md`，并执行离线回归、Release 构建、签名、校验、交付同步与本地提交；未安装、未打 tag、未推送 GitHub、未上传 APK。Git 分支 `main`，上一提交 `27b7e8d`（v0.6.130），本版提交信息 `拾信 v0.6.131：写信页收件人 chips 内联到输入栏（多选换行，去掉下方标签行）`（提交哈希以 `git log -1` 为准，避免提交内自引用哈希失效）；本地仓库 bundle：`/var/minis/shared/Shixin/shixin-v0.6.131.bundle`。
+- 上一已交付稳定版：`0.6.130-notice-card-ui`（versionCode 150，32,121,504 bytes，SHA-256 `5c6751438feb8d0b6a3d53b117ac8f494f0f583bc464d5e529743da5b650b903`），旧包已备份为 `/var/minis/shared/Shixin/Shixin-0.6.130-release.apk`；本版不覆盖其历史记录。
+- 用户需求（附参考图）：
+  - 目标图：写信页「收件人」输入栏里，灰色「收件人」标签后面直接跟一排圆角胶囊 chips，光标在 chips 之后的同一行继续输入；选择多个联系人时 chips 在输入栏内自动换行。
+  - 现状：已选联系人被渲染在输入栏下方另起的一行（横向可滚动），输入栏内只显示缩略文本。
+  - 用户原话：「直接把选择的联系人缩小放到输入栏，像图一一样…选择多个联系人就像图一一样」。
+- 改动文件与逻辑：
+  - `app/src/main/kotlin/app/shixin/mail/RecipientUi.kt`（阶段 1 改动，本阶段未再改源码）：
+    - `RecipientEditor` 去掉外层 `Column`，不再在字段下方渲染第二行 chips；改为单行 `RecipientFieldRow`，并把模型值仍保留为原始地址字符串（草稿校验、发送、`Outbox.kt` 纯函数全部沿用）。
+    - chips 与可编辑尾部切分：`val tokens = remember(value) { recipientTokens(value) }`，`lastToken = tokens.lastOrNull()`，`separated = lastToken != null && value.trimEnd().length > lastToken.end`（分隔符已闭合）；`lastIsChip = separated || (lastToken.address.isNotEmpty() && (committedTail || !focused))`；`chipCount` 决定渲染几个 chip，`tailText` 为未提交的尾部文本，`tailPrefix` 为已提交前缀（`separated` 时补 `" "`，否则补 `", "`），输入时用 `tailPrefix + typed` 重建原始字符串。
+    - `committedTail`：`onFocusChanged` 置 `true`（焦点变化把完整地址收成 chip），picker `onConfirm` 置 `true`（通讯录多选确认后立即变成 chips），`change` 文本变更置 `false`（不完整文本留在输入区继续编辑）。
+    - 新增私有 `RecipientFieldRow`：`Box` + `drawBehind` 画下划线（16dp 左右缩进、常态 `colors.outlineVariant` 0.33dp、聚焦 `colors.accent` 1dp，`animateFloatAsState` + `tween(durationMillis = 250)` 过渡），外层 `Row(defaultMinSize(minHeight = 52.dp), padding(horizontal = 16.dp, vertical = 10.dp))`；内部自定义 `Layout` 按固定子序测量「灰色标签 → 每个已提交 chip → `BasicTextField`」，`cursor + item.width > rowWidth` 时换行，剩余宽度不足 `minInput = 96.dp` 时输入框单独占一行，用 `placeRelative` 逐行放置并在每行内垂直居中；尾部 44dp 通讯录图标槽位仍固定在行尾（`enabled && focused` 才显示，26dp 图标，点击 `pickerOpen = true`）。
+    - `BasicTextField`：`KeyboardType.Email`、`autoCorrectEnabled = false`、过滤换行、`cursorBrush = SolidColor(colors.accent)`、4096 长度限制、`semantics { contentDescription = label }`。
+    - 新增私有 `RecipientChip`：`colors.outlineVariant` 底色、`RoundedCornerShape(11.dp)`、`padding(horizontal = 10.dp, vertical = 5.dp)`，内含 14dp `VipCrown`（VIP）、14sp SemiBold 单行文字（`recipientChipLabel` 缩略名称、`widthIn(max = 200.dp)`）、`×`；`contentDescription = "移除 $text"`，点击 `removeRecipient(value, index)` 按 token 顺序移除。
+    - 删除私有 `RecipientDisplayTransformation`（旧的 `VisualTransformation` 缩略显示）与旧的字段下方横向滚动 chip 行；`Outbox.kt`（`recipientTokens`／`recipientChipLabel`／`removeRecipient`／`pickRecipients`／`RecipientDisplayMap`）等纯函数未改。
+  - `app/src/check/ContactPolishCheck.sh`：新增 3c-1 段断言——`RecipientFieldRow`／`RecipientChip` 存在、编辑器渲染内联字段行与 chips、`removeRecipient(value, index)` 保序移除、`BasicTextField`／`KeyboardType.Email`／accent 光标／4096 限制／`Layout` 换行／`placeRelative`／250ms 下划线动画／16dp 缩进／0.33dp 常态线／`contentDescription = label`、chips 切分规则（`separated`、`committedTail` 三处置位、`tailPrefix + typed`、`chipCount`）、`content =` 流内必须同时出现标签、`key(index) { chip(index) }` 与 `BasicTextField`、换行条件与输入框独占一行条件；forbid 旧的 `horizontalScroll`／`rememberScrollState()`／`val removable`／`Arrangement.spacedBy(6.dp)` 与编辑器内独立 `Row(`；摘要追加 `recipient chips inline in the recipient input row`。
+  - `app/src/check/OutboxCheck.kt`：新增 `chipsAndTail(raw, committed)` 数据契约辅助与 18 条断言，覆盖分隔符闭合、未闭合尾部、焦点提交、空值、带引号显示名、全角分隔符、picker 追加后立即成 chip、`removeRecipient` 后保留未提交尾部等。
+  - `app/build.gradle.kts`、`README.md`、`HANDOFF.md`：版本递增与文档同步（README 当前基线行、功能说明版本行、收件人／写信两条功能说明追加 v0.6.131 行为；HANDOFF 顶部「当前状态」两条与本章节）。
+- 保持不变的逻辑：模型值仍是原始地址字符串（chips 只是渲染层拆分）；`Outbox.kt` 纯函数与草稿／发送数据格式未变；通讯录选择器的多选、防重、默认邮箱与别名规则未变；主题／正文输入栏与 `ComposeFieldRow` 未改动。
+- 验证命令与退出码（证据位于 `output/ref151-build/`）：
+  - `bash check-mail.sh`：exit 0（`check-mail.log`、`check-mail.exit`），输出含 `Contact dialog check OK`、`Contact polish check OK: … recipient chips inline in the recipient input row …`、`Fix regression check OK`、`Outbox checks OK (local only)` 及全部离线 Kotlin／shell 检查通过；本地提交后再跑一次仍 exit 0（同一份日志已覆盖为提交后的运行结果）。
+  - `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease`：exit 0（`assembleRelease.log`、`assembleRelease.exit`），`BUILD SUCCESSFUL in 2m 17s`（47 actionable tasks: 17 executed, 30 up-to-date），日志含 `:app:lintVitalRelease`，未跳过 Lint，无 `error:` 行。本次是阶段 1 之后**首次**真正编译新的 `RecipientUi.kt`（离线回归不编译 Compose UI 文件），一次通过，**未做任何编译修复**；唯一告警是 `RecipientUi.kt:226:21` 的 `BasicTextField(value: String, …)` 过载已废弃提示（改用 `TextFieldState` 过载），不影响产物，本版不改设计。
+  - dex 抽查（`unzip -p <apk> 'classes*.dex' | grep -a -c`）：`RecipientFieldRow` 6、`RecipientChip` 3、`committedTail` 1、`recipientTokens` 1、`tailPrefix` 2、`BasicTextField` 45；`RecipientDisplayTransformation` 0——确认新的内联 chips 组件已打进 APK、旧的 `VisualTransformation` 已彻底消失。
+  - `git diff --check`：exit 0。
+- 签名、完整性与对齐校验：
+  - 按 `BUILD.md` 第 5 节用 `.tools/sdk/build-tools/37.0.0/lib/apksigner.jar sign`（`--v4-signing-enabled false`，密码经 `--ks-pass file:.signing/apksigner-passwords.txt`／`--key-pass file:.signing/apksigner-passwords.txt` 读取，日志 `apksigner-sign.log` 只有 JVM 原生访问告警，未输出密码内容）签名至 `output/ref151-build/Shixin-0.6.131-release.apk`，exit 0（`apksigner-sign.exit`）。
+  - `apksigner verify --verbose --print-certs`：exit 0（`apksigner-verify.txt`，合并进 `verify.txt`，同步为 `output/release-151-verify.txt`）：`Number of signers: 1`，v3 true，v1／v2／v3.1／v3.2／v4 false，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`、SHA-1 `6c7d49fb305df31c01dcd01655ae97aef9e8e549`，证书 DN `CN=Shixin Release, O=Shixin, C=CN`，RSA 3072。
+  - QEMU `zipalign -c -P 16 4`：exit 0（`zipalign.exit`、`zipalign.log` 为空）；`unzip -tq`：exit 0（`unzip-test.log`：`No errors detected in compressed data`）；`unzip -Z1` 包含 `lib/arm64-v8a/libshixin.so`（`libshixin-entry.txt`）。
+  - `./aapt2 dump badging`：exit 0（`badging.txt`，同步为 `output/release-badging.txt`）：`package: name='app.shixin.mail' versionCode='151' versionName='0.6.131-recipient-inline-chips'`，`minSdkVersion:'31'`，`targetSdkVersion:'37'`，无 `application-debuggable`（`grep -n application-debuggable` 无匹配，退出码 1）。
+  - APK 大小与 SHA-256：32,137,888 bytes，SHA-256 `0a98f48d83c32aa0bd6f53e5f2123e5708455b5bd0bbde660a138875db86d252`；`output/release-SHA256SUMS` 记录 `output/Shixin-release.apk`，`sha256sum -c` 通过。
+- 交付路径：以下四份经 `sha256sum` 与 `cmp` 逐对复核完全一致（32,137,888 bytes，SHA-256 `0a98f48d83c32aa0bd6f53e5f2123e5708455b5bd0bbde660a138875db86d252`）：
+  - `output/ref151-build/Shixin-0.6.131-release.apk`（构建签名源包）
+  - `output/Shixin-release.apk`（`output/release-SHA256SUMS` 已更新且 `sha256sum -c` 通过；`output/release-badging.txt`、`output/release-151-verify.txt` 已同步）
+  - `/var/minis/shared/Shixin/Shixin-release.apk`（旧包已备份为 `/var/minis/shared/Shixin/Shixin-0.6.130-release.apk`）
+  - `/var/minis/attachments/Shixin-0.6.131-release.apk`
+  - 本沙箱无 `/storage/emulated/0`，未同步手机 Download；未安装 APK、未推送 GitHub。本地 bundle：`/var/minis/shared/Shixin/shixin-v0.6.131.bundle`。
+- 限制／未验证：本沙箱没有 Android 运行时，未执行 ART 冒烟测试（`BUILD.md` 第 7 节的固定 10 项 Smoke 未运行）；未在真机或模拟器验证新输入栏的实际渲染与交互——多 chips 换行时机与行高、光标在 chips 之后的位置与可点击性、点空白聚焦／失焦、IME 组合输入（拼音预编辑）时 `tailPrefix + typed` 的拼接、收件人／抄送／密送三处表现一致性、下划线与主题／正文行的对齐、深色模式 chip 底色与 VIP 皇冠对比度——都需要真机确认；离线逻辑回归与 Release 构建／Lint／签名校验通过不代表真机视觉与交互结果；未访问真实邮箱；本版不声称所有历史问题均已解决。
