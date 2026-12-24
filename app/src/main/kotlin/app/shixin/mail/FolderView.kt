@@ -117,12 +117,17 @@ internal class FolderFeed {
     }
 }
 
+// Stable identity of the account set a paged folder view belongs to. Message counts,
+// sync timestamps and flag edits must not reset the feed (which would lose loaded pages
+// and clear the currently open folder message).
 @Composable internal fun rememberFolderFeed(stores:Accounts, vault:LocalVault, accounts:List<Account>, tab:MailTab, limit:Int, enabled:Boolean):FolderFeed {
     val context=LocalContext.current.applicationContext
-    val feed=remember(tab,accounts,limit){FolderFeed()}
-    if(enabled && tab.remote) LaunchedEffect(feed) { feed.loadCache(vault,accounts,tab,limit);feed.reload() }
+    val scopeKey=remember(accounts){folderFeedScopeKey(accounts)}
+    val feed=remember(tab,scopeKey,limit){FolderFeed()}
+    val latestAccounts=rememberUpdatedState(accounts)
+    if(enabled && tab.remote) LaunchedEffect(feed) { feed.loadCache(vault,latestAccounts.value,tab,limit);feed.reload() }
     val request=feed.request
-    if(enabled && tab.remote) LaunchedEffect(feed,request) { feed.fetch(context,stores,accounts,tab,limit,vault,request) }
+    if(enabled && tab.remote) LaunchedEffect(feed,request) { feed.fetch(context,stores,latestAccounts.value,tab,limit,vault,request) }
     return feed
 }
 

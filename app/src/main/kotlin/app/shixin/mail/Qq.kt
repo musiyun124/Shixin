@@ -23,15 +23,19 @@ private fun text(p:Part,depth:Int=0,root:Part=p):MailBody?{
 }
 internal fun <R> withReadInbox(user:String,key:String,action:(IMAPFolder)->R):R = withInbox(user,key,Folder.READ_ONLY,action)
 internal fun <R> withWriteInbox(user:String,key:String,action:(IMAPFolder)->R):R = withInbox(user,key,Folder.READ_WRITE,action)
-internal fun <R> withInbox(user:String,key:String,mode:Int,action:(IMAPFolder)->R):R = withMailStore(user,key) { store ->
- val prefix=MailRouting.of(user).imapPrefix
+internal fun <R> withInbox(user:String,key:String,mode:Int,action:(IMAPFolder)->R):R = withInbox(user,key,mode,null,action)
+// Candidate-config overload used by AccountStore.testAccountSettings: never touches MailRouting.
+internal fun <R> withInbox(user:String,key:String,mode:Int,cfg:AccountSettings?,action:(IMAPFolder)->R):R = withMailStore(user,key,cfg) { store ->
+ val resolved=cfg ?: MailRouting.of(user)
+ val prefix=resolved.imapPrefix
  val f=store.getFolder(prefix+"INBOX") as IMAPFolder
  f.open(mode)
  try { action(f) } finally { runCatching { f.close(false) } }
 }
-internal fun <R> withMailStore(user:String,key:String,action:(IMAPStore)->R):R {
- val cfg=MailRouting.of(user)
- val host=cfg.imapHost.ifBlank{MailRouting.of(user).imapHost}.ifBlank{AccountSettings.defaults(user).imapHost.ifBlank{error("unsupported")}}
+internal fun <R> withMailStore(user:String,key:String,action:(IMAPStore)->R):R = withMailStore(user,key,null,action)
+internal fun <R> withMailStore(user:String,key:String,explicit:AccountSettings?,action:(IMAPStore)->R):R {
+ val cfg=explicit ?: MailRouting.of(user)
+ val host=cfg.imapHost.ifBlank{AccountSettings.defaults(user).imapHost.ifBlank{error("unsupported")}}
  val ssl=cfg.imapSecurity==MailSecurity.SSL
  val prefix=if(ssl) "mail.imaps" else "mail.imap"
  val props=Properties().apply{
@@ -62,9 +66,9 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
  return withInbox(user,key,if(one>0&&mark) Folder.READ_WRITE else Folder.READ_ONLY) { f ->
    val meta=db.info();val validity=f.uidValidity;require(validity>0)
    val reset=meta.optLong("v")!=validity
-   val old=if(reset)emptyMap() else db.list().associateBy{it.uid}
    if(one>0){
-    val row=old[one]?:db.list().firstOrNull{it.uid==one}
+    // One-message body downloads need only that row; avoid decrypting the whole mailbox.
+    val row=db.find(one)
     val msg=f.getMessageByUID(one)?:error("missing")
     val content=text(msg)
     if(content==null||(content.plain.isBlank()&&!hasRenderableMailHtml(content.html)))return@withInbox 1
@@ -77,6 +81,7 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
     if(mark)msg.setFlag(Flags.Flag.SEEN,true)
     db.saveFor(ident,base.copy(body=content.plain,html=content.html,unread=base.unread&&!mark));return@withInbox 0
    }
+   val old=if(reset)emptyMap() else db.list().associateBy{it.uid}
    // With no cached rows left after a move, load the newest page and reset its paging state.
    val anchor=if(older)old.keys.minOrNull() else null
    val (messages,start)=f.envelopePage(anchor,limit)

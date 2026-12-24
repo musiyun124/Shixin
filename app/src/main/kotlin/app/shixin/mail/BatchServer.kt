@@ -107,7 +107,10 @@ internal fun runMailBatch(
                             if (action == BatchAction.TRASH) cache.removeMoved(mail, source)
                             else {
                                 cache.verifySource(account, source, mail)
-                                cache.save(checkNotNull(mail.afterBatch(action)))
+                                val next = checkNotNull(mail.afterBatch(action))
+                                // Do not overwrite a body/HTML downloaded after this batch snapshot.
+                                val fresh = cache.find(mail.uid) ?: mail
+                                cache.save(fresh.withFlagsFrom(next))
                             }
                             consecutiveErrors = 0
                         } catch (e: CancellationException) {

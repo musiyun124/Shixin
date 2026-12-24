@@ -4,6 +4,7 @@ cd "$(dirname "$0")"
 d=app/src/main/kotlin/app/shixin/mail
 bash app/src/check/ContactDialogCheck.sh
 bash app/src/check/ContactPolishCheck.sh
+bash app/src/check/FixRegressionCheck.sh
 libs=.tools/gradle-9.6.0/lib
 root="$HOME/.gradle/caches/modules-2/files-2.1"
 cp=$(find "$libs" -name 'kotlin-stdlib-[0-9]*.jar' | head -1):$(find "$root/com.sun.mail" "$root/org.jsoup/jsoup" -name '*.jar' | paste -sd :)

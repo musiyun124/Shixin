@@ -41,7 +41,7 @@ internal class Cache(ctx:Context,val slot:Int){
  private fun storedGoogleMail(uid:Long):Letter? = db.rawQuery("SELECT data FROM entries WHERE id=?",arrayOf(uid.toString())).use{ cur->
   if(!cur.moveToFirst())null else {
    val o=JSONObject(decode(uid,cur.getBlob(0)))
-   Letter(uid,o.getString("f"),o.getString("t"),o.getLong("d"),o.getBoolean("u"),o.getBoolean("s"),if(o.has("b"))o.getString("b") else null,slot,if(o.has("html"))o.getString("html") else null,messageId=o.optString("mid"))
+   Letter(uid,o.getString("f"),o.getString("t"),o.getLong("d"),o.getBoolean("u"),o.getBoolean("s"),if(o.has("b"))o.getString("b") else null,slot,if(o.has("html"))o.getString("html") else null,o.optString("reply"),o.optString("mid"))
   }
  }
  fun matchesGoogleSource(mail:Letter):Boolean=synchronized(lock){
@@ -79,6 +79,8 @@ internal class Cache(ctx:Context,val slot:Int){
   if(previous!=null && googleCacheRef("",previous)!=googleCacheRef("",x))googleOwner()?.let{LocalVault.get(appContext).removeGoogleMail(it,previous)}
   put(x.uid,JSONObject().put("f",x.from).put("t",x.title).put("d",x.time).put("u",x.unread).put("s",x.star).put("b",x.body).put("html",x.html).put("reply",x.replyTo).put("mid",x.messageId).toString())
  }
+ // Single-row lookup without decrypting the whole mailbox; used for flag/body merges.
+ fun find(uid:Long):Letter? = synchronized(lock){ if(uid<=0) null else storedGoogleMail(uid) }
  fun save(x:Letter){synchronized(lock){saveLocked(x);MailDataBus.bump()}}
  fun saveFor(expected:AccountIdentity,x:Letter){synchronized(lock){
   if(accountIdentity(info())!=expected)throw AccountChanged()

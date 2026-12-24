@@ -185,7 +185,7 @@ class MainActivity: ComponentActivity(){
    val more=visible.any{it.more};val last=visible.minOfOrNull{it.last}?:0L
    fun choose(slot:Int){
        selected=slot;page=0;filter=MailTab.ALL;accountForm=null;open=0L
-       previewMail=null;contactOverlay=null
+       previewMail=null;contactOverlay=null;threadKey=null;threadSelection=null
        while(stack.size>1)stack.removeAt(stack.lastIndex)
    }
    var busy by remember{mutableStateOf(true)};var note by remember{mutableStateOf("")}
@@ -536,31 +536,48 @@ class MainActivity: ComponentActivity(){
             val run=MailSyncCoordinator.run(owner,SyncPolicy.WAIT){
                 if(!visit.isNew && db.identity()!=AccountIdentity(checked.address,checked.oauth,checked.generation))
                     return@run "账户已变化，请返回重新选择"
-                db.updateMeta{ meta ->
-                    val ident=accountIdentity(meta)
-                    if(ident==null || ident.user!=checked.address) meta.put("user",checked.address).put("oauth",false).put("gen",newAccountGeneration()).put("key",secret)
-                    else meta.put("key",secret)
+                val wasEmpty=accountIdentity(db.info())==null
+                fun rollbackNew() {
+                    if(visit.isNew && wasEmpty){
+                        // A failed first validation must not leave a broken half-created
+                        // account that blocks retrying the still-open setup form.
+                        runCatching{db.wipe()}
+                        MailRouting.remove(checked.address)
+                    }
                 }
-                val form=cfg
-                val effective=if(visit.isNew){
-                    db.saveAccountSettings(checked.address,resolved,false)
-                    resolved
-                }else{
-                    val saved=AccountSettings.from(db.info(),checked.address,false)
-                    val merged=if(form==null) saved else saved.copy(
-                        imapHost=form.imapHost,
-                        imapPort=form.imapPort,
-                        imapSecurity=form.imapSecurity,
-                        smtpHost=form.smtpHost,
-                        smtpPort=form.smtpPort,
-                        smtpSecurity=form.smtpSecurity
-                    )
-                    db.saveAccountSettings(checked.address,merged,false)
-                    merged
+                try{
+                    db.updateMeta{ meta ->
+                        val ident=accountIdentity(meta)
+                        if(ident==null || ident.user!=checked.address) meta.put("user",checked.address).put("oauth",false).put("gen",newAccountGeneration()).put("key",secret)
+                        else meta.put("key",secret)
+                    }
+                    val form=cfg
+                    val effective=if(visit.isNew){
+                        db.saveAccountSettings(checked.address,resolved,false)
+                        resolved
+                    }else{
+                        val saved=AccountSettings.from(db.info(),checked.address,false)
+                        val merged=if(form==null) saved else saved.copy(
+                            imapHost=form.imapHost,
+                            imapPort=form.imapPort,
+                            imapSecurity=form.imapSecurity,
+                            smtpHost=form.smtpHost,
+                            smtpPort=form.smtpPort,
+                            smtpSecurity=form.smtpSecurity
+                        )
+                        db.saveAccountSettings(checked.address,merged,false)
+                        merged
+                    }
+                    val auto=effective.autoCache
+                    val skipped=receive(db,checked.address,secret,limit,false,auto,expected=db.identity())
+                    if(skipped>0) "已保存邮箱，${skipped} 封正文暂不支持" else ""
+                }catch(e:kotlinx.coroutines.CancellationException){
+                    rollbackNew()
+                    throw e
+                }catch(e:Exception){
+                    rollbackNew()
+                    throw e
                 }
-                val auto=effective.autoCache
-                val skipped=receive(db,checked.address,secret,limit,false,auto,expected=db.identity())
-                if(skipped>0) "已保存邮箱，${skipped} 封正文暂不支持" else ""
             }
             when(run){
                 is SyncRun.Completed->run.value
@@ -601,9 +618,12 @@ class MainActivity: ComponentActivity(){
    }
    var pendingRefresh by remember{mutableIntStateOf(0)}
    val pendingOpenSlot = pendingOpen.value
-   LaunchedEffect(pendingOpenSlot, ready, busy){
+   LaunchedEffect(pendingOpenSlot, ready, busy, stack.lastOrNull()){
        val slot=pendingOpenSlot?:return@LaunchedEffect
        if(!ready || busy)return@LaunchedEffect
+       // Never tear down an open compose page from a notification tap; wait until the
+       // editor exits through its own save/discard flow (or until the user leaves it).
+       if(stack.lastOrNull()=="editor")return@LaunchedEffect
        pendingOpen.value=null
        if(accounts.any{it.slot==slot}){
            choose(slot)
@@ -630,7 +650,7 @@ class MainActivity: ComponentActivity(){
       val accNow=snapshot.accounts.firstOrNull{it.slot==x.slot}?:return@withLock
       val latest=accNow.messages.firstOrNull{it.uid==x.uid}?:return@withLock
       val cache=stores.db(x.slot)
-      val stored=withContext(Dispatchers.IO){runCatching{cache.list().firstOrNull{it.uid==x.uid}?.copy(slot=x.slot)}.getOrNull()}
+      val stored=withContext(Dispatchers.IO){runCatching{cache.find(x.uid)?.copy(slot=x.slot)}.getOrNull()}
       if(stored==null){
        val cur=snapshot.accounts.firstOrNull{it.slot==x.slot}?.messages?.firstOrNull{it.uid==x.uid}
        if(cur!=null && cur.unread==latest.unread && cur.star==latest.star)
@@ -645,7 +665,9 @@ class MainActivity: ComponentActivity(){
          if(cache.identity()!=identity) throw AccountChanged()
          val owner=accNow.copy(messages=accNow.messages.map{if(it.uid==stored.uid)stored else it})
          setServerFlags(applicationContext,cache,owner,stored,latest.unread,latest.star)
-         cache.saveFor(identity,latest)
+         // The in-memory latest row may predate a body/HTML download still in flight;
+         // keep the cached content and patch only the flags the user changed.
+         cache.saveFor(identity,stored.copy(slot=x.slot).withFlagsFrom(latest))
         }
        }
        if(run is SyncRun.Skipped){
@@ -755,7 +777,7 @@ class MainActivity: ComponentActivity(){
       if(result.failed.isNotEmpty()){
        val failed=targets.filter{it.identity in result.failed}
        val restored=withContext(Dispatchers.IO){
-        failed.mapNotNull{m->runCatching{stores.db(m.slot).list().firstOrNull{it.uid==m.uid}?.copy(slot=m.slot)}.getOrNull()}
+        failed.mapNotNull{m->runCatching{stores.db(m.slot).find(m.uid)?.copy(slot=m.slot)}.getOrNull()}
        }
        snapshot=restored.fold(snapshot){acc,mail->acc.withUpdated(mail)}
        if(multi)selection=result.failed
@@ -809,8 +831,9 @@ class MainActivity: ComponentActivity(){
        if (x.body == null || oldImages) {
            if (!busy) sync(id = x.uid, mark = mark)
            else scope.launch {
-               while (busy) kotlinx.coroutines.delay(150)
-               if (open == x.identity) sync(id = x.uid, mark = mark)
+               // Stop waiting when the user leaves or switches away from this mail.
+               while (busy && open == x.identity) kotlinx.coroutines.delay(150)
+               if (open == x.identity && !busy) sync(id = x.uid, mark = mark)
            }
        } else if (mark) update(x.copy(unread = false))
        push("reader")

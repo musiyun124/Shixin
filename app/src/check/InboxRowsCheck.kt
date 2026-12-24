@@ -136,13 +136,20 @@ fun main() {
         val restored = trashed.withUpdated(s1).withUpdated(s2)
         check(restored.rowsFor(-1).map { it.mail.uid }.containsAll(listOf(10L, 11L)))
         check(restored.rowsFor(-1).size == rows2.size)
+        // Flag-only persistence must keep a freshly downloaded body/HTML and headers.
+        val cachedBody = Letter(30L, "a@example.org", "t", 1L, unread = true, star = false,
+            body = "正文", slot = 2, html = "<p>正文</p>", replyTo = "r@example.org", messageId = "mid")
+        val flagsOnly = cachedBody.withFlagsFrom(cachedBody.copy(unread = false, star = true))
+        check(!flagsOnly.unread && flagsOnly.star && flagsOnly.slot == 2)
+        check(flagsOnly.body == "正文" && flagsOnly.html == "<p>正文</p>")
+        check(flagsOnly.replyTo == "r@example.org" && flagsOnly.messageId == "mid")
         // Logo alt text must not become the inbox preview; fall back to the readable HTML text.
         check(isImageAltBoilerplate("Cloudflare logo") && isImageAltBoilerplate("ACME Logo") && !isImageAltBoilerplate("Cloudflare security update"))
         check(inboxSnippet("Cloudflare logo\nWe're emailing to let you know", "Updates to our Terms and Privacy Policy") == "We're emailing to let you know")
         val cloudflare = "<!--sx6--><html><head><style>p{color:red}</style></head><body><img alt=\"Cloudflare logo\" src=\"https://x\"><h1>Updates to our Terms and Privacy Policy</h1><p>We're emailing to let you know that we are updating our terms.</p></body></html>"
         check(inboxSnippet("Cloudflare logo", "Updates to our Terms and Privacy Policy", cloudflare) == "We're emailing to let you know that we are updating our terms.")
         check(parseBody("<body><img alt=\"Cloudflare logo\" src=\"https://x\"><p>We're emailing</p></body>", true).plain.trim().startsWith("We're emailing"))
-        println("Inbox: 47 checks OK (order, multi-account keys, row reuse, preview, dates, filters, subject threads, thread page, optimistic state and logo alt preview)")
+        println("Inbox: 48 checks OK (order, multi-account keys, row reuse, preview, dates, filters, subject threads, thread page, optimistic state, flag merge and logo alt preview)")
     } finally {
         TimeZone.setDefault(zone)
     }

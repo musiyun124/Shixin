@@ -139,6 +139,9 @@ internal fun selectedThreadMail(groups: Map<String, List<InboxThread>>, ids: Set
 
 // Optimistic inbox state: apply the local change right away and let the server sync
 // follow in the background. Rollback restores the persisted letter through withUpdated.
+// Apply only read/star flags to a freshly loaded cached row, keeping body, HTML and headers.
+internal fun Letter.withFlagsFrom(flags: Letter): Letter = copy(unread = flags.unread, star = flags.star)
+
 internal fun InboxSnapshot.withUpdated(mail: Letter): InboxSnapshot =
     InboxSnapshot(accounts.map { acc ->
         if (acc.slot != mail.slot) acc else {

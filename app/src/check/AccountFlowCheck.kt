@@ -62,5 +62,13 @@ fun main() {
     check(composeSenderName(first)==first.address)
     check(composeSenderName(first.copy(settings=AccountSettings(accountName="  工作邮箱 ")))=="工作邮箱")
     check(composeSenderName(first.copy(settings=AccountSettings(accountName="   ")))==first.address)
-    println("Account flow: account validation, scope menu, labels and fallbacks OK")
+    // Folder paging state survives mailbox refreshes but resets when the account set changes.
+    val mailRow = Letter(1L, "x@example.invalid", "t", 1L, true, false)
+    check(folderFeedScopeKey(emptyList()).isEmpty())
+    check(folderFeedScopeKey(all) == folderFeedScopeKey(all.map { it.copy(last = 99L, messages = listOf(mailRow)) }))
+    check(folderFeedScopeKey(all) != folderFeedScopeKey(listOf(first)))
+    check(folderFeedScopeKey(all) != folderFeedScopeKey(listOf(first.copy(generation = "gen-new"), second)))
+    check(folderFeedScopeKey(all) != folderFeedScopeKey(listOf(first.copy(address = "other@example.invalid"), second)))
+    check(folderFeedScopeKey(all) != folderFeedScopeKey(listOf(first.copy(slot = 5), second)))
+    println("Account flow: account validation, scope menu, labels, folder scope key and fallbacks OK")
 }

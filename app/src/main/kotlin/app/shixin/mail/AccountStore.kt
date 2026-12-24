@@ -14,10 +14,9 @@ internal fun testAccountSettings(address:String,password:String,cfg:AccountSetti
         require(validServerHost(cfg.smtpHost)){"请填写发件服务器"}
         require(cfg.smtpPort in 1..65535){"请填写正确的发件端口"}
     }
-    val old=MailRouting.of(address)
-    MailRouting.put(address,cfg)
-    try{
-        withMailStore(address,password){ store-> store.getFolder("INBOX") }
+    // Pass the candidate settings explicitly instead of temporarily publishing them to
+    // MailRouting, where background watchers could pick up unverified servers or clobber it.
+    withMailStore(address,password,cfg){ store-> store.getFolder("INBOX") }
         if(checkSmtp){
             val host=cfg.smtpHost
             val ssl=cfg.smtpSecurity==MailSecurity.SSL
@@ -34,7 +33,6 @@ internal fun testAccountSettings(address:String,password:String,cfg:AccountSetti
                 else SMTPTransport(session,URLName("smtp",host,cfg.smtpPort,null,null,null))
             try{ transport.connect(host,cfg.smtpPort,address,secret) } finally { runCatching { transport.close() } }
         }
-    }finally{ MailRouting.put(address,old) }
 }
 
 // Persist account preferences into the account's encrypted metadata.

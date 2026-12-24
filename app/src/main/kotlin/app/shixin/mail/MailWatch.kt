@@ -839,23 +839,37 @@ private suspend fun imapWatchLoop(ctx: Context, acc: AlertAccount, generation: M
                     } else {
                         if (acc.stillCurrent(ctx)) generation.ifOpen { statusStore.touchWatch(acc.owner) }
                         if (store.hasCapability("IDLE")) {
-                            while (currentCoroutineContext().isActive && !generation.isClosed) {
-                                folder.idle(true)
-                                currentCoroutineContext().ensureActive()
-                                if (generation.isClosed) return
-                                if (!acc.stillCurrent(ctx)) return
-                                generation.ifOpen { statusStore.touchWatch(acc.owner) }
-                                val outcome = MailAlertEngine.scanImap(ctx, acc, folder, SyncPolicy.WAIT)
-                                currentCoroutineContext().ensureActive()
-                                if (generation.isClosed) return
-                                if (outcome.gone) return
-                                if (!outcome.ok) {
-                                    failed = true
-                                    Log.w(TAG, "IMAP scan failed ${accLog(acc)}: ${outcome.failureReason}")
-                                    break
+                            // JavaMail swallows the 60s socket timeout inside idle(true), so on a
+                            // quiet mailbox idle(true) may not return for a long time. Refresh the
+                            // watch heartbeat independently so health never goes stale while connected.
+                            val heartbeat = CoroutineScope(currentCoroutineContext()).launch(Dispatchers.Default) {
+                                while (isActive && !generation.isClosed) {
+                                    delay(30_000L)
+                                    if (generation.isClosed) break
+                                    if (acc.stillCurrent(ctx)) generation.ifOpen { statusStore.touchWatch(acc.owner) }
                                 }
-                                if (acc.stillCurrent(ctx)) generation.ifOpen { statusStore.touchWatch(acc.owner) }
-                                failures = 0
+                            }
+                            try {
+                                while (currentCoroutineContext().isActive && !generation.isClosed) {
+                                    folder.idle(true)
+                                    currentCoroutineContext().ensureActive()
+                                    if (generation.isClosed) return
+                                    if (!acc.stillCurrent(ctx)) return
+                                    generation.ifOpen { statusStore.touchWatch(acc.owner) }
+                                    val outcome = MailAlertEngine.scanImap(ctx, acc, folder, SyncPolicy.WAIT)
+                                    currentCoroutineContext().ensureActive()
+                                    if (generation.isClosed) return
+                                    if (outcome.gone) return
+                                    if (!outcome.ok) {
+                                        failed = true
+                                        Log.w(TAG, "IMAP scan failed ${accLog(acc)}: ${outcome.failureReason}")
+                                        break
+                                    }
+                                    if (acc.stillCurrent(ctx)) generation.ifOpen { statusStore.touchWatch(acc.owner) }
+                                    failures = 0
+                                }
+                            } finally {
+                                heartbeat.cancel()
                             }
                         } else {
                             while (currentCoroutineContext().isActive && !generation.isClosed) {

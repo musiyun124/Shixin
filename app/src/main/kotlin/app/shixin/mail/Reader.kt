@@ -66,6 +66,7 @@ import kotlin.coroutines.resume
       val encoded=encodeRender(fresh)
       if(encoded.toByteArray(Charsets.UTF_8).size<3_800_000){
        vault.write(owner,LocalVault.RENDER,renderKey,encoded,4_000_000)
+       runCatching{vault.trimKind(owner,LocalVault.RENDER,32,32_000_000L)}
       }
      }
      fresh to false

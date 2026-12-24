@@ -44,6 +44,12 @@ internal fun mailboxScopeChoices(accounts: List<Account>, selectedSlot: Int): Li
 
 internal val Account.orderKey: String get() = "$slot:$address"
 
+// Stable identity of the account set a paged folder view belongs to. Message counts,
+// sync timestamps and flag edits must not reset the feed (which would lose loaded pages
+// and clear the currently open folder message).
+internal fun folderFeedScopeKey(accounts: List<Account>): String =
+    accounts.joinToString("|") { "${it.slot}:${it.address.lowercase()}:${it.generation}" }
+
 // Persist identities rather than database slots: a newly added account can reuse a slot.
 internal fun orderedAccounts(accounts: List<Account>, keys: List<String>): List<Account> {
     val byKey = accounts.associateBy { it.orderKey }

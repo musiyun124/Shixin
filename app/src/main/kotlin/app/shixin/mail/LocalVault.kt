@@ -79,6 +79,30 @@ internal class LocalVault private constructor(ctx:Context) : SQLiteOpenHelper(ct
         } finally { database.endTransaction() }
     }
     fun removeKind(owner: String, kind: String) = writableDatabase.delete("local_data", "owner=? AND kind=?", arrayOf(owner, kind))
+    // Keep the newest rows for one owner/kind within count and encoded-byte budgets.
+    fun trimKind(owner: String, kind: String, maxEntries: Int, maxBytes: Long) {
+        if (maxEntries < 0 || maxBytes < 0) return
+        val database = writableDatabase
+        database.beginTransaction()
+        try {
+            val stale = ArrayList<String>()
+            var kept = 0
+            var bytes = 0L
+            database.rawQuery(
+                "SELECT ref,length(data) FROM local_data WHERE owner=? AND kind=? ORDER BY updated DESC",
+                arrayOf(owner, kind)
+            ).use { cur ->
+                while (cur.moveToNext()) {
+                    val ref = cur.getString(0)
+                    val size = cur.getLong(1)
+                    if (kept >= maxEntries || bytes + size > maxBytes) stale.add(ref)
+                    else { kept++; bytes += size }
+                }
+            }
+            for (ref in stale) database.delete("local_data", "owner=? AND kind=? AND ref=?", arrayOf(owner, kind, ref))
+            database.setTransactionSuccessful()
+        } finally { database.endTransaction() }
+    }
     fun removeAccount(owner:String) = writableDatabase.delete("local_data","owner=?",arrayOf(owner))
     fun clearTranslations() = synchronized(GoogleCacheLock) {
         GoogleCacheLock.generation++
