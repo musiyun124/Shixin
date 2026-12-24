@@ -1,7 +1,6 @@
 package app.shixin.mail
 
 import android.view.MotionEvent
-import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.layout.Box
@@ -14,7 +13,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawOutline
-import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -75,8 +73,6 @@ internal class OlderPullController(
         private set
     var epoch by mutableIntStateOf(0)
         private set
-    var displayReveal by mutableFloatStateOf(0f)
-        private set
 
     // Real pointer down state observed by the Final-pass pointer watcher. It
     // prevents wheel/keyboard UserInput or a delayed post-UP scroll from
@@ -98,10 +94,6 @@ internal class OlderPullController(
         if (next.epoch != previous.epoch) epoch = next.epoch
     }
 
-    fun updateDisplayReveal(value: Float) {
-        displayReveal = value.coerceIn(0f, spec.maxReveal)
-    }
-
     fun matches(scope: LocalOlderScope): Boolean = olderPullScopeMatches(scope, scopeSlot, filter)
 
     // Returns the upward drag magnitude consumed into the pull. Already-dragging
@@ -113,7 +105,6 @@ internal class OlderPullController(
             return if (state.phase == OlderPullPhase.Dragging && gate) dy else 0f
         }
         apply(next)
-        displayReveal = olderPullReveal(next.raw, spec)
         return dy
     }
 
@@ -124,11 +115,6 @@ internal class OlderPullController(
         val result = state.dragDown(dy, spec)
         if (result.consumed <= 0f) return 0f
         apply(result.state)
-        displayReveal = if (result.state.phase == OlderPullPhase.Dragging) {
-            olderPullReveal(result.state.raw, spec)
-        } else {
-            0f
-        }
         return result.consumed
     }
 
@@ -175,27 +161,6 @@ internal class OlderPullController(
 
 @Composable
 internal fun OlderPullEffects(controller: OlderPullController) {
-    // The row has permanent space. Release the stretch even while waiting for I/O.
-    LaunchedEffect(controller, controller.phase, controller.epoch) {
-        val phase = controller.phase
-        val epoch = controller.epoch
-        if (phase != OlderPullPhase.Dragging && controller.displayReveal > 0f) {
-            animate(
-                initialValue = controller.displayReveal,
-                targetValue = 0f,
-                animationSpec = spring(dampingRatio = 0.9f, stiffness = 380f)
-            ) { value, _ ->
-                if (controller.phase == phase && controller.epoch == epoch) {
-                    controller.updateDisplayReveal(value)
-                }
-            }
-            // A spring stops at its visibility threshold instead of exactly 0f.
-            // Snap to exact 0f so the footer stretch finishes without residual offset.
-            if (controller.phase == phase && controller.epoch == epoch) {
-                controller.updateDisplayReveal(0f)
-            }
-        }
-    }
     LaunchedEffect(controller, controller.epoch) {
         val currentEpoch = controller.epoch
         if (controller.message != null) {
@@ -397,9 +362,6 @@ internal fun mailRowSurface(index: Int, count: Int, footerFollows: Boolean): Mod
         MailCardEdge.Middle -> Modifier
     }
 
-internal fun Density.footerStretchPx(controller: OlderPullController, gap: Dp): Float =
-    olderFooterStretch(controller.displayReveal, controller.spec.maxReveal, gap.roundToPx())
-
 @Composable
 internal fun OlderPullFooter(
     controller: OlderPullController,
@@ -418,14 +380,13 @@ internal fun OlderPullFooter(
     // into this gap without changing scroll range or painting above the row.
     Box(
         modifier = modifier.fillMaxWidth().drawBehind {
-            val bounds = Size(size.width, size.height - gap.roundToPx() + footerStretchPx(controller, gap))
+            val bounds = Size(size.width, size.height - gap.roundToPx())
             drawOutline(shape.createOutline(bounds, layoutDirection, this), card)
         }.padding(bottom = gap).heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(
-            modifier = Modifier.graphicsLayer { translationY = footerStretchPx(controller, gap) / 2f }
-                .semantics(mergeDescendants = true) {
+            modifier = Modifier.semantics(mergeDescendants = true) {
                     if (status == OlderFooter.Loading) {
                         contentDescription = status.label
                         progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate

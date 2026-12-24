@@ -222,21 +222,11 @@ internal fun hideMailBar(mailPage: Boolean, autoHide: Boolean, visible: Boolean,
 // bottom space back to WithBar.
 internal fun canReleaseMailBar(hideBar: Boolean, slideFinished: Boolean): Boolean = hideBar && slideFinished
 
-// Shrink the list's bottom padding from the reserved bar height down to the
-// system bottom inset as slide progress goes 0 -> 1, clamped on both ends.
-internal fun mailBarShrinkPx(padBottomPx: Float, systemBottomPx: Float, progress: Float): Float =
-    (padBottomPx - systemBottomPx).coerceAtLeast(0f) * progress.coerceIn(0f, 1f)
-
-// A hiding bar already uses the released 8dp end gap, so at progress = 1 the
-// footer sits at (system bottom inset + 8dp) both before and after SystemOnly
-// replaces WithBar. A visible bar keeps the current space's gap.
+// A hiding bar already uses the released 8dp end gap, so at the moment hideBar
+// flips the footer sits at (system bottom inset + 8dp), which is exactly the
+// SystemOnly resting position reached later when the slot is released.
 internal fun mailBarGapDp(hideBar: Boolean, space: MailBottomSpace): Int =
     if (hideBar) MailBottomSpace.SystemOnly.gapDp else space.gapDp
-
-// Fill only the existing end gap. The list translates by the same amount, so
-// neither measured content height nor the bottom edge changes while pulling.
-internal fun olderFooterStretch(reveal: Float, maxReveal: Float, gap: Int): Float =
-    if (maxReveal <= 0f) 0f else (reveal / maxReveal).coerceIn(0f, 1f) * gap
 
 internal fun olderPullGate(
     interactive: Boolean,

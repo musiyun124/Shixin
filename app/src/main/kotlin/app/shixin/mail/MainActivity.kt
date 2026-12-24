@@ -912,6 +912,7 @@ class MainActivity: ComponentActivity(){
        // Outside Scaffold and before consumeWindowInsets: same inset union that
        // COUI Scaffold uses for pad.bottom when its bottomBar slot is empty.
        val systemBottomPx = WindowInsets.systemBars.union(WindowInsets.displayCutout).getBottom(density).toFloat()
+       val systemBottomDp = with(density){ systemBottomPx.toDp() }
        val hideBar=hideMailBar(inbox,autoHideBar,barVisible,remoteSel)
        // A show request immediately reinstates the measured slot. Keep a released
        // slot empty across later gestures until visibility or page mode changes.
@@ -976,8 +977,9 @@ class MainActivity: ComponentActivity(){
         }){pad->
         val inset=remember(header,pad,density){header.contentPadding(pad,density)}
         // BatchBar/FolderBatchBar selection modes do not shrink bottom space.
-        val animatedInset = remember(inset, barSlide, density, systemBottomPx, remoteSel, selecting) {
-            AnimatedMailInset(inset, barSlide, density, systemBottomPx, enabled = !remoteSel && !selecting)
+        // A one-shot composition swap on hideBar: the list bottom is already final.
+        val listInset = remember(inset, hideBar, systemBottomDp, remoteSel, selecting) {
+            if (!remoteSel && !selecting && hideBar) HidingMailInset(inset, systemBottomDp) else inset
         }
         val contactInset=remember(contactHeader,pad,density){contactHeader.contentPadding(pad,density)}
         Column(Modifier.fillMaxSize().consumeWindowInsets(pad).then(ime)){
@@ -1116,9 +1118,8 @@ class MainActivity: ComponentActivity(){
                     .olderPullPointerInput(olderPull,canPullOlder,canLoadOlder,startOlderLoad)
                     .olderPullAccessibility(olderAccessible,olderPull,canPullOlder,canLoadOlder,startOlderLoad)
                     .then(if(remoteSel)Modifier else Modifier.nestedScroll(header.nestedScrollConnection))
-                    .graphicsLayer { translationY = if(footerVisible) -footerStretchPx(olderPull, endGap) else 0f }
                     .fillMaxSize().padding(horizontal = 16.dp),
-                contentPadding = if(remoteSel)pad else animatedInset,
+                contentPadding = if(remoteSel)pad else listInset,
                 overscrollEffect = null
             ) {
                 item(key = "inbox-header", contentType = "header") {
@@ -2019,18 +2020,14 @@ private val addContactIcon by lazy{readerStroke("AddContact","M12 4V20 M4 12H20"
 
 private val BottomBarTravel = 120.dp // animation distance, never used as content padding
 
-// Wraps the home list padding so its bottom edge follows the bar slide 0..1 in
-// the measure phase. barSlide.value is read ONLY in calculateBottomPadding()
-// (called by LazyList's measure policy in its measure lambda), never in
-// composition, so the 240ms slide causes re-measure without page recomposition.
-// Once bottomSpace releases to SystemOnly, base bottom equals systemBottomPx,
-// making mailBarShrinkPx zero and the slot handoff an exact no-op.
-private class AnimatedMailInset(
+// Wraps the home list padding so a hiding bar swaps the reserved bottom slot to
+// the system safe area in one composition step instead of shrinking per frame.
+// hideBar flips at the very start of the 240ms slide-out, so the list is already
+// at its final bottom (systemBottomDp + the released 8dp end gap) before the
+// user can scroll down to it, and the later SystemOnly slot release is a no-op.
+private class HidingMailInset(
     private val base: PaddingValues,
-    private val barSlide: State<Float>,
-    private val density: Density,
-    private val systemBottomPx: Float,
-    private val enabled: Boolean
+    private val bottom: Dp
 ) : PaddingValues {
     override fun calculateLeftPadding(layoutDirection: LayoutDirection): Dp =
         base.calculateLeftPadding(layoutDirection)
@@ -2040,15 +2037,7 @@ private class AnimatedMailInset(
     override fun calculateRightPadding(layoutDirection: LayoutDirection): Dp =
         base.calculateRightPadding(layoutDirection)
 
-    override fun calculateBottomPadding(): Dp {
-        val baseBottom = base.calculateBottomPadding()
-        if (!enabled) return baseBottom
-        val end = with(density) { BottomBarTravel.toPx() }
-        val progress = if (end <= 0f) 0f else (barSlide.value / end).coerceIn(0f, 1f)
-        val basePx = with(density) { baseBottom.toPx() }
-        val bottomPx = (basePx - mailBarShrinkPx(basePx, systemBottomPx, progress)).coerceAtLeast(0f)
-        return with(density) { bottomPx.toDp() }
-    }
+    override fun calculateBottomPadding(): Dp = bottom
 }
 
 @Composable private fun bottomBarSlide(visible:Boolean):State<Float> {
