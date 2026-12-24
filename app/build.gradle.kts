@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 146
-  versionName = "0.6.126-pull-blank-fix"
+  versionCode = 147
+  versionName = "0.6.127-pull-hold-fix"
  }
  buildFeatures { compose = true }
  packaging {

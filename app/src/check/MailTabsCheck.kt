@@ -227,17 +227,11 @@ fun main() {
     check(!hideMailBar(false,true,false,false))
     check(!hideMailBar(true,false,false,false))
     check(!hideMailBar(true,true,false,true)) // local or remote batch toolbar
-    check(!canReleaseMailBar(false,false,false,pullIdle.phase,0f))
-    check(!canReleaseMailBar(true,true,false,pullIdle.phase,0f)) // fling
-    check(!canReleaseMailBar(true,false,true,pullIdle.phase,0f)) // resting finger at bottom
-    check(!canReleaseMailBar(true,false,false,pullAt.phase,0f))
-    check(!canReleaseMailBar(true,false,false,pullAtRelease.state.phase,0.25f))
-    check(!canReleaseMailBar(true,false,false,pullCancelled.phase,1f))
-    check(canReleaseMailBar(true,false,false,pullAtRelease.state.phase,0f)) // no network wait
-    check(canReleaseMailBar(true,false,false,pullCancelled.phase,0f))
-    check(canReleaseMailBar(true,false,false,pullIdle.phase,0f))
-    check(canReleaseMailBar(true,false,false,pullIdle.phase,0.01f)) // spring ends inside its threshold
-    check(!canReleaseMailBar(true,false,false,pullIdle.phase,0.25f)) // visibly stretched still waits
+    // Release as soon as the hide slide finishes, regardless of touch/fling/pull state.
+    check(canReleaseMailBar(true,true))
+    check(!canReleaseMailBar(true,false)) // slide still running keeps the slot to avoid jumping
+    check(!canReleaseMailBar(false,true)) // bar visible or reshow requested keeps the slot
+    check(!canReleaseMailBar(false,false))
     val shown=MailBottomSpace.WithBar
     val hidden=MailBottomSpace.SystemOnly
     check(shown.includeBar && shown.gapDp==16)

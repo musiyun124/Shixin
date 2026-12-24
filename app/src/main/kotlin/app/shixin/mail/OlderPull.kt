@@ -190,7 +190,7 @@ internal fun OlderPullEffects(controller: OlderPullController) {
                 }
             }
             // A spring stops at its visibility threshold instead of exactly 0f.
-            // Snap so the settled state can release the hidden bottom bar slot.
+            // Snap to exact 0f so the footer stretch finishes without residual offset.
             if (controller.phase == phase && controller.epoch == epoch) {
                 controller.updateDisplayReveal(0f)
             }

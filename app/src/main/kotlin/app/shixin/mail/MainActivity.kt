@@ -993,13 +993,12 @@ class MainActivity: ComponentActivity(){
                // Drop the slot only once, never animate the list's scroll range.
                // Scaffold then provides its system/cutout inset to both the list
                // and consumeWindowInsets(pad) above imePadding, with no double pad.
-               LaunchedEffect(olderPull, list, barSlide, density) {
+               LaunchedEffect(barSlide, hideBar, density) {
                    val end = with(density) { BottomBarTravel.toPx() }
                    snapshotFlow {
-                       canReleaseMailBar(kotlin.math.abs(barSlide.value - end) < 0.5f, list.isScrollInProgress,
-                           olderPull.pointerDown, olderPull.phase, olderPull.displayReveal)
+                       canReleaseMailBar(hideBar, kotlin.math.abs(barSlide.value - end) < 0.5f)
                    }.first { it }
-                   bottomSpace = MailBottomSpace.SystemOnly
+                   if (hideBar) bottomSpace = MailBottomSpace.SystemOnly
                }
            }
            val endGap = bottomSpace.gapDp.dp

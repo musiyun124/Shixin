@@ -215,16 +215,12 @@ internal enum class MailBottomSpace(val includeBar: Boolean, val gapDp: Int) {
 internal fun hideMailBar(mailPage: Boolean, autoHide: Boolean, visible: Boolean, selecting: Boolean): Boolean =
     mailPage && autoHide && !visible && !selecting
 
-// A hide may finish before UP, during a fling or while the footer springs back.
-// Wait for all four to settle once, not on every subsequent pointer down.
-// The spring-back ends within its visibility threshold, so a sub-pixel
-// reveal is already settled; otherwise the hidden bar slot would stay reserved.
-internal const val OLDER_PULL_SETTLED_REVEAL = 0.05f
-
-internal fun canReleaseMailBar(
-    slideFinished: Boolean, scrolling: Boolean, pointerDown: Boolean, phase: OlderPullPhase, reveal: Float
-): Boolean = slideFinished && !scrolling && !pointerDown && phase != OlderPullPhase.Dragging &&
-    reveal <= OLDER_PULL_SETTLED_REVEAL
+// The hidden bar's reserved slot itself is the blank space, so release it as
+// soon as the slide-out animation finishes without waiting for finger-up,
+// fling settle or pull spring-back. While the slide is still running, keep the
+// slot to avoid a jump. When the bar shows again, remember(hideBar) resets the
+// bottom space back to WithBar.
+internal fun canReleaseMailBar(hideBar: Boolean, slideFinished: Boolean): Boolean = hideBar && slideFinished
 
 // Fill only the existing end gap. The list translates by the same amount, so
 // neither measured content height nor the bottom edge changes while pulling.
