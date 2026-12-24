@@ -996,7 +996,7 @@ class MainActivity: ComponentActivity(){
                LaunchedEffect(olderPull, list, barSlide, density) {
                    val end = with(density) { BottomBarTravel.toPx() }
                    snapshotFlow {
-                       canReleaseMailBar(barSlide.value == end, list.isScrollInProgress,
+                       canReleaseMailBar(kotlin.math.abs(barSlide.value - end) < 0.5f, list.isScrollInProgress,
                            olderPull.pointerDown, olderPull.phase, olderPull.displayReveal)
                    }.first { it }
                    bottomSpace = MailBottomSpace.SystemOnly

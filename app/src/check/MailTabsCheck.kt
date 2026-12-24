@@ -236,6 +236,8 @@ fun main() {
     check(canReleaseMailBar(true,false,false,pullAtRelease.state.phase,0f)) // no network wait
     check(canReleaseMailBar(true,false,false,pullCancelled.phase,0f))
     check(canReleaseMailBar(true,false,false,pullIdle.phase,0f))
+    check(canReleaseMailBar(true,false,false,pullIdle.phase,0.01f)) // spring ends inside its threshold
+    check(!canReleaseMailBar(true,false,false,pullIdle.phase,0.25f)) // visibly stretched still waits
     val shown=MailBottomSpace.WithBar
     val hidden=MailBottomSpace.SystemOnly
     check(shown.includeBar && shown.gapDp==16)

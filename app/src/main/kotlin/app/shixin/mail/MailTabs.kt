@@ -217,9 +217,14 @@ internal fun hideMailBar(mailPage: Boolean, autoHide: Boolean, visible: Boolean,
 
 // A hide may finish before UP, during a fling or while the footer springs back.
 // Wait for all four to settle once, not on every subsequent pointer down.
+// The spring-back ends within its visibility threshold, so a sub-pixel
+// reveal is already settled; otherwise the hidden bar slot would stay reserved.
+internal const val OLDER_PULL_SETTLED_REVEAL = 0.05f
+
 internal fun canReleaseMailBar(
     slideFinished: Boolean, scrolling: Boolean, pointerDown: Boolean, phase: OlderPullPhase, reveal: Float
-): Boolean = slideFinished && !scrolling && !pointerDown && phase != OlderPullPhase.Dragging && reveal == 0f
+): Boolean = slideFinished && !scrolling && !pointerDown && phase != OlderPullPhase.Dragging &&
+    reveal <= OLDER_PULL_SETTLED_REVEAL
 
 // Fill only the existing end gap. The list translates by the same amount, so
 // neither measured content height nor the bottom edge changes while pulling.

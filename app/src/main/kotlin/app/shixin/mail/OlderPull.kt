@@ -189,6 +189,11 @@ internal fun OlderPullEffects(controller: OlderPullController) {
                     controller.updateDisplayReveal(value)
                 }
             }
+            // A spring stops at its visibility threshold instead of exactly 0f.
+            // Snap so the settled state can release the hidden bottom bar slot.
+            if (controller.phase == phase && controller.epoch == epoch) {
+                controller.updateDisplayReveal(0f)
+            }
         }
     }
     LaunchedEffect(controller, controller.epoch) {
