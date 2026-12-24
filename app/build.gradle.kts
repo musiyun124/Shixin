@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 149
-  versionName = "0.6.129-pull-static-fix"
+  versionCode = 150
+  versionName = "0.6.130-notice-card-ui"
  }
  buildFeatures { compose = true }
  packaging {

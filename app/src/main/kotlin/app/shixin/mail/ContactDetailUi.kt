@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import com.itos.coui.icon.Icon
 import com.itos.coui.layout.Divider
+import com.itos.coui.theme.CouiTheme
 
 private enum class ContactOverlayScreen { DETAIL, EDIT, PICKER }
 
@@ -425,6 +426,58 @@ private val contactChevronRight: ImageVector by lazy {
     ).build()
 }
 
+// Counter-clockwise restore arrow for "恢复自动识别", same geometry as the folder restore icon.
+private val contactRestoreIcon: ImageVector by lazy {
+    ImageVector.Builder("ContactNoticeRestore", 24.dp, 24.dp, 24f, 24f).addPath(
+        pathData = PathParser().parsePathString("M4 12A8 8 0 1 1 6.3 17.7 M4 6V12H10").toNodes(),
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = 1.8f,
+        strokeLineCap = StrokeCap.Round,
+        strokeLineJoin = StrokeJoin.Round
+    ).build()
+}
+
+// Full-radius pill tag for the notice type card header (auto green / manual accent).
+@Composable
+private fun ContactNoticeBadge(text: String, background: Color, foreground: Color) {
+    Box(
+        Modifier.clip(RoundedCornerShape(50)).background(background)
+            .padding(horizontal = 12.dp, vertical = 4.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        T(text, 13, true, foreground, lines = 1)
+    }
+}
+
+// Trailing-icon action row of the notice type card; disabled rows dim text and icon to .38f.
+@Composable
+private fun ContactNoticeAction(
+    label: String,
+    color: Color,
+    icon: ImageVector,
+    enabled: Boolean,
+    onClick: () -> Unit
+) {
+    val alpha = if (enabled) 1f else .38f
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp)
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        T(
+            label, 15, c = color.copy(alpha = alpha),
+            m = Modifier.weight(1f), lines = 1
+        )
+        Icon(
+            modifier = Modifier.size(17.dp),
+            imageVector = icon,
+            contentDescription = null,
+            tint = colors.onSurfaceVariant.copy(alpha = alpha)
+        )
+    }
+}
+
 @Composable
 private fun ContactActionEntry(
     icon: ImageVector,
@@ -488,6 +541,7 @@ private fun ContactDetailPage(
     val primaryManual = primaryEmail.isNotBlank() && noticeResolver.manualValue(primaryEmail) != null
     val canSetNotice = isValidContactEmail(primaryEmail)
     val canModify = store.ready && !store.saving
+    val dark = CouiTheme.isDark
 
     fun applyNotice(value: Boolean?) {
         if (!canModify) return
@@ -670,50 +724,55 @@ private fun ContactDetailPage(
             if (canSetNotice) {
                 MailForm("发件类型") {
                     Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
+                        Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         T(
                             if (primaryNotice) "通知号" else "普通发件人",
-                            15, true, colors.onSurface,
+                            20, true, colors.onSurface,
                             m = Modifier.weight(1f), lines = 1
                         )
-                        T(
-                            if (primaryManual) "手动设置" else "自动识别",
-                            12, c = colors.onSurfaceVariant, lines = 1
-                        )
-                    }
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.End
-                    ) {
-                        if (primaryNotice) {
-                            ContactLinkText(
-                                "设为普通地址",
-                                enabled = canModify,
-                                color = colors.accentOnSurface,
-                                modifier = Modifier.heightIn(min = 44.dp),
-                                onClick = { if (canModify) applyNotice(false) }
+                        if (primaryManual) {
+                            ContactNoticeBadge(
+                                text = "手动设置",
+                                background = colors.accentOnSurface.copy(alpha = .12f),
+                                foreground = colors.accentOnSurface
                             )
                         } else {
-                            ContactLinkText(
-                                "标记为通知号",
-                                enabled = canModify,
-                                color = colors.accentOnSurface,
-                                modifier = Modifier.heightIn(min = 44.dp),
-                                onClick = { if (canModify) applyNotice(true) }
+                            ContactNoticeBadge(
+                                text = "自动识别",
+                                background = if (dark) Color(0xFF1D3A2A) else Color(0xFFE8F5EC),
+                                foreground = if (dark) Color(0xFFBFE6CB) else Color(0xFF1E6B3A)
                             )
                         }
-                        if (primaryManual) {
-                            ContactLinkText(
-                                "恢复自动识别",
-                                enabled = canModify,
-                                color = colors.onSurfaceVariant,
-                                modifier = Modifier.heightIn(min = 44.dp),
-                                onClick = { if (canModify) applyNotice(null) }
-                            )
-                        }
+                    }
+                    Divider(startIndent = 16.dp, endIndent = 16.dp)
+                    if (primaryNotice) {
+                        ContactNoticeAction(
+                            label = "设为普通地址",
+                            color = colors.accentOnSurface,
+                            icon = contactChevronRight,
+                            enabled = canModify,
+                            onClick = { if (canModify) applyNotice(false) }
+                        )
+                    } else {
+                        ContactNoticeAction(
+                            label = "设为通知号",
+                            color = colors.accentOnSurface,
+                            icon = contactChevronRight,
+                            enabled = canModify,
+                            onClick = { if (canModify) applyNotice(true) }
+                        )
+                    }
+                    if (primaryManual) {
+                        Divider(startIndent = 16.dp, endIndent = 16.dp)
+                        ContactNoticeAction(
+                            label = "恢复自动识别",
+                            color = colors.onSurfaceVariant,
+                            icon = contactRestoreIcon,
+                            enabled = canModify,
+                            onClick = { if (canModify) applyNotice(null) }
+                        )
                     }
                 }
             }

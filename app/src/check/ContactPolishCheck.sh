@@ -330,8 +330,19 @@ require("applyNotice", notice_write, r"store\s*\.\s*setNotice\s*\(\s*primaryEmai
 forbid("applyNotice", notice_write, r"\btoast\s*\.\s*show\s*\(", "success toast on notice write")
 if len(re.findall(r"\bstore\s*\.\s*setNotice\s*\(", detail_page)) != 1:
     fail("ContactDetailPage must write notice only through applyNotice")
-for label in ("通知号", "普通发件人", "手动设置", "自动识别", "设为普通地址", "标记为通知号", "恢复自动识别"):
+for label in (
+    "通知号",
+    "普通发件人",
+    "手动设置",
+    "自动识别",
+    "设为普通地址",
+    "设为通知号",
+    "恢复自动识别",
+):
     require("ContactDetailPage", detail_page, '"' + re.escape(label) + '"', "manual notice label: " + label)
+for old_label in ("标记为通知号", "当前识别类型"):
+    forbid("ContactDetailPage", detail_page, old_label, "removed notice label: " + old_label)
+    forbid("ContactDetailUi", norm(detail_pair[0]), old_label, "removed notice label in file: " + old_label)
 for arg in ("false", "true", "null"):
     require(
         "ContactDetailPage",
@@ -339,6 +350,202 @@ for arg in ("false", "true", "null"):
         r"if\s*\(\s*canModify\s*\)\s*applyNotice\s*\(\s*" + arg + r"\s*\)",
         "guarded applyNotice(" + arg + ")",
     )
+
+# 1b. Notice type card layout: pill badge header, inset dividers, trailing-icon action rows.
+def call_args(normalized, name):
+    """Balanced-paren argument lists of every call to name inside normalized text."""
+    found = []
+    for match in re.finditer(r"\b" + re.escape(name) + r"\s*\(", normalized):
+        opening = match.end() - 1
+        depth = 0
+        for index in range(opening, len(normalized)):
+            if normalized[index] == "(":
+                depth += 1
+            elif normalized[index] == ")":
+                depth -= 1
+                if depth == 0:
+                    found.append(normalized[opening + 1:index])
+                    break
+    return found
+
+
+notice_body, _ = block_after_marker(
+    "ContactDetailPage",
+    detail_page_no,
+    detail_page_st,
+    r"if\s*\(\s*canSetNotice\s*\)",
+    "notice type card",
+)
+notice_section = norm(notice_body)
+require(
+    "notice card header",
+    notice_section,
+    r'T\s*\(\s*if\s*\(\s*primaryNotice\s*\)\s*"通知号"\s*else\s*"普通发件人"\s*,\s*20\s*,\s*true\s*,\s*colors\s*\.\s*onSurface',
+    "large bold notice type title",
+)
+forbid(
+    "notice card header",
+    notice_section,
+    r'"当前识别类型"',
+    "removed notice subtitle",
+)
+require("ContactDetailPage", detail_page, r"\bCouiTheme\s*\.\s*isDark\b", "notice badge reads dark theme")
+require(
+    "ContactDetailUi",
+    norm(detail_pair[0]),
+    r"import\s+com\.itos\.coui\.theme\.CouiTheme\b",
+    "COUI theme import",
+)
+badge_calls = call_args(notice_section, "ContactNoticeBadge")
+if len(badge_calls) != 2:
+    fail("notice card expected exactly two ContactNoticeBadge calls, got " + str(len(badge_calls)))
+badge_by_text = {}
+for args in badge_calls:
+    label_match = re.search(r'\btext\s*=\s*"([^"]+)"', args)
+    if not label_match:
+        fail("notice card badge missing text: " + args)
+    badge_by_text[label_match.group(1)] = args
+if sorted(badge_by_text) != ["手动设置", "自动识别"]:
+    fail("notice card badges must be 自动识别/手动设置, got " + str(sorted(badge_by_text)))
+auto_badge = badge_by_text["自动识别"]
+require(
+    "notice auto badge",
+    auto_badge,
+    r"background\s*=\s*if\s*\(\s*dark\s*\)\s*Color\s*\(\s*0xFF1D3A2A\s*\)\s*else\s*Color\s*\(\s*0xFFE8F5EC\s*\)",
+    "dark/light green pill background",
+)
+require(
+    "notice auto badge",
+    auto_badge,
+    r"foreground\s*=\s*if\s*\(\s*dark\s*\)\s*Color\s*\(\s*0xFFBFE6CB\s*\)\s*else\s*Color\s*\(\s*0xFF1E6B3A\s*\)",
+    "dark/light green pill text",
+)
+manual_badge = badge_by_text["手动设置"]
+require(
+    "notice manual badge",
+    manual_badge,
+    r"background\s*=\s*colors\s*\.\s*accentOnSurface\s*\.\s*copy\s*\(\s*alpha\s*=\s*\.\s*12f\s*\)",
+    "accent tinted manual pill background",
+)
+require(
+    "notice manual badge",
+    manual_badge,
+    r"foreground\s*=\s*colors\s*\.\s*accentOnSurface\b",
+    "accent manual pill text",
+)
+badge_no, _ = extract_fun("ContactDetailUi", detail_pair, "ContactNoticeBadge")
+badge = norm(badge_no)
+require("ContactNoticeBadge", badge, r"RoundedCornerShape\s*\(\s*50\s*\)", "full-radius pill shape")
+require(
+    "ContactNoticeBadge",
+    badge,
+    r"\.clip\s*\(\s*RoundedCornerShape\s*\(\s*50\s*\)\s*\)\s*\.\s*background\s*\(\s*background\s*\)",
+    "pill background",
+)
+require(
+    "ContactNoticeBadge",
+    badge,
+    r"padding\s*\(\s*horizontal\s*=\s*12\s*\.\s*dp\s*,\s*vertical\s*=\s*4\s*\.\s*dp\s*\)",
+    "pill padding",
+)
+require(
+    "ContactNoticeBadge",
+    badge,
+    r"T\s*\(\s*text\s*,\s*13\s*,\s*true\s*,\s*foreground\s*,\s*lines\s*=\s*1\s*\)",
+    "single-line semibold pill label",
+)
+divider_count = len(
+    re.findall(r"Divider\s*\(\s*startIndent\s*=\s*16\.dp\s*,\s*endIndent\s*=\s*16\.dp\s*\)", notice_section)
+)
+if divider_count != 2:
+    fail("notice card expected two inset dividers, got " + str(divider_count))
+notice_actions = call_args(notice_section, "ContactNoticeAction")
+if len(notice_actions) != 3:
+    fail("notice card expected three ContactNoticeAction rows, got " + str(len(notice_actions)))
+notice_rows = (
+    ("设为普通地址", "colors.accentOnSurface", "contactChevronRight", "applyNotice(false)"),
+    ("设为通知号", "colors.accentOnSurface", "contactChevronRight", "applyNotice(true)"),
+    ("恢复自动识别", "colors.onSurfaceVariant", "contactRestoreIcon", "applyNotice(null)"),
+)
+for label, color, icon, guard in notice_rows:
+    matching = [
+        args for args in notice_actions
+        if re.search(r'\blabel\s*=\s*"' + re.escape(label) + r'"', args)
+    ]
+    if len(matching) != 1:
+        fail("notice card expected exactly one action row: " + label)
+    args = matching[0]
+    require("notice row " + label, args, r"\bcolor\s*=\s*" + re.escape(color) + r"\b", "label color")
+    require("notice row " + label, args, r"\bicon\s*=\s*" + icon + r"\b", "trailing icon")
+    require("notice row " + label, args, r"\benabled\s*=\s*canModify\b", "disabled while busy or not ready")
+    require(
+        "notice row " + label,
+        args,
+        r"onClick\s*=\s*\{\s*if\s*\(\s*canModify\s*\)\s*" + re.escape(guard),
+        "guarded notice write",
+    )
+notice_action_no, _ = extract_fun("ContactDetailUi", detail_pair, "ContactNoticeAction")
+notice_action = norm(notice_action_no)
+require(
+    "ContactNoticeAction",
+    notice_action,
+    r"heightIn\s*\(\s*min\s*=\s*48\s*\.\s*dp\s*\)",
+    "48dp action row",
+)
+require(
+    "ContactNoticeAction",
+    notice_action,
+    r"clickable\s*\(\s*enabled\s*=\s*enabled\s*,\s*role\s*=\s*Role\s*\.\s*Button\s*,\s*onClick\s*=\s*onClick\s*\)",
+    "accessible disabled-aware click",
+)
+require(
+    "ContactNoticeAction",
+    notice_action,
+    r"val\s+alpha\s*=\s*if\s*\(\s*enabled\s*\)\s*1f\s*else\s*\.\s*38f",
+    "disabled alpha",
+)
+require(
+    "ContactNoticeAction",
+    notice_action,
+    r"T\s*\(\s*label\s*,\s*15\s*,\s*c\s*=\s*color\s*\.\s*copy\s*\(\s*alpha\s*=\s*alpha\s*\)",
+    "dimmed action label",
+)
+require(
+    "ContactNoticeAction",
+    notice_action,
+    r"Modifier\s*\.\s*size\s*\(\s*17\s*\.\s*dp\s*\)",
+    "17dp trailing icon",
+)
+require(
+    "ContactNoticeAction",
+    notice_action,
+    r"tint\s*=\s*colors\s*\.\s*onSurfaceVariant\s*\.\s*copy\s*\(\s*alpha\s*=\s*alpha\s*\)",
+    "dimmed grey trailing icon",
+)
+forbid("notice card", notice_section, r"\bContactLinkText\s*\(", "legacy right-aligned link actions")
+forbid("notice card", notice_section, r"Arrangement\s*\.\s*End", "legacy right-aligned action row")
+forbid(
+    "notice card",
+    notice_section,
+    r'if\s*\(\s*primaryManual\s*\)\s*"手动设置"\s*else\s*"自动识别"',
+    "legacy plain grey notice status text",
+)
+restore_icon_match = re.search(
+    r"\bval\s+contactRestoreIcon\b.*?\.build\s*\(\s*\)", detail_pair[0], re.S
+)
+if not restore_icon_match:
+    fail("ContactDetailUi missing contactRestoreIcon definition")
+restore_icon = norm(restore_icon_match.group(0))
+require("contactRestoreIcon", restore_icon, r'"M4 12A8 8 0 1 1 6\.3 17\.7 M4 6V12H10"', "restore arrow path")
+require("contactRestoreIcon", restore_icon, r"strokeLineWidth\s*=\s*1\.8f", "restore stroke width")
+require("contactRestoreIcon", restore_icon, r"strokeLineCap\s*=\s*StrokeCap\s*\.\s*Round", "restore round cap")
+require("contactRestoreIcon", restore_icon, r"strokeLineJoin\s*=\s*StrokeJoin\s*\.\s*Round", "restore round join")
+require(
+    "contactRestoreIcon",
+    restore_icon,
+    r"stroke\s*=\s*SolidColor\s*\(\s*Color\s*\.\s*Black\s*\)",
+    "tintable restore stroke",
+)
 
 overlay_no, _ = extract_fun("ContactDetailUi", detail_pair, "ContactOverlay")
 overlay = norm(overlay_no)
@@ -829,6 +1036,9 @@ require(
 
 print(
     "Contact polish check OK: detail lightweight actions/copy toast; "
+    "notice card = 20sp title + full-radius 自动识别/手动设置 pill + inset dividers + "
+    "设为普通地址/设为通知号/恢复自动识别 rows with chevron/restore icon, .38f disabled alpha, "
+    "no legacy 标记为通知号/当前识别类型 labels; "
     "no saving status and retained errors/save state; compact placeholder-free BasicTextField fields, "
     "默认邮箱 label and deletable default email rows, multiline note, fixed save button; pure email-rule tests referenced; "
     "home recent->VIP->all, collapsible full recent, no secondary dialog, notification arrow guards OK; "
