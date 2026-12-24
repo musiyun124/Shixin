@@ -216,6 +216,34 @@ fun main(){
     selection = toggleRecipientPickerSelection(selection, "work@example.com", selectable = true)
     check(selection == setOf("home@example.org"))
 
+    // Duplicate addresses — the same mailbox twice inside one contact, or two contacts
+    // sharing a mailbox — must collapse to a single row: the picker keys its LazyColumn
+    // items by address, so a repeated key crashed the dialog with
+    // "Key ... was already used". A contact left with no unique address drops out.
+    val duplicatePeople = listOf(
+        SavedContact(id="d-one", name="Dana", emails=listOf("shared@example.com","SHARED@example.com","own@example.com")),
+        SavedContact(id="d-two", name="Eve", emails=listOf("shared@example.com")),
+        SavedContact(id="d-three", name="Frank", emails=listOf("  ","frank@example.com","FRANK@example.com"))
+    )
+    val duplicateModel = buildRecipientPickerModel(duplicatePeople)
+    check(duplicateModel.totalEntries == 3) { "duplicate addresses must collapse to one row each" }
+    check(duplicateModel.totalContacts == 2) { "a contact with only duplicate addresses drops out" }
+    val duplicateRows = duplicateModel.groups.flatMap { group -> group.entries }
+    val duplicateKeys = duplicateRows.map { it.key }
+    check(duplicateKeys.size == duplicateKeys.toSet().size) { "picker keys must be unique: $duplicateKeys" }
+    check(duplicateKeys.sorted() == listOf("frank@example.com","own@example.com","shared@example.com"))
+    val sharedRow = duplicateRows.first { it.key == "shared@example.com" }
+    check(sharedRow.contactId == "d-one" && sharedRow.address == "shared@example.com" && sharedRow.primary)
+    val ownRow = duplicateRows.first { it.key == "own@example.com" }
+    check(ownRow.contactId == "d-one" && !ownRow.primary)
+    check(duplicateRows.none { it.key.isEmpty() }) { "blank addresses must never become a row" }
+    check(chosenPickerAddresses(setOf("shared@example.com","frank@example.com"), duplicateModel)
+        == listOf("shared@example.com","frank@example.com"))
+    // Search matches the whole contact, so Dana keeps both unique rows and Eve (only a
+    // duplicate address) stays out of the result.
+    check(buildRecipientPickerModel(duplicatePeople, "shared").totalEntries == 2)
+    check(buildRecipientPickerModel(duplicatePeople, "shared").totalContacts == 1)
+
     // Letter index column: every letter A-Z plus # is always offered, and letters
     // without a group resolve to no anchor so tapping them stays a no-op.
     check(recipientPickerIndexLetters.size == 27)

@@ -136,6 +136,8 @@ internal fun RecipientContactPickerDialog(
     }
     val activeSelected = remember(selected, existingKeys) { selected - existingKeys }
     val chosen = remember(activeSelected, allModel) { chosenPickerAddresses(activeSelected, allModel) }
+    // The confirm action lives in the title row now; it stays inert until a row is picked.
+    val canAdd = enabled && chosen.isNotEmpty()
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -161,6 +163,23 @@ internal fun RecipientContactPickerDialog(
                         field.pickerTitle, 18, true, colors.onSurface,
                         Modifier.weight(1f).padding(start = 4.dp), lines = 1
                     )
+                    // Top-right confirm, matching the 编辑 button on the contact detail page.
+                    Box(
+                        Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp))
+                            .semantics { contentDescription = "添加（${chosen.size}）" }
+                            .clickable(enabled = canAdd, role = Role.Button) {
+                                if (canAdd) onConfirm(chosen)
+                            }
+                            .padding(horizontal = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        T(
+                            "添加（${chosen.size}）", 15, true,
+                            if (canAdd) colors.accentOnSurface
+                            else colors.accentOnSurface.copy(alpha = .38f),
+                            lines = 1
+                        )
+                    }
                 }
                 RecipientPickerSearchBar(query) { query = it }
                 when {
@@ -222,7 +241,7 @@ internal fun RecipientContactPickerDialog(
                                     }
                                     items(
                                         count = group.entries.size,
-                                        key = { index -> group.entries[index].key },
+                                        key = { index -> "${group.letter}:$index:${group.entries[index].key}" },
                                         contentType = { "entry" }
                                     ) { index ->
                                         val entry = group.entries[index]
@@ -251,17 +270,6 @@ internal fun RecipientContactPickerDialog(
                                 modifier = Modifier.align(Alignment.CenterEnd).padding(end = 2.dp)
                             )
                         }
-                    }
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    Action("取消") { onDismiss() }
-                    Spacer(Modifier.width(8.dp))
-                    Action("添加（${chosen.size}）", enabled && chosen.isNotEmpty(), primary = true) {
-                        if (enabled && chosen.isNotEmpty()) onConfirm(chosen)
                     }
                 }
             }

@@ -4,6 +4,11 @@ import java.util.concurrent.ConcurrentHashMap
 
 internal const val CONTACT_INDEX_MIN_PEOPLE = 8
 
+// Persisted view state for the contact home page. The fold flag lives in the same
+// "sample" SharedPreferences file the app already uses for its other preferences.
+internal const val CONTACT_RECENT_FOLD_KEY = "contactRecentCollapsed"
+internal const val CONTACT_RECENT_FOLD_DEFAULT = false
+
 internal enum class ContactAction { NEW, MAILBOXES, TOGGLE_RECENT }
 
 // Pure fold controller for the home recent section. Defaults to expanded so all

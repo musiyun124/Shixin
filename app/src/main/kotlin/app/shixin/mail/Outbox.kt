@@ -304,6 +304,10 @@ internal fun buildRecipientPickerModel(
         .sortedWith(contactIndexComparator)
         .toList()
     val grouped = LinkedHashMap<String, MutableList<RecipientPickerEntry>>()
+    // One row per address: Compose keys picker rows by the normalized address, so a
+    // duplicate inside one contact or across two contacts would reuse a LazyColumn key
+    // and crash the dialog. Skip repeats instead of emitting a second row.
+    val seenKeys = HashSet<String>()
     var totalContacts = 0
     var totalEntries = 0
     for (index in indexes) {
@@ -313,7 +317,7 @@ internal fun buildRecipientPickerModel(
         for (raw in person.emails) {
             val address = raw.trim()
             val key = normalizeContactAddress(address)
-            if (key.isEmpty()) continue
+            if (key.isEmpty() || !seenKeys.add(key)) continue
             entries.add(
                 RecipientPickerEntry(
                     key = key,

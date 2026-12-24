@@ -260,51 +260,57 @@ private fun RecipientFieldRow(
                 val rowWidth = if (constraints.hasBoundedWidth) constraints.maxWidth else constraints.minWidth
                 val minInput = 96.dp.roundToPx().coerceAtMost(rowWidth)
                 val inputIndex = measurables.lastIndex
-                val headCount = inputIndex
-                val head = ArrayList<Placeable>(headCount)
-                for (index in 0 until headCount) {
-                    head.add(measurables[index].measure(Constraints(maxWidth = rowWidth)))
-                }
-                val lefts = IntArray(headCount)
-                val lines = IntArray(headCount)
-                val lineHeights = ArrayList<Int>()
-                var cursor = 0
-                var line = 0
-                for (index in 0 until headCount) {
-                    val item = head[index]
-                    if (cursor > 0 && cursor + item.width > rowWidth) {
-                        cursor = 0
-                        line++
+                // Defensive: a negative index would make ArrayList(-1) throw and
+                // take the whole field down, so collapse to an empty row instead.
+                val headCount = inputIndex.coerceAtLeast(0)
+                if (inputIndex < 0) {
+                    layout(constraints.minWidth, 0) {}
+                } else {
+                    val head = ArrayList<Placeable>(headCount)
+                    for (index in 0 until headCount) {
+                        head.add(measurables[index].measure(Constraints(maxWidth = rowWidth)))
                     }
-                    lefts[index] = cursor
-                    lines[index] = line
-                    while (lineHeights.size <= line) lineHeights.add(0)
-                    if (item.height > lineHeights[line]) lineHeights[line] = item.height
-                    cursor += item.width + gap
-                }
-                val remaining = if (cursor == 0) rowWidth else (rowWidth - cursor).coerceAtLeast(0)
-                val inputOwnLine = cursor > 0 && remaining < minInput
-                val inputWidth = if (inputOwnLine) rowWidth else remaining
-                val input = measurables[inputIndex]
-                    .measure(Constraints(minWidth = inputWidth, maxWidth = inputWidth))
-                val inputLine = if (inputOwnLine) line + 1 else line
-                val inputLeft = if (inputOwnLine) 0 else cursor
-                while (lineHeights.size <= inputLine) lineHeights.add(0)
-                if (input.height > lineHeights[inputLine]) lineHeights[inputLine] = input.height
-                val tops = IntArray(lineHeights.size)
-                var total = 0
-                for (index in lineHeights.indices) {
-                    tops[index] = total
-                    total += lineHeights[index] + lineGap
-                }
-                layout(rowWidth, (total - lineGap).coerceAtLeast(0)) {
+                    val lefts = IntArray(headCount)
+                    val lines = IntArray(headCount)
+                    val lineHeights = ArrayList<Int>()
+                    var cursor = 0
+                    var line = 0
                     for (index in 0 until headCount) {
                         val item = head[index]
-                        val top = tops[lines[index]] + (lineHeights[lines[index]] - item.height) / 2
-                        item.placeRelative(lefts[index], top)
+                        if (cursor > 0 && cursor + item.width > rowWidth) {
+                            cursor = 0
+                            line++
+                        }
+                        lefts[index] = cursor
+                        lines[index] = line
+                        while (lineHeights.size <= line) lineHeights.add(0)
+                        if (item.height > lineHeights[line]) lineHeights[line] = item.height
+                        cursor += item.width + gap
                     }
-                    val top = tops[inputLine] + (lineHeights[inputLine] - input.height) / 2
-                    input.placeRelative(inputLeft, top)
+                    val remaining = if (cursor == 0) rowWidth else (rowWidth - cursor).coerceAtLeast(0)
+                    val inputOwnLine = cursor > 0 && remaining < minInput
+                    val inputWidth = if (inputOwnLine) rowWidth else remaining
+                    val input = measurables[inputIndex]
+                        .measure(Constraints(minWidth = inputWidth, maxWidth = inputWidth))
+                    val inputLine = if (inputOwnLine) line + 1 else line
+                    val inputLeft = if (inputOwnLine) 0 else cursor
+                    while (lineHeights.size <= inputLine) lineHeights.add(0)
+                    if (input.height > lineHeights[inputLine]) lineHeights[inputLine] = input.height
+                    val tops = IntArray(lineHeights.size)
+                    var total = 0
+                    for (index in lineHeights.indices) {
+                        tops[index] = total
+                        total += lineHeights[index] + lineGap
+                    }
+                    layout(rowWidth, (total - lineGap).coerceAtLeast(0)) {
+                        for (index in 0 until headCount) {
+                            val item = head[index]
+                            val top = tops[lines[index]] + (lineHeights[lines[index]] - item.height) / 2
+                            item.placeRelative(lefts[index], top)
+                        }
+                        val top = tops[inputLine] + (lineHeights[inputLine] - input.height) / 2
+                        input.placeRelative(inputLeft, top)
+                    }
                 }
             }
             trailing()

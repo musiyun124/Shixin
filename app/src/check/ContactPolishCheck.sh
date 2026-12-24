@@ -751,6 +751,8 @@ require("ContactHomeRules", home_rules, r"val\s+targetRecent\s*=\s*if\s*\(\s*rec
 require("ContactHomeRules", home_rules, r"if\s*\(\s*targetRecent\s*==\s*sourceRecent\s*&&\s*sourcePeople\s*==\s*book\s*\.\s*people\s*\)\s*return\s+rows", "same-scope unchanged copy retained")
 require("ContactHomeRules", home_rules, r"notification\s*=\s*index\s*\.\s*addressKey\s+in\s+notifiedKeys", "saved row notified set mapping")
 require("ContactHomeRules", home_rules, r"notification\s*=\s*row\s*\.\s*addressKey\s+in\s+notifiedKeys", "recent row notified set mapping")
+require("ContactHomeRules", home_rules, r"CONTACT_RECENT_FOLD_KEY\s*=\s*\"contactRecentCollapsed\"", "fold preference key")
+require("ContactHomeRules", home_rules, r"CONTACT_RECENT_FOLD_DEFAULT\s*=\s*false", "fold preference default expanded")
 filter_no, filter_st = extract_fun("ContactHomeRules", home_rules_pair, "filterRecentContacts")
 filter_text = norm(filter_no)
 require("filterRecentContacts", filter_text, r"savedAliases\s*:\s*Set\s*<\s*String\s*>\s*=\s*emptySet\s*\(\s*\)", "saved alias parameter")
@@ -766,6 +768,36 @@ require("ContactsUi", list_text, r"recentCollapsed\s*=\s*recentFold\s*\.\s*colla
 forbid("ContactsUi", list_text, r"\bRecentSendersDialog\b", "removed recent dialog entry")
 forbid("ContactsUi", list_text, r"\bshowAllRecent\b", "removed recent dialog state")
 forbid("ContactsUi", list_text, r"查看全部|展开全部", "legacy recent full-list label")
+
+# --- 联系人页：折叠偏好持久化 + 首帧不闪 ---
+require("ContactsUi", list_text, r"import\s+android\s*\.\s*content\s*\.\s*Context", "fold preference context import")
+require(
+    "ContactsUi",
+    list_text,
+    r"context\s*\.\s*applicationContext\s*\.\s*getSharedPreferences\s*\(\s*\"sample\"\s*,\s*Context\s*\.\s*MODE_PRIVATE\s*\)",
+    "fold preference store",
+)
+require(
+    "ContactsUi",
+    list_text,
+    r"ContactRecentFoldState\s*\(\s*collapsed\s*=\s*foldPrefs\s*\.\s*getBoolean\s*\(\s*CONTACT_RECENT_FOLD_KEY\s*,\s*CONTACT_RECENT_FOLD_DEFAULT\s*\)\s*\)",
+    "fold preference restored on compose",
+)
+require(
+    "ContactsUi",
+    list_text,
+    r"foldPrefs\s*\.\s*edit\s*\(\s*\)\s*\.\s*putBoolean\s*\(\s*CONTACT_RECENT_FOLD_KEY\s*,\s*recentFold\s*\.\s*collapsed\s*\)\s*\.\s*apply\s*\(\s*\)",
+    "fold preference persisted on toggle",
+)
+require(
+    "ContactsUi",
+    list_text,
+    r"if\s*\(\s*model\s*\.\s*entries\s*\.\s*isNotEmpty\s*\(\s*\)\s*\)\s*\{\s*item\s*\(\s*key\s*=\s*\"end\"\s*,\s*contentType\s*=\s*\"spacer\"\s*\)\s*\{\s*Spacer\s*\(\s*Modifier\s*\.\s*height\s*\(\s*12\s*\.\s*dp\s*\)\s*\)\s*\}\s*\}",
+    "end spacer only rendered when the list has rows",
+)
+forbid("ContactsUi", list_text, r"\bContactRecentFoldState\s*\(\s*\)", "fold state built without the stored preference")
+if len(re.findall(r"item\s*\(\s*key\s*=\s*\"end\"", list_text)) != 1:
+    fail("ContactsUi expected exactly one trailing end spacer item")
 
 # Contacts collapsing header must track the list itself (like the inbox list),
 # and the first visit after a cold start must not leave the list anchored on the
@@ -1032,6 +1064,49 @@ require("MainActivity", main_text, r"if\s*\(\s*draft\s*==\s*null\s*\)\s*\{\s*Lau
 require("MainActivity", main_text, r"if\s*\(\s*stack\s*\.\s*lastOrNull\s*\(\s*\)\s*==\s*\"editor\"\s*\)\s*\{\s*pop\s*\(\s*\)\s*;\s*editor\s*=\s*null\s*\}", "editor exit pops before clearing state")
 require("MainActivity", main_text, r"pop\s*\(\s*\)\s*when\s*\(\s*top\s*\)\s*\{\s*\"reader\"\s*->", "backFrom pops before clearing state")
 
+# 联系人索引预热在根层，冷启动首次进联系人页不再先空表再插行。
+require(
+    "MainActivity",
+    main_text,
+    r"val\s+contactScope\s*=\s*remember\s*\(\s*accounts\s*,\s*scopeSlot\s*\)\s*\{\s*contactScopeKey\s*\(\s*accounts\s*,\s*scopeSlot\s*\)\s*\}",
+    "root contact scope key",
+)
+require(
+    "MainActivity",
+    main_text,
+    r"LaunchedEffect\s*\(\s*contactHomeState\s*,\s*contactStore\s*\.\s*ready\s*,\s*contactBook\s*\.\s*people\s*\)\s*\{\s*contactHomeState\s*\.\s*syncSaved\s*\(\s*contactStore\s*\.\s*ready\s*,\s*contactBook\s*\.\s*people\s*\)\s*\}",
+    "saved index prewarm at root",
+)
+require(
+    "MainActivity",
+    main_text,
+    r"LaunchedEffect\s*\(\s*contactHomeState\s*,\s*contactStore\s*\.\s*ready\s*,\s*recentReady\s*,\s*contactScope\s*,\s*recentList\s*,\s*contactBook\s*\.\s*people\s*\)\s*\{\s*contactHomeState\s*\.\s*syncRecent\s*\(\s*contactStore\s*\.\s*ready\s*,\s*recentReady\s*,\s*contactScope\s*,\s*recentList\s*,\s*contactBook\s*\.\s*people\s*\)\s*\}",
+    "recent index prewarm at root",
+)
+
+# 崩溃栈落盘，且原始 handler / 进程退出流程保留。
+require("MainActivity", main_text, r"Thread\s*\.\s*setDefaultUncaughtExceptionHandler\s*\{", "uncaught crash handler installed")
+require(
+    "MainActivity",
+    main_text,
+    r"java\s*\.\s*io\s*\.\s*File\s*\(\s*filesDir\s*,\s*\"crash-last\.txt\"\s*\)\s*\.\s*writeText\s*\(",
+    "crash stack written to filesDir",
+)
+require("MainActivity", main_text, r"android\s*\.\s*util\s*\.\s*Log\s*\.\s*getStackTraceString\s*\(\s*failure\s*\)", "crash stack text")
+require(
+    "MainActivity",
+    main_text,
+    r"previousCrashHandler\s*\.\s*uncaughtException\s*\(\s*thread\s*,\s*failure\s*\)",
+    "original crash handler still runs",
+)
+require(
+    "MainActivity",
+    main_text,
+    r"android\s*\.\s*os\s*\.\s*Process\s*\.\s*killProcess\s*\(\s*android\s*\.\s*os\s*\.\s*Process\s*\.\s*myPid\s*\(\s*\)\s*\)",
+    "default handler kills the process",
+)
+require("MainActivity", main_text, r"Runtime\s*\.\s*getRuntime\s*\(\s*\)\s*\.\s*exit\s*\(\s*10\s*\)", "default handler exits with code 10")
+
 # 3c. Compose sender identity, removed inline suggestions, recipient picker and account email input.
 flow_text = norm(flow_pair[0])
 require("AccountFlow", flow_text, r"fun\s+composeSenderName\s*\(\s*account\s*:\s*Account\s*\)\s*:\s*String\s*=\s*account\s*\.\s*settings\s*\.\s*accountName\s*\.\s*trim\s*\(\s*\)\s*\.\s*ifBlank\s*\{\s*account\s*\.\s*address\s*\}", "account name with address fallback")
@@ -1118,6 +1193,20 @@ require("RecipientFieldRow", row_text, r"if\s*\(\s*cursor\s*>\s*0\s*&&\s*cursor\
 require("RecipientFieldRow", row_text, r"remaining\s*<\s*minInput", "input moves to its own line when the tail is cramped")
 require("RecipientFieldRow", row_text, r"placeRelative\s*\(\s*lefts\s*\[\s*index\s*\]", "chips placed per wrapped line")
 require("RecipientFieldRow", row_text, r"input\s*\.\s*placeRelative\s*\(\s*inputLeft", "input placed after the chips")
+# Crash guard: an empty flow would make measurables.lastIndex -1, and
+# ArrayList<Placeable>(-1) throws IllegalArgumentException: Illegal Capacity.
+require(
+    "RecipientFieldRow",
+    row_text,
+    r"val\s+headCount\s*=\s*inputIndex\s*\.\s*coerceAtLeast\s*\(\s*0\s*\)",
+    "non-negative chip capacity",
+)
+require(
+    "RecipientFieldRow",
+    row_text,
+    r"if\s*\(\s*inputIndex\s*<\s*0\s*\)\s*\{\s*layout\s*\(\s*constraints\s*\.\s*minWidth\s*,\s*0\s*\)\s*\{\s*\}\s*\}",
+    "empty row when the flow has nothing measurable",
+)
 
 # 3c-2. The address-book glyph hugs the trailing edge instead of floating 25dp in: the
 # 44dp slot keeps its reserved width but slides 9dp into the row's 16dp end padding, so
@@ -1205,9 +1294,37 @@ require("RecipientPickerUi", picker_text, r"clip\s*\(\s*CircleShape\s*\)", "roun
 require("RecipientPickerUi", picker_text, r"T\s*\(\s*current\s*,\s*30\s*,\s*true\s*,\s*colors\s*\.\s*onSurface", "30sp bubble letter")
 require("RecipientPickerUi", picker_text, r"offset\s*\(\s*x\s*=\s*\(\s*-\s*70\s*\)\s*\.\s*dp\s*,\s*y\s*=\s*bubbleTop\s*\)", "bubble left of the column, aligned to the active letter")
 require("RecipientPickerUi", picker_text, r"selected\s*=\s*toggleRecipientPickerSelection\s*\(\s*activeSelected\s*,\s*entry\s*\.\s*key\s*,\s*selectable\s*\)", "multi-select toggle")
-require("RecipientPickerUi", picker_text, r'Action\s*\(\s*"添加（\$\{\s*chosen\s*\.\s*size\s*\}\s*）"', "multi-select confirm count")
 require("RecipientPickerUi", picker_text, r"onConfirm\s*\(\s*chosen\s*\)", "confirm chosen")
 forbid("RecipientPickerUi", picker_text, r"\b(?:SenderChoice|pendingCompose|closeOrigin)\b", "removed sender choice dependency")
+
+# 3c-2a-2. Confirm moved to the title row: the bottom 取消/添加 action row is gone, the
+# count button sits top-right like the 编辑 button on the contact detail page, and it
+# stays inert (no confirm call) until at least one row is picked.
+forbid("RecipientPickerUi", picker_text, r'Action\s*\(\s*"取消"', "bottom cancel action")
+forbid("RecipientPickerUi", picker_text, r"Arrangement\s*\.\s*End", "right-aligned bottom action row")
+forbid("RecipientPickerUi", picker_text, r"Spacer\s*\(\s*Modifier\s*\.\s*width\s*\(\s*8\s*\.\s*dp\s*\)\s*\)", "8dp gap between cancel and confirm")
+forbid("RecipientPickerUi", picker_text, r'Action\s*\(\s*"添加', "legacy Action confirm button")
+require("RecipientPickerUi", picker_text, r"val\s+canAdd\s*=\s*enabled\s*&&\s*chosen\s*\.\s*isNotEmpty\s*\(\s*\)", "confirm only when something is picked")
+require("RecipientPickerUi", picker_text, r'T\s*\(\s*"添加（\$\{\s*chosen\s*\.\s*size\s*\}\s*）"\s*,\s*15\s*,\s*true\s*,', "top-right confirm label with count")
+require("RecipientPickerUi", picker_text, r'semantics\s*\{\s*contentDescription\s*=\s*"添加（\$\{\s*chosen\s*\.\s*size\s*\}\s*）"\s*\}', "confirm button semantics")
+require("RecipientPickerUi", picker_text, r"clickable\s*\(\s*enabled\s*=\s*canAdd\s*,\s*role\s*=\s*Role\s*\.\s*Button\s*\)", "confirm button clickable role")
+require("RecipientPickerUi", picker_text, r"if\s*\(\s*canAdd\s*\)\s*onConfirm\s*\(\s*chosen\s*\)", "guarded confirm call")
+require("RecipientPickerUi", picker_text, r"heightIn\s*\(\s*min\s*=\s*48\s*\.\s*dp\s*\)\s*\.\s*clip\s*\(\s*RoundedCornerShape\s*\(\s*12\s*\.\s*dp\s*\)\s*\)", "48dp confirm hit area with 12dp radius")
+require("RecipientPickerUi", picker_text, r"colors\s*\.\s*accentOnSurface\s*\.\s*copy\s*\(\s*alpha\s*=\s*\.\s*38f\s*\)", "disabled confirm alpha")
+
+# 3c-2a-3. Crash guards for the picker list: a duplicate address (same contact twice or
+# two contacts sharing a mailbox) used to reuse a LazyColumn key and throw
+# "Key ... was already used". The model dedupes by normalized address and the item key
+# carries the group letter plus the row index so it can never collide.
+require("Outbox", norm(outbox_pair[0]), r"val\s+seenKeys\s*=\s*HashSet\s*<\s*String\s*>\s*\(\s*\)", "picker address dedupe set")
+require("Outbox", norm(outbox_pair[0]), r"if\s*\(\s*key\s*\.\s*isEmpty\s*\(\s*\)\s*\|\|\s*!\s*seenKeys\s*\.\s*add\s*\(\s*key\s*\)\s*\)\s*continue", "duplicate picker address skipped")
+require(
+    "RecipientPickerUi",
+    picker_text,
+    r'key\s*=\s*\{\s*index\s*->\s*"\$\{\s*group\s*\.\s*letter\s*\}\s*:\s*\$index\s*:\s*\$\{\s*group\s*\.\s*entries\s*\[\s*index\s*\]\s*\.\s*key\s*\}\s*"\s*\}',
+    "picker item key scoped by letter and index",
+)
+forbid("RecipientPickerUi", picker_text, r"key\s*=\s*\{\s*index\s*->\s*group\s*\.\s*entries\s*\[\s*index\s*\]\s*\.\s*key\s*\}", "address-only picker item key")
 
 # 3c-2b. Picker rows: avatar, name/email column, then the multi-select checkbox on the
 # right. The old 默认/通知 text tags are gone so the row reads like a plain contact list.
@@ -1381,9 +1498,12 @@ print(
     "tall 15.0x18.8 address-book glyph hugging the 16dp underline end, "
     "recipient chips inline in the recipient input row, "
     "picker rows put the checkbox on the right with no 默认/通知 tags and a compact search field; "
+    "picker confirm sits top-right in the title row (no bottom 取消/添加 row) and duplicate "
+    "addresses are deduped so LazyColumn keys cannot collide, plus the empty-flow capacity guard; "
     "full A-Z+# letter index with drag scrubbing and floating letter bubble; "
     "save draft dialog buttons share one white surface with red discard label; "
     "borderless 44dp add-mailbox input, both mail LazyColumns overscrollEffect=null with older-pull/refresh, "
-    "domain notice rules and crash-guard fallbacks OK"
+    "domain notice rules and crash-guard fallbacks OK; "
+    "contact prewarm + conditional end spacer + persisted recent fold + crash-last.txt dump; "
 )
 PY

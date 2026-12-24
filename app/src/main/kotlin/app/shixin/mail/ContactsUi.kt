@@ -1,5 +1,6 @@
 package app.shixin.mail
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -132,7 +133,18 @@ internal fun ContactsPage(
         keys
     }
     val indexReady = savedIndex != null && recentRows != null
-    var recentFold by remember { mutableStateOf(ContactRecentFoldState()) }
+    // The recent-section fold is a user preference: keep it across tab switches and
+    // process restarts instead of resetting to expanded on every visit.
+    val foldPrefs = remember(context) {
+        context.applicationContext.getSharedPreferences("sample", Context.MODE_PRIVATE)
+    }
+    var recentFold by remember {
+        mutableStateOf(
+            ContactRecentFoldState(
+                collapsed = foldPrefs.getBoolean(CONTACT_RECENT_FOLD_KEY, CONTACT_RECENT_FOLD_DEFAULT)
+            )
+        )
+    }
     val model = remember(
         savedIndex, recentRows, hiddenLower, query,
         accounts.isEmpty(), store.ready, store.error, indexReady, recentReady, notified,
@@ -237,7 +249,10 @@ internal fun ContactsPage(
         when (action) {
             ContactAction.NEW -> if (enabled) onAdd()
             ContactAction.MAILBOXES -> if (enabled) manageMailboxes()
-            ContactAction.TOGGLE_RECENT -> if (enabled) recentFold = recentFold.toggle()
+            ContactAction.TOGGLE_RECENT -> if (enabled) {
+                recentFold = recentFold.toggle()
+                foldPrefs.edit().putBoolean(CONTACT_RECENT_FOLD_KEY, recentFold.collapsed).apply()
+            }
         }
     }
 
@@ -345,7 +360,12 @@ internal fun ContactsPage(
                     }
                 }
             }
-            item(key = "end", contentType = "spacer") { Spacer(Modifier.height(12.dp)) }
+            // Only pad a list that actually has rows: when the only item is the
+            // trailing spacer, LazyColumn anchors to key "end" and the first real
+            // rows insert above it, which jumps the list to the bottom for a frame.
+            if (model.entries.isNotEmpty()) {
+                item(key = "end", contentType = "spacer") { Spacer(Modifier.height(12.dp)) }
+            }
         }
         if (model.showIndex && model.anchors.isNotEmpty()) {
             Column(

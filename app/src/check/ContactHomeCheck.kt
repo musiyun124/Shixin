@@ -193,6 +193,24 @@ fun main() {
     fold = fold.toggle()
     check(!fold.collapsed && fold.actionLabel == "收起")
 
+    // Persisted fold preference: expanded by default and stored under a stable key so
+    // an existing install keeps reading the same SharedPreferences entry.
+    check(!CONTACT_RECENT_FOLD_DEFAULT)
+    check(CONTACT_RECENT_FOLD_KEY == "contactRecentCollapsed")
+    check(ContactRecentFoldState(collapsed = CONTACT_RECENT_FOLD_DEFAULT).actionLabel == "收起")
+    // A restored preference (collapsed = true read back from SharedPreferences) must
+    // show the 展开 action and keep every recent row hidden.
+    val restoredFold = ContactRecentFoldState(collapsed = true)
+    check(restoredFold.collapsed && restoredFold.actionLabel == "展开")
+    val restoredCollapsedModel = buildContactListModel(
+        savedIndex, recentRows, hidden, "",
+        accountsEmpty = false, ready = true, error = null, indexReady = true,
+        recentCollapsed = restoredFold.collapsed
+    )
+    check(headersOf(restoredCollapsedModel).first { it.key == "h:recent" }.actionLabel == "展开")
+    check(restoredCollapsedModel.entries.filterIsInstance<RowEntry>().none { it.recent })
+    check(restoredCollapsedModel.entries.none { it.key.startsWith("recent:") })
+
     // Collapsed recent section keeps its header/action and hides only recent rows.
     val collapsedModel = buildContactListModel(
         savedIndex, recentRows, hidden, "",
@@ -509,6 +527,21 @@ fun main() {
         recentReady = false
     )
     check(notRecentReadyModel.entries.isEmpty()) { "empty state must wait for recentReady" }
+    // No rows means the page renders zero LazyColumn items: the trailing "end" spacer
+    // is only added when the model has entries, so a cold-start empty list cannot
+    // anchor the first real rows to the bottom of the list.
+    val emptyModel = buildContactListModel(
+        emptyList(), emptyList(), emptySet(), "",
+        accountsEmpty = false, ready = false, error = null, indexReady = false
+    )
+    check(emptyModel.entries.isEmpty())
+    check(emptyModel.anchors.isEmpty() && !emptyModel.showIndex)
+    val emptyReadyModel = buildContactListModel(
+        emptyList(), emptyList(), emptySet(), "",
+        accountsEmpty = true, ready = true, error = null, indexReady = true
+    )
+    check(emptyReadyModel.entries.none { it.key == "end" })
+    check(emptyReadyModel.entries.single() is MessageEntry)
     val retainedSaved = buildContactListModel(
         indexSavedContacts(noVipBook.people), emptyList(), emptySet(), "",
         accountsEmpty = false, ready = true, error = null, indexReady = true,

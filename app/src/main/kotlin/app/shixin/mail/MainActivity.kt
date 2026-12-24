@@ -83,6 +83,27 @@ class MainActivity: ComponentActivity(){
   super.onCreate(state);enableEdgeToEdge();System.loadLibrary("shixin")
   handleOpenIntent(intent)
   val prefs=getSharedPreferences("sample",MODE_PRIVATE)
+  // Persist the last uncaught crash stack to filesDir/crash-last.txt (overwritten)
+  // so a release-device crash can be inspected without adb logcat. Writing is
+  // wrapped in runCatching and the original handler always runs afterwards.
+  runCatching {
+   val previousCrashHandler=Thread.getDefaultUncaughtExceptionHandler()
+   Thread.setDefaultUncaughtExceptionHandler { thread,failure ->
+    runCatching {
+     val stamp=java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS",java.util.Locale.US)
+      .format(java.util.Date())
+     java.io.File(filesDir,"crash-last.txt").writeText(
+      "time="+stamp+"\nthread="+thread.name+"\n"+android.util.Log.getStackTraceString(failure)
+     )
+    }
+    if(previousCrashHandler!=null)previousCrashHandler.uncaughtException(thread,failure)
+    else{
+     android.util.Log.e("ShixinCrash","uncaught exception in "+thread.name,failure)
+     android.os.Process.killProcess(android.os.Process.myPid())
+     Runtime.getRuntime().exit(10)
+    }
+   }
+  }
   runCatching { MailAlertController.apply(applicationContext) }
   if(!prefs.getBoolean("imageDefaultV2",false)){
    val edit=prefs.edit().putBoolean("imageDefaultV2",true)
@@ -179,6 +200,18 @@ class MainActivity: ComponentActivity(){
    val recentMatch = contactRecent?.takeIf { it.snapshot === snapshot && it.slot == scopeSlot }
    val recentReady = recentMatch != null
    val recentList = recentMatch?.contacts.orEmpty()
+   // Prewarm the contact-home indices at the root so the first visit to the
+   // contacts tab already has rows: the page used to build them only when it was
+   // first composed, so the first frame was an empty list that then re-anchored
+   // to the trailing spacer and flashed a frame. ContactsPage keeps its own
+   // LaunchedEffect calls; both are idempotent and share the same state.
+   val contactScope = remember(accounts, scopeSlot) { contactScopeKey(accounts, scopeSlot) }
+   LaunchedEffect(contactHomeState, contactStore.ready, contactBook.people) {
+       contactHomeState.syncSaved(contactStore.ready, contactBook.people)
+   }
+   LaunchedEffect(contactHomeState, contactStore.ready, recentReady, contactScope, recentList, contactBook.people) {
+       contactHomeState.syncRecent(contactStore.ready, recentReady, contactScope, recentList, contactBook.people)
+   }
    val rows = remember(snapshot, scopeSlot) { inboxRows.map { it.mail } }
    val unreadCount = remember(snapshot, scopeSlot) { rows.count { it.unread } }
    val user=visible.firstOrNull()?.address.orEmpty()
