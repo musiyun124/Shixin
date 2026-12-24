@@ -61,30 +61,44 @@ private val verifyCopyIcon: ImageVector by lazy {
                 code,
                 style = TextStyle(
                     color = accent,
-                    fontSize = 24.sp,
-                    lineHeight = 30.sp,
+                    fontSize = 23.sp,
+                    lineHeight = 28.sp,
                     fontWeight = FontWeight.Bold
                 ),
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Clip,
-                autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 24.sp, stepSize = 1.sp)
+                autoSize = TextAutoSize.StepBased(minFontSize = 12.sp, maxFontSize = 23.sp, stepSize = 1.sp)
             )
         }
-        Box(Modifier.padding(horizontal = 12.dp).width(1.dp).height(32.dp).background(colors.outlineVariant))
+        Box(Modifier.padding(horizontal = 10.dp).width(1.dp).height(24.dp).background(colors.outlineVariant))
+        // Keep a 48dp touch target while the visible capsule stays compact (32dp tall).
         Box(
             Modifier
                 .heightIn(min = 48.dp)
                 .clip(RoundedCornerShape(50))
-                .background(pill)
                 .clickable(enabled = enabled, role = Role.Button, onClick = copy)
                 .semantics { contentDescription = "复制验证码" }
-                .padding(horizontal = 14.dp),
+                .padding(horizontal = 2.dp),
             contentAlignment = Alignment.Center
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Icon(Modifier.size(15.dp), imageVector = verifyCopyIcon, contentDescription = null, tint = ink)
-                T("复制", 13, true, ink)
+            Row(
+                Modifier.height(32.dp).clip(RoundedCornerShape(50)).background(pill).padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Icon(Modifier.size(14.dp), imageVector = verifyCopyIcon, contentDescription = null, tint = ink)
+                BasicText(
+                    "复制",
+                    style = TextStyle(
+                        color = ink,
+                        fontSize = 12.5.sp,
+                        lineHeight = 16.sp,
+                        fontWeight = FontWeight.SemiBold
+                    ),
+                    maxLines = 1,
+                    softWrap = false
+                )
             }
         }
     }

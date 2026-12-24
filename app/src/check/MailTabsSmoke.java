@@ -10,12 +10,13 @@ public final class MailTabsSmoke {
             Class.forName("app.shixin.mail.MailTabsUiKt");
             Class.forName("app.shixin.mail.FolderViewKt");
             List<MailTab> defaults=Arrays.asList(MailTab.values());
-            check(defaults.equals(Arrays.asList(MailTab.values())) && defaults.size()==7);
+            check(defaults.equals(Arrays.asList(MailTab.values())) && defaults.size()==8);
             check(MailTab.TRASH.getTitle().equals("回收站") && MailTab.SPAM.getTitle().equals("垃圾箱"));
             check(MailTab.SENT.getTitle().equals("已发送"));
+            check(MailTab.VIP.getTitle().equals("VIP") && MailTab.VIP.getInboxFilter().equals(Integer.valueOf(3)));
             Class.forName("com.itos.coui.menu.MenuKt");
             check(MailTab.ALL.getFilterLabel().equals("全部邮件") && MailTab.UNREAD.getFilterLabel().equals("未读邮件"));
-            check(MailTab.STARRED.getFilterLabel().equals("星标邮件") && MailTab.SENT.getFilterLabel().equals("已发送"));
+            check(MailTab.STARRED.getFilterLabel().equals("星标邮件") && MailTab.VIP.getFilterLabel().equals("VIP邮件") && MailTab.SENT.getFilterLabel().equals("已发送"));
             MailTabLayout initial=new MailTabLayout(MailTab.ALL);
             check(initial.getButtonLabel().equals("全部邮件") && !initial.getHasSelection());
             for(MailTab tab:defaults) {
@@ -23,7 +24,7 @@ public final class MailTabsSmoke {
                 check(picked.getButtonLabel().equals(tab.getFilterLabel()));
                 check(!picked.getButtonLabel().equals("筛选"));
                 check(picked.getHasSelection()==(tab!=MailTab.ALL));
-                check(picked.getItems().equals(Arrays.asList(MailTab.ALL,MailTab.UNREAD,MailTab.STARRED,MailTab.SENT,MailTab.DRAFTS,MailTab.TRASH,MailTab.SPAM)));
+                check(picked.getItems().equals(Arrays.asList(MailTab.ALL,MailTab.UNREAD,MailTab.STARRED,MailTab.VIP,MailTab.SENT,MailTab.DRAFTS,MailTab.TRASH,MailTab.SPAM)));
             }
             Class.forName("app.shixin.mail.ContactsUiKt");
             check(SettingsPage.MAILBOXES.getTitle().equals("我的邮箱"));

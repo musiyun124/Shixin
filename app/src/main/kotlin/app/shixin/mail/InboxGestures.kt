@@ -30,12 +30,18 @@ private val trashIcon by lazy {
 // Right swipe reveals a read/unread action on the leading edge.
 private val mailOpenIcon by lazy {
     ImageVector.Builder("MailOpen",24.dp,24.dp,24f,24f).addPath(
-        pathData=PathParser().parsePathString("M3 9L12 4L21 9V19H3Z M3 9L12 15L21 9").toNodes(),
+        pathData=PathParser().parsePathString(
+            "M5.5 18.5H18.5Q21 18.5 21 16V10.2Q21 9.4 20.2 8.9L13.2 4.7Q12 4 10.8 4.7L3.8 8.9Q3 9.4 3 10.2V16Q3 18.5 5.5 18.5Z " +
+                "M3.7 9.6L10.8 14.1Q12 14.9 13.2 14.1L20.3 9.6"
+        ).toNodes(),
         stroke=SolidColor(Color.Black),strokeLineWidth=1.8f,strokeLineCap=StrokeCap.Round,strokeLineJoin=StrokeJoin.Round).build()
 }
 private val mailUnreadIcon by lazy {
     ImageVector.Builder("MailUnread",24.dp,24.dp,24f,24f)
-        .addPath(pathData=PathParser().parsePathString("M3 5H21V19H3Z M3 6L12 13L21 6").toNodes(),
+        .addPath(pathData=PathParser().parsePathString(
+            "M5.5 5.5H18.5Q21 5.5 21 8V16Q21 18.5 18.5 18.5H5.5Q3 18.5 3 16V8Q3 5.5 5.5 5.5Z " +
+                "M3.6 8.2L10.8 12.6Q12 13.3 13.2 12.6L20.4 8.2"
+        ).toNodes(),
             stroke=SolidColor(Color.Black),strokeLineWidth=1.8f,strokeLineCap=StrokeCap.Round,strokeLineJoin=StrokeJoin.Round)
         .addPath(pathData=PathParser().parsePathString("M17.5 3.5A2.5 2.5 0 1 1 17.5 8.5A2.5 2.5 0 1 1 17.5 3.5Z").toNodes(),
             fill=SolidColor(Color.White))
@@ -58,6 +64,7 @@ private val mailUnreadIcon by lazy {
     rowKey:String=mail.identity.toString(),
     rightLabel:String?=null, rightIcon:ImageVector?=null, rightAction:(()->Unit)?=null,
     leftPrimaryLabel:String?=null, leftPrimaryIcon:ImageVector?=null, leftPrimaryAction:(()->Unit)?=null,
+    tapEnabled:Boolean=enabled,
     content:@Composable ()->Unit
 ) {
     val id=rowKey
@@ -155,9 +162,9 @@ private val mailUnreadIcon by lazy {
                     CustomAccessibilityAction(readLabel){toggleRead();true},
                     CustomAccessibilityAction(starLabel){star();true},
                     CustomAccessibilityAction("移入回收站"){trash();true})
-            }.combinedClickable(enabled=enabled,onLongClickLabel="选择邮件",onLongClick=toggle,
+            }.combinedClickable(enabled=enabled || tapEnabled,onLongClickLabel="选择邮件",onLongClick=toggle,
                 onClick={when{selecting->toggle();expanded!=null->reveal(null);else->open()}})
-        Item(modifier=rowModifier,enabled=enabled,contentPadding=PaddingValues(horizontal=16.dp,vertical=14.dp),
+        Item(modifier=rowModifier,enabled=enabled || tapEnabled,contentPadding=PaddingValues(horizontal=16.dp,vertical=14.dp),
             trailing={ if(selecting) Checkbox(checked=checked,enabled=enabled) }) { Column { content() } }
     }
 }

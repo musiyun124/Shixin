@@ -54,10 +54,14 @@ internal fun <R> withMailStore(user:String,key:String,action:(IMAPStore)->R):R {
   return action(store)
  }finally{runCatching { store.close() }}
 }
-internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eager:Boolean,one:Long=0,mark:Boolean=false):Int =
- withInbox(user,key,if(one>0&&mark) Folder.READ_WRITE else Folder.READ_ONLY) { f ->
+internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eager:Boolean,one:Long=0,mark:Boolean=false,expected:AccountIdentity?=null):Int {
+ val initial=db.info()
+ val ident=accountIdentity(initial) ?: throw AccountChanged()
+ if(ident.user!=user || ident.oauth) throw AccountChanged()
+ if(expected!=null && ident!=expected) throw AccountChanged()
+ return withInbox(user,key,if(one>0&&mark) Folder.READ_WRITE else Folder.READ_ONLY) { f ->
    val meta=db.info();val validity=f.uidValidity;require(validity>0)
-   val reset=meta.optLong("v")!=validity||meta.optString("user")!=user
+   val reset=meta.optLong("v")!=validity
    val old=if(reset)emptyMap() else db.list().associateBy{it.uid}
    if(one>0){
     val row=old[one]?:db.list().firstOrNull{it.uid==one}
@@ -71,7 +75,7 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
       replyTo=runCatching{(msg.replyTo?.singleOrNull() as? javax.mail.internet.InternetAddress)?.address}.getOrNull().orEmpty(),
       messageId=(msg as? com.sun.mail.imap.IMAPMessage)?.messageID.orEmpty())
     if(mark)msg.setFlag(Flags.Flag.SEEN,true)
-    db.save(base.copy(body=content.plain,html=content.html,unread=base.unread&&!mark));return@withInbox 0
+    db.saveFor(ident,base.copy(body=content.plain,html=content.html,unread=base.unread&&!mark));return@withInbox 0
    }
    // With no cached rows left after a move, load the newest page and reset its paging state.
    val anchor=if(older)old.keys.minOrNull() else null
@@ -86,10 +90,11 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
     }else null
     Letter(id,m.from?.firstOrNull()?.let{(it as? javax.mail.internet.InternetAddress)?.toUnicodeString()?:it.toString()}?:"未知发件人",m.subject?:"无主题",m.sentDate?.time?:0,!m.isSet(Flags.Flag.SEEN),m.isSet(Flags.Flag.FLAGGED),body?.plain,html=body?.html,replyTo=runCatching{(m.replyTo?.singleOrNull() as? javax.mail.internet.InternetAddress)?.address}.getOrNull().orEmpty(),messageId=(m as? com.sun.mail.imap.IMAPMessage)?.messageID.orEmpty())
    }
-   meta.put("user",user).put("key",key).put("v",validity)
-   if(anchor==null)meta.put("last",System.currentTimeMillis())
-   if(older||reset||old.isEmpty())meta.put("more",start>1)
-   db.commit(meta,rows,reset);skipped
+   val synced=JSONObject().put("v",validity)
+   if(anchor==null)synced.put("last",System.currentTimeMillis())
+   if(older||reset||old.isEmpty())synced.put("more",start>1)
+   db.commit(ident,synced,rows,reset);skipped
+ }
 }
 internal fun imapFolderBody(message:Message):MailBody? = text(message)
 internal fun IMAPFolder.envelopePage(anchor:Long?,limit:Int):Pair<Array<Message>,Int> {

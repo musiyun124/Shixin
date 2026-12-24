@@ -4,10 +4,10 @@
 
 ## 接手步骤
 
-1. 阅读 `README.md`，了解功能介绍、构建方式和工程结构。
+1. 先阅读 `AGENTS.md`、`MEMORY.md`，再按需阅读 `README.md`；涉及构建、签名、校验或 APK 交付时，必须阅读 `BUILD.md`（完整 Release 构建技术规范唯一事实来源）。
 2. 确认本机环境：手机上的 ARM64 Linux 环境，当前使用 JDK 25、Rust 1.85、Gradle 9.6.0、Android Gradle Plugin 9.4.1、Kotlin Compose 2.4.20、Android SDK 37.1、Build Tools 37.0.0；工具链位于 `.tools/`（不入库，已被忽略）。
 3. 运行 `bash check-mail.sh`，确认离线回归通过。它不访问真实邮箱。
-4. 需要核对 Android 特有行为时运行 `app/src/check/` 中的 ART 冒烟测试。用 `javac --release 11` 编译，用 SDK 的 D8 以 `--min-api 31` 打成测试 jar，在 Android 应用私有目录中把测试 jar 和签名 APK 的测试副本设为只读，再以 `CLASSPATH="测试jar绝对路径:APK绝对路径" app_process /system/bin <测试类>` 运行。测试使用模拟邮件；至少保留 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke`、`FolderSourceSmoke`、`ImapMoveSmoke`、`MoveSmoke` 的验证路径。桌面 JVM 测试不能替代 Android ICU 正则等行为验证。
+4. 需要核对 Android 特有行为时运行 `app/src/check/` 中的 ART 冒烟测试。用 `javac --release 11` 编译，用 SDK 的 D8 以 `--min-api 31` 打成测试 jar，在 Android 应用私有目录中把测试 jar 和签名 APK 的测试副本设为只读，再以 `CLASSPATH="测试jar绝对路径:APK绝对路径" app_process /system/bin <测试类>` 运行。测试使用模拟邮件。当前 `app/src/check/` 实际有 14 个 Smoke 源码；最近 v0.6.90–v0.6.97 固定执行的 10 项为 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke`、`GoogleAndroidSmoke`。`FolderSourceSmoke`、`ImapMoveSmoke`、`MoveSmoke`、`PreviewSmoke` 为其他既有补充源码，不在最近固定 10 项中，涉及对应模块时才执行，不能写成最近已通过。桌面 JVM 测试不能替代 Android ICU 正则等行为验证。
 5. 当前开发交付统一使用**新签名 Release**，不再交付 Debug APK。构建步骤见下文。
 6. 从 `main` 分支继续开发；每次交付前递增 `versionCode` 和 `versionName`。Git 提交不要把密钥、工具链、APK 或真实邮箱数据加入版本库。
 
@@ -16,9 +16,9 @@
 ## 当前状态
 
 - 仓库：https://github.com/musiyun124/Shixin （公开）
-- 当前源码版本：`0.6.97-cache-pager-verify-ui`（versionCode 117），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。
+- 当前源码版本：`0.6.124-compose-refine`（versionCode 144，正式稳定版，已构建、签名、校验并交付），包名 `app.shixin.mail`，最低 Android 12（API 31），ARM64。本版为写信页交互整改与联系人页顶栏叠字修复（发件账户居中与锚定菜单、X 关闭与返回存稿弹窗、扁平发送按钮、收件人缩略名称、联系人列表嵌套滚动与首次就绪回顶），已通过离线回归、正式 Release 构建（含 `lintVitalRelease`）、签名／对齐／完整性校验与 15 项 ART 合成冒烟；准备与回归记录在 `output/ref144-prep/`，构建记录在 `output/ref144-build/`，测试记录在 `output/ref144-tests/`，交付备份与同步记录在 `output/ref144-delivery/`，详见文末 v0.6.124 章节。上一已交付稳定版为 `0.6.123-compose-ui`（versionCode 143，已交付），其整改与验证记录见文末 v0.6.123 章节。
 - 远端已发布的最新 GitHub Release：v0.6.9-icon（注意其签名证书与当前新签名不同）。v0.6.10–v0.6.85 的开发内容已汇总在本地源码中，发布前先确认 GitHub 分支状态，不要重复打已发布标签或擅自上传 APK。
-- 当前交付 APK：本机 `output/Shixin-release.apk`（不入库），SHA-256 为 `a2cb40b3f4ab36270a706d50cf1dd136e337d092da0789f1234c36c9451bc507`；手机 `Download/Shixin-release.apk` 为同一文件的交付副本（SHA-256 一致）。未确认用户是否已安装此确切版本。
+- 当前交付 APK：v0.6.124 正式 Release，`output/ref144-build/Shixin-0.6.124-release.apk`、`output/Shixin-release.apk` 和 `/storage/emulated/0/Download/Shixin-release.apk` 三份一致（32121504 bytes，SHA-256 `e3477ec134d8aa0e37ca19ac14cfeabb946ff5225506097aa57f93cd5c5faed4`）。交付前旧 v0.6.123 `output` 包与 `/storage/emulated/0/Download/Shixin-release.apk` 均存在且 SHA-256 均为 `7bbf2aaed0c5317dee7d2b6e431401f6bba4ea8981735c0e27d09d0ca0c4ab8c`，已备份至 `output/ref144-delivery/backup-v143/Shixin-release-v143-output.apk`、`Shixin-release-v143-download.apk`（备份前后 `cmp` 一致）；旧 `release-SHA256SUMS`、`release-badging.txt`、`release-143-verify.txt` 及改前 `README.md`、`HANDOFF.md` 留存于 `backup-v143/` 与 `output/ref144-delivery/before/`。交付同步仅复制、校验与更新文档，未安装、卸载、联网或推送。
 - Android OAuth 包名 `app.shixin.mail`，当前新证书：
   - SHA-1：`6C:7D:49:FB:30:5D:F3:1C:01:DC:D0:16:55:AE:97:AE:F9:E8:E5:49`
   - SHA-256：`8C:4B:56:31:53:BA:9C:0D:C8:82:AD:31:47:06:72:41:12:7C:47:5E:3C:63:AC:A9:95:9C:75:94:3C:3D:C4:17`
@@ -29,143 +29,56 @@
 
 ## Release 构建与签名
 
-当前环境实际可用的流程（Linux 终端）：
+完整 Release 构建、签名、校验、ART 冒烟、交付和故障处理规范以 [`BUILD.md`](BUILD.md) 为唯一事实来源。本节只保留历史状态说明：
 
-```bash
-bash check-mail.sh
-.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 \
-  -PshixinDeviceApk=true :app:assembleRelease
-```
+- `build.sh` 是旧的手机本地 Debug/开发测试构建脚本，输出 `output/Shixin-debug.apk`，不属于正式 Release。
+- `release.sh` 是旧归档流程，依赖 `.last-release` 并调用 Debug 构建，不能当作当前新签名 Release 流程。
+- `verify.sh` 只校验旧 Debug 输出；正式 Release 的签名证书、对齐、完整性、badging 与 SHA-256 校验按 `BUILD.md` 执行。
+- 不要启用 `SHIXIN_OFFLINE_DEVICE=1` 的跳 Lint 模式作为正式发布验证。
 
-产物为 `app/build/outputs/apk/release/app-release-unsigned.apk`。随后使用 `.tools/sdk/build-tools/37.0.0/lib/apksigner.jar` 与 `.signing/shixin-release.jks` 签名，密码通过 `.signing/apksigner-passwords.txt` 文件读取，避免在命令行明文传参；签名时关闭 v4 以避免本机环境阻塞。输出 `output/Shixin-release.apk` 后，用 `apksigner verify`、`zipalign -c` 和 `aapt2 dump badging` 核对签名证书、对齐、包名、versionName/versionCode 与 SHA-256。
+## 历史验证记录（v0.6.30–v0.6.75，去重整理）
 
-本机 `build.sh` 仍是旧的手机本地 Debug 构建脚本，输出 `output/Shixin-debug.apk`；`release.sh` 是旧归档流程，依赖 `.last-release` 并会调用 Debug 构建，不能当作当前新签名 Release 流程。不要启用 `SHIXIN_OFFLINE_DEVICE=1` 的跳 Lint 模式作为正式发布验证；只有缺失 Lint 工具时才用于开发测试。
+以下内容整理自旧版「已验证范围」：保留每版独有改动与特殊验证说明，移除重复的 Release/Lint/签名/完整性/对齐套话；v0.6.76 起的详细发布记录见本文件后文对应版本章节。
 
-## 已验证范围
-
-- `bash check-mail.sh` 离线回归通过。
-- v0.6.75 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.75 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.75 改动：收件箱邮箱范围按钮和菜单项改为读取设置的 `accountName`；空名称回退邮箱地址；无障碍标签在有名称时同时包含名称与地址。
-- v0.6.74 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.74 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.74 改动：修复添加邮箱/编辑器/文件夹/阅读器返回多退一级——backFrom 先 pop 再清状态，所有空状态兜底 LaunchedEffect 增加 stack.lastOrNull()==当前路由 守卫，account-form 返回箭头不再提前清空 accountForm。
-- v0.6.73 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.73 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.73 改动：手动配置「高级配置/收起配置」改 15sp 蓝字；添加邮箱邮箱输入框改下划线 Field、去掉清除 ×；后缀补全列表每行只显示补全后的完整邮箱预览。
-- v0.6.72 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.72 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.72 改动：外观页「返回效果」菜单选项名由 跟手平移/系统默认 改为 AOSP/ChatGPT（顺序 AOSP、ChatGPT，默认 ChatGPT）。
-- v0.6.71 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.71 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.71 改动：外观页完整回退到 v0.6.67（返回手势分组：预测性返回手势开关，开启时显示「返回效果」菜单：跟手平移 / 系统默认），不再保留 v0.6.69 的界面切换动画效果拆分。
-- v0.6.70 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.70 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.70 改动：按要求将预测性返回行为回退到 v0.6.67——`rememberDecoratedNavEntries` 改回 `entries = stack.map{...}` 重载；外观页保留 v0.6.69 的「预测性返回手势」开关与「界面切换动画效果 AOSP/ChatGPT」分离。
-- v0.6.69 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.69 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.69 改动：外观页拆成互不绑定的两组——「返回手势」预测性返回开关，与「界面切换动画效果」AOSP/ChatGPT 菜单（始终显示）；preset 只由动画效果菜单决定，开关只控制 usePredictiveTransition。
-- v0.6.68 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.68 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.68 改动：修复预测性返回不生效的根因——`rememberDecoratedNavEntries` 误用 `entries=` 重载（不生成 previousEntries/previousScenes，COUI handler 的 isBackEnabled 永为 false），改为官方 Demo 同款 `backStack = stack` 重载，侧滑跟手预览（CHATGPT 水平错开淡入淡出 / AOSP 圆角卡片缩放）现在生效。
-- v0.6.67 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.67 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.67 改动：外观页在预测性返回开关开启时增加「返回效果」右侧菜单（跟手平移=CHATGPT 默认 / 系统默认=AOSP），保存 prefs backPreset 并传给 PredictiveBackNavDisplay preset。
-- v0.6.66 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.66 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.66 改动：MailConfig 扩充 EMAIL_PROVIDERS 30+ 常见邮箱与 defaults/providerFor/suffixSuggestions；AccountSetup 改为大圆角输入框+清除×+后缀补全列表，任意域名可添加（未收录显示手动服务器/端口/安全类型/密码）；submitAccount 接受任意有效邮箱并按配置保存后收信；设置新增「外观」二级页与「预测性返回手势」开关（默认开，控制 PredictiveBackNavDisplay usePredictiveTransition）；manifest enableOnBackInvokedCallback=true；backFrom 不再清 accountSlot，修复返回动画一闪。
-- v0.6.65 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.65 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过；`Download/Shixin-release.apk` 已同步（SHA-256 一致）。注：Android 终端 identity=root 时曾报“无法启动进程”，改用 identity=user 可正常执行。
-- v0.6.65 改动：返回账号设置后返回我的邮箱不再多退一级（backFrom 中先 pop 再清 accountSlot，仅 account-settings 清理，LaunchedEffect 增加当前路由守卫）；手动配置「账号」「密码」分开展示；账号设置开关保存改为局部异步刷新不整页 busy；译文转换加载时不再重复显示两处「正在转换…」。
-- v0.6.64 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.64 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.64 改动：账号名称/发件昵称弹窗改下划线输入框（计数/清除，打开自动聚焦唤起输入法）；手动配置页改用 MailForm+Field 修复错位，折叠服务器行改为展示值；修复从手动配置返回时清空 accountSlot 导致退回主设置，改为仅离开账号设置时清空；手动配置登录成功自动返回账号设置。
-- v0.6.63 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.63 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.63 修复：AccountSettingsPage 与 ManualConfigPage 内部重复使用 verticalScroll 与 DetailPage 的滚动嵌套导致点击邮箱账号闪退，改为普通 Column。
-- v0.6.62 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.62 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.62 改动：新增 MailConfig.kt/AccountStore.kt/AccountSettingsUi.kt；我的邮箱点击账户进账号设置页（去筛选跳转与…菜单）；账号名称/发件昵称/发件密送自己/每账户自动缓存正文/手动配置/删除账号；手动配置独立 IMAP/SMTP 配置（SSL/TLS 与 STARTTLS）测试通过才保存；收发信与文件夹按账户配置（MailRouting）；删除新建供应商灰字提示。已知限制：添加新邮箱仍只支持 QQ/163/Gmail 域名入口，手动配置页面向已有账户；IMAP 路径前缀仅作用于 INBOX。
-- v0.6.61 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.61 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.61 改动：移除 SlidingBottomBar 外层 Box/clipToBounds 包裹，改为 bottomBarOffset 返回 IntOffset 并通过各底栏组件（NavigationBar、BatchBar、FolderBatchBar、阅读器 Row）的 Modifier.offset 平移，底栏直接位于 Scaffold bottomBar 槽，消除底栏范围虚影。
-- v0.6.60 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.60 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.60 改动：SlidingBottomBar 从 graphicsLayer{translationY} 改为 offset{IntOffset} 平移，避免离屏图层截断/破坏 COUI 底栏模糊材质导致底栏周围出现矩形虚影。
-- v0.6.59 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.59 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.59 改动：菜单触发区改为浅蓝圆角胶囊按钮（蓝字 + 双箭头，按下/展开浅蓝背景 alpha .12，clip 18dp 圆角、水平 12dp/垂直 8dp 对称内边距，不再用灰色 couiButtonFeedback）；菜单项文字通过 CouiMenuDefaults.style copy(itemTextStyle=...) 设为强调蓝色。
-- v0.6.58 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.58 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.58 改动：COUI 菜单去掉展开箭头，couiMenuAnchor 与点击手势挂在右侧当前值文字区域，按下文字即从文字位置弹出菜单（对齐官方示例）；涉及 AnchorMenuRow 与 SettingsControls 加载远程图片菜单。
-- v0.6.57 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.57 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.57 改动：COUI 菜单改为 couiMenuAnchor 与 clickable 都只挂在行尾 40dp 箭头按钮 Box 上，值文本仅展示、行左侧/中间不可点，菜单按箭头按钮位置从右侧展开（v0.6.56 清除触摸位置导致菜单回退到屏幕左侧锚点，已回退该做法）；涉及 AnchorMenuRow 与 SettingsControls 加载远程图片菜单。
-- v0.6.56 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.56 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.56 改动：COUI 菜单锚点 `couiMenuAnchor` 从整行/值区移到行尾 24dp 箭头 Box 上，并在 clickable 中用 Handler.post 延迟到触摸抬起后再 `anchor.open`，使 `pendingTouchPosition` 清空、菜单按按钮（箭头）位置弹出，不再跟随手指按下位置；涉及 AnchorMenuRow（协议、预设、思考强度、翻译风格）与 SettingsControls 的加载远程图片菜单。
-- v0.6.55 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.55 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.55 改动：译文转换原文输入框去掉灰色背景与额外内边距，与下方译文左右对齐。
-- v0.6.54 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.54 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.54 改动：译文转换从「模型」分组移出，改为独立「译文转换」分组卡片（位于模型分组下方、清除译文缓存上方）。
-- v0.6.53 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.53 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.53 改动：翻译风格改为右侧锚定 COUI 菜单（默认/简洁直译/口语自然/幽默轻松/游戏风格/二次元/自定义），预设显示只读提示词预览、自定义行内编辑；思考强度移到外层「模型」分组当前模型下方并全局保存（loadThinking，loadCurrentSelection 应用）；供应商配置去掉默认模型行与思考强度行，改为列出已获取模型并支持删除单个模型；测试连接移到 API Key 下方并改为检测模型数量；获取并保存模型列表也移到 API Key 下方（测试连接之下）。
-- v0.6.52 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.52 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.52 改动：翻译提示词改为卡片内行内多行输入框（移除弹出 Dialog），停止输入约 450ms 自动保存，清空回退默认提示词。
-- v0.6.51 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.51 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.51 改动：测试连接改回列表行（右侧箭头）并保留在获取并保存模型列表下方；供应商列表移除按钮删除（删除统一走配置页底部红色「移除此服务」）；邮件翻译页「模型」分组新增「译文转换」卡片（多行输入框 + 转换按钮 + 译文/错误显示，不读写缓存，使用当前模型与当前风格，默认预填 stardust 英文示例）。
-- v0.6.50 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.50 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`（含混合中英文语言检测断言）、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.50 改动：detectLanguage 改按字符占比修复英文夹中文误判；邮件翻译页新增「模型」分组（当前模型跨供应商聚合选择、翻译风格默认/自定义与可编辑提示词卡片），供应商列表显示基础 URL 与协议/模型数摘要、扁平移除按钮，供应商配置页底部红色「移除此服务」；供应商配置顺序调整为默认模型→思考强度→获取并保存模型列表→整行蓝色测试连接；测试短语固定 hello, world；翻译风格提示词与当前模型进入请求和缓存指纹。
-- v0.6.49 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.49 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`（含 detectLanguage 英语/简体中文断言）、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.49 改动：远程筛选列表去掉顶部栏目名与重复数量；底栏自动隐藏改为上下滑入/滑出；阅读器翻译前检测原文语言同语言跳过并去掉纯文本/显示排版按钮；供应商新增思考强度 7 档（默认/关闭/低/中/高/极高/最高）并接入三种协议请求参数与缓存指纹；删除默认模型数量提示、获取模型成功改 Toast；删除正文字号设置；修复 Gmail 远程列表滑动状态串行（RevealedMail 改为 String 键 + FolderMessage.key）；草稿箱统一卡片并支持点击本地草稿直接编辑、左滑删除、长按多选；回收站新增还原；垃圾箱右滑移回收件箱、左滑星标+删除、去掉已读未读；新增 FolderCache.kt 本地加密缓存（FolderPage 邮件头 + 游标，200 条上限，操作后同步更新）。
-- v0.6.48 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.48 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.48 改动：获取并保存模型列表移到默认模型下方；API Key 眼睛图标按当前状态显示；弹窗内容底部留白；协议/预设/默认模型/加载远程图片菜单锚点移到右侧；所有底栏统一并新增设置「自动隐藏底栏」（滚动隐藏/显示）；阅读器顶栏只显示译文语言并保持上次语言；远程筛选列表改为日期分组卡片、支持滑动与多选（已发送/回收站/垃圾箱/服务器草稿动作区分，彻底删除二次确认，IMAP/Gmail 写操作已实现）；编辑器去掉舍弃与自动存稿，仅点「存稿」保存并返回，直接返回丢弃本次修改且旧草稿保留。
-- v0.6.47 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.47 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.47 改动：基础 URL/模型列表 URL 折叠区改纵向排列修复输入框与按钮重叠；所有 COUI 弹窗启用 `CouiDialogDefaults.material(CouiTheme.isDark)` 模糊材质，弹窗内容水平内边距改为官方 24dp；删除「服务类型」行；测试连接成功译文/失败提示移到「测试连接」行下方；阅读器底栏「翻译」一键直译且只显示译文，顶栏居中「原文 → 语言 ▾」切换常用 10 种语言并保存默认语言，缓存按语言保存。
-- v0.6.46 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.46 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.45 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.45 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.44 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.44 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.43 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.43 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.42 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.42 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`（新渲染断言）、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.41 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.41 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.40 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.40 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke` 在新 APK 上全部通过。
-- v0.6.39 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.39 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke` 在新 APK 上全部通过。
-- v0.6.38 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.38 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke` 在新 APK 上全部通过。
-- v0.6.37 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.37 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke` 在新 APK 上全部通过。
-- v0.6.36 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.36 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke` 在新 APK 上全部通过。
-- v0.6.35 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.35 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`（含右滑 shouldToggleRead/readSwipeOffset）、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke` 在新 APK 上全部通过。
-- v0.6.34 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.34 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke` 在新 APK 上全部通过。
-- v0.6.33 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.33 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke` 在新 APK 上全部通过；ART 上核对过 `AuthorizationRequest$Prompt.SELECT_ACCOUNT=2` 与 `Builder.setPrompt(int)` 存在。
-- v0.6.32 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查通过；签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`。
-- v0.6.32 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke` 在新 APK 上全部通过。
-- v0.6.31 的 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke` 在当时的 APK 上全部通过。
-- v0.6.30 的 ART 冒烟 `VerifyCodeSmoke` 通过（Android ICU 下的验证码关键词、分隔符、全角数字与电话／订单／金额排除）。
-- Android ART 模拟测试 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke` 已通过；更早版本中 `FolderSourceSmoke`、`ImapMoveSmoke`、`MoveSmoke` 曾通过。
+- 公共验证基线：v0.6.32–v0.6.75 的 Release 构建、Lint Vital、签名校验、APK 完整性与对齐检查均通过，签名证书仍为新证书 SHA-1 `6C:7D:49:...:49`；各版本 ART 冒烟集合随源码增加，v0.6.75 为 9 项（`ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke`）。
+- 当前完整 ART 固定 10 项清单与补充源码说明统一见 `BUILD.md` 第 7 节和本文件「接手步骤」。
+- v0.6.65 备注：Android 终端 `identity=root` 时曾报“无法启动进程”，改用 `identity=user` 可正常执行。
+- v0.6.42 `ReaderSmoke` 额外包含新渲染断言。
+- v0.6.35 `SelectionSmoke` 额外覆盖右滑 `shouldToggleRead`/`readSwipeOffset`。
+- v0.6.33 额外在 ART 上核对：`AuthorizationRequest$Prompt.SELECT_ACCOUNT=2` 与 `Builder.setPrompt(int)` 存在。
+- v0.6.30：`VerifyCodeSmoke` 通过（Android ICU 下的验证码关键词、分隔符、全角数字与电话/订单/金额排除）。
+- 更早版本中 `FolderSourceSmoke`、`ImapMoveSmoke`、`MoveSmoke` 曾通过；它们属于现有补充源码，不在最近固定 10 项清单中。
 - 实际邮件排版经过用户多轮真机确认；没有使用真实测试邮箱完成服务商端到端验证。因此不能宣称 QQ/163/Gmail 的真实移动、标记、发送、附件、OAuth 回调和多端同步都已验证通过。
 - 离线测试使用合成邮箱地址和模拟数据，不包含真实凭据或真实邮件内容。
+- v0.6.75 改动：收件箱邮箱范围按钮和菜单项改为读取设置的 `accountName`；空名称回退邮箱地址；无障碍标签在有名称时同时包含名称与地址。
+- v0.6.74 改动：修复添加邮箱/编辑器/文件夹/阅读器返回多退一级——backFrom 先 pop 再清状态，所有空状态兜底 LaunchedEffect 增加 stack.lastOrNull()==当前路由 守卫，account-form 返回箭头不再提前清空 accountForm。
+- v0.6.73 改动：手动配置「高级配置/收起配置」改 15sp 蓝字；添加邮箱邮箱输入框改下划线 Field、去掉清除 ×；后缀补全列表每行只显示补全后的完整邮箱预览。
+- v0.6.72 改动：外观页「返回效果」菜单选项名由 跟手平移/系统默认 改为 AOSP/ChatGPT（顺序 AOSP、ChatGPT，默认 ChatGPT）。
+- v0.6.71 改动：外观页完整回退到 v0.6.67（返回手势分组：预测性返回手势开关，开启时显示「返回效果」菜单：跟手平移 / 系统默认），不再保留 v0.6.69 的界面切换动画效果拆分。
+- v0.6.70 改动：按要求将预测性返回行为回退到 v0.6.67——`rememberDecoratedNavEntries` 改回 `entries = stack.map{...}` 重载；外观页保留 v0.6.69 的「预测性返回手势」开关与「界面切换动画效果 AOSP/ChatGPT」分离。
+- v0.6.69 改动：外观页拆成互不绑定的两组——「返回手势」预测性返回开关，与「界面切换动画效果」AOSP/ChatGPT 菜单（始终显示）；preset 只由动画效果菜单决定，开关只控制 usePredictiveTransition。
+- v0.6.68 改动：修复预测性返回不生效的根因——`rememberDecoratedNavEntries` 误用 `entries=` 重载（不生成 previousEntries/previousScenes，COUI handler 的 isBackEnabled 永为 false），改为官方 Demo 同款 `backStack = stack` 重载，侧滑跟手预览（CHATGPT 水平错开淡入淡出 / AOSP 圆角卡片缩放）现在生效。
+- v0.6.67 改动：外观页在预测性返回开关开启时增加「返回效果」右侧菜单（跟手平移=CHATGPT 默认 / 系统默认=AOSP），保存 prefs backPreset 并传给 PredictiveBackNavDisplay preset。
+- v0.6.66 改动：MailConfig 扩充 EMAIL_PROVIDERS 30+ 常见邮箱与 defaults/providerFor/suffixSuggestions；AccountSetup 改为大圆角输入框+清除×+后缀补全列表，任意域名可添加（未收录显示手动服务器/端口/安全类型/密码）；submitAccount 接受任意有效邮箱并按配置保存后收信；设置新增「外观」二级页与「预测性返回手势」开关（默认开，控制 PredictiveBackNavDisplay usePredictiveTransition）；manifest enableOnBackInvokedCallback=true；backFrom 不再清 accountSlot，修复返回动画一闪。
+- v0.6.65 改动：返回账号设置后返回我的邮箱不再多退一级（backFrom 中先 pop 再清 accountSlot，仅 account-settings 清理，LaunchedEffect 增加当前路由守卫）；手动配置「账号」「密码」分开展示；账号设置开关保存改为局部异步刷新不整页 busy；译文转换加载时不再重复显示两处「正在转换…」。
+- v0.6.64 改动：账号名称/发件昵称弹窗改下划线输入框（计数/清除，打开自动聚焦唤起输入法）；手动配置页改用 MailForm+Field 修复错位，折叠服务器行改为展示值；修复从手动配置返回时清空 accountSlot 导致退回主设置，改为仅离开账号设置时清空；手动配置登录成功自动返回账号设置。
+- v0.6.63 修复：AccountSettingsPage 与 ManualConfigPage 内部重复使用 verticalScroll 与 DetailPage 的滚动嵌套导致点击邮箱账号闪退，改为普通 Column。
+- v0.6.62 改动：新增 MailConfig.kt/AccountStore.kt/AccountSettingsUi.kt；我的邮箱点击账户进账号设置页（去筛选跳转与…菜单）；账号名称/发件昵称/发件密送自己/每账户自动缓存正文/手动配置/删除账号；手动配置独立 IMAP/SMTP 配置（SSL/TLS 与 STARTTLS）测试通过才保存；收发信与文件夹按账户配置（MailRouting）；删除新建供应商灰字提示。已知限制：添加新邮箱仍只支持 QQ/163/Gmail 域名入口，手动配置页面向已有账户；IMAP 路径前缀仅作用于 INBOX。
+- v0.6.61 改动：移除 SlidingBottomBar 外层 Box/clipToBounds 包裹，改为 bottomBarOffset 返回 IntOffset 并通过各底栏组件（NavigationBar、BatchBar、FolderBatchBar、阅读器 Row）的 Modifier.offset 平移，底栏直接位于 Scaffold bottomBar 槽，消除底栏范围虚影。
+- v0.6.60 改动：SlidingBottomBar 从 graphicsLayer{translationY} 改为 offset{IntOffset} 平移，避免离屏图层截断/破坏 COUI 底栏模糊材质导致底栏周围出现矩形虚影。
+- v0.6.59 改动：菜单触发区改为浅蓝圆角胶囊按钮（蓝字 + 双箭头，按下/展开浅蓝背景 alpha .12，clip 18dp 圆角、水平 12dp/垂直 8dp 对称内边距，不再用灰色 couiButtonFeedback）；菜单项文字通过 CouiMenuDefaults.style copy(itemTextStyle=...) 设为强调蓝色。
+- v0.6.58 改动：COUI 菜单去掉展开箭头，couiMenuAnchor 与点击手势挂在右侧当前值文字区域，按下文字即从文字位置弹出菜单（对齐官方示例）；涉及 AnchorMenuRow 与 SettingsControls 加载远程图片菜单。
+- v0.6.57 改动：COUI 菜单改为 couiMenuAnchor 与 clickable 都只挂在行尾 40dp 箭头按钮 Box 上，值文本仅展示、行左侧/中间不可点，菜单按箭头按钮位置从右侧展开（v0.6.56 清除触摸位置导致菜单回退到屏幕左侧锚点，已回退该做法）；涉及 AnchorMenuRow 与 SettingsControls 加载远程图片菜单。
+- v0.6.56 改动：COUI 菜单锚点 `couiMenuAnchor` 从整行/值区移到行尾 24dp 箭头 Box 上，并在 clickable 中用 Handler.post 延迟到触摸抬起后再 `anchor.open`，使 `pendingTouchPosition` 清空、菜单按按钮（箭头）位置弹出，不再跟随手指按下位置；涉及 AnchorMenuRow（协议、预设、思考强度、翻译风格）与 SettingsControls 的加载远程图片菜单。
+- v0.6.55 改动：译文转换原文输入框去掉灰色背景与额外内边距，与下方译文左右对齐。
+- v0.6.54 改动：译文转换从「模型」分组移出，改为独立「译文转换」分组卡片（位于模型分组下方、清除译文缓存上方）。
+- v0.6.53 改动：翻译风格改为右侧锚定 COUI 菜单（默认/简洁直译/口语自然/幽默轻松/游戏风格/二次元/自定义），预设显示只读提示词预览、自定义行内编辑；思考强度移到外层「模型」分组当前模型下方并全局保存（loadThinking，loadCurrentSelection 应用）；供应商配置去掉默认模型行与思考强度行，改为列出已获取模型并支持删除单个模型；测试连接移到 API Key 下方并改为检测模型数量；获取并保存模型列表也移到 API Key 下方（测试连接之下）。
+- v0.6.52 改动：翻译提示词改为卡片内行内多行输入框（移除弹出 Dialog），停止输入约 450ms 自动保存，清空回退默认提示词。
+- v0.6.51 改动：测试连接改回列表行（右侧箭头）并保留在获取并保存模型列表下方；供应商列表移除按钮删除（删除统一走配置页底部红色「移除此服务」）；邮件翻译页「模型」分组新增「译文转换」卡片（多行输入框 + 转换按钮 + 译文/错误显示，不读写缓存，使用当前模型与当前风格，默认预填 stardust 英文示例）。
+- v0.6.50 改动：detectLanguage 改按字符占比修复英文夹中文误判；邮件翻译页新增「模型」分组（当前模型跨供应商聚合选择、翻译风格默认/自定义与可编辑提示词卡片），供应商列表显示基础 URL 与协议/模型数摘要、扁平移除按钮，供应商配置页底部红色「移除此服务」；供应商配置顺序调整为默认模型→思考强度→获取并保存模型列表→整行蓝色测试连接；测试短语固定 hello, world；翻译风格提示词与当前模型进入请求和缓存指纹。
+- v0.6.49 改动：远程筛选列表去掉顶部栏目名与重复数量；底栏自动隐藏改为上下滑入/滑出；阅读器翻译前检测原文语言同语言跳过并去掉纯文本/显示排版按钮；供应商新增思考强度 7 档（默认/关闭/低/中/高/极高/最高）并接入三种协议请求参数与缓存指纹；删除默认模型数量提示、获取模型成功改 Toast；删除正文字号设置；修复 Gmail 远程列表滑动状态串行（RevealedMail 改为 String 键 + FolderMessage.key）；草稿箱统一卡片并支持点击本地草稿直接编辑、左滑删除、长按多选；回收站新增还原；垃圾箱右滑移回收件箱、左滑星标+删除、去掉已读未读；新增 FolderCache.kt 本地加密缓存（FolderPage 邮件头 + 游标，200 条上限，操作后同步更新）。
+- v0.6.48 改动：获取并保存模型列表移到默认模型下方；API Key 眼睛图标按当前状态显示；弹窗内容底部留白；协议/预设/默认模型/加载远程图片菜单锚点移到右侧；所有底栏统一并新增设置「自动隐藏底栏」（滚动隐藏/显示）；阅读器顶栏只显示译文语言并保持上次语言；远程筛选列表改为日期分组卡片、支持滑动与多选（已发送/回收站/垃圾箱/服务器草稿动作区分，彻底删除二次确认，IMAP/Gmail 写操作已实现）；编辑器去掉舍弃与自动存稿，仅点「存稿」保存并返回，直接返回丢弃本次修改且旧草稿保留。
+- v0.6.47 改动：基础 URL/模型列表 URL 折叠区改纵向排列修复输入框与按钮重叠；所有 COUI 弹窗启用 `CouiDialogDefaults.material(CouiTheme.isDark)` 模糊材质，弹窗内容水平内边距改为官方 24dp；删除「服务类型」行；测试连接成功译文/失败提示移到「测试连接」行下方；阅读器底栏「翻译」一键直译且只显示译文，顶栏居中「原文 → 语言 ▾」切换常用 10 种语言并保存默认语言，缓存按语言保存。
 
 ## 已实现功能
 
@@ -224,7 +137,7 @@ bash check-mail.sh
 - 功能优先，界面细节后续调整；界面调整后要对照官方示例检查相关页面。
 - 邮件显示以还原原始内容为先，不因防护过度精简排版。
 - 外部图片默认自动加载，可在设置中调整。
-- 翻译只保留 AI 大模型方式，不做微软、Google 网页翻译入口，不使用本地离线模型。
+- 翻译保留应用内 AI 大模型翻译与 Google 在线翻译两种入口（v0.6.90 起实现 Google 在线翻译）；不接入微软翻译、本地离线模型等其他入口。
 - 翻译不需要二次确认，点击即开始。
 - 支持本地 AI 网关，例如 `http://127.0.0.1:3425/v1`；其他外部地址要求 HTTPS。
 - 下拉刷新进度环融入页面背景，不使用悬浮圆盘；刷新成功不提示，失败才提示。
@@ -559,3 +472,477 @@ git push origin main
 - 改动文件：`app/src/main/kotlin/app/shixin/mail/RenderCache.kt`（新增）、`ToastUi.kt`（新增）、`Reader.kt`、`ReaderTransition.kt`、`MainActivity.kt`、`VerifyCodeUi.kt`、`FolderView.kt`；`app/src/check/RenderCacheCheck.kt`（新增）、`ReaderTransitionCheck.kt`；`check-mail.sh`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`。
 - 验证：`bash check-mail.sh` 全部离线测试通过（exit 0，含新增 `RenderCacheCheckKt`）；Gradle `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease` BUILD SUCCESSFUL（5m 42s，含 `lintVitalRelease`，无编译修正）；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；QEMU `zipalign -c -P 16 4` exit 0；`unzip -tq` 无错误且包含 `lib/arm64-v8a/libshixin.so`；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 117 / versionName `0.6.97-cache-pager-verify-ui` 且非 debuggable；ART 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `a2cb40b3f4ab36270a706d50cf1dd136e337d092da0789f1234c36c9451bc507`，`cmp` 与两端 `sha256sum` 一致）。
 - 限制/未验证：未在真机安装新 APK 实测已看邮件缓存首帧无闪烁、相邻页 WebView 预组合的内存占用与横滑帧率、延迟 300ms 提示观感，以及 Toast 与验证码卡片在浅色/深色主题下的视觉与触控体验；相关逻辑由离线 `RenderCacheCheck`、`ReaderTransitionCheck`、编译与 ART 冒烟覆盖。
+
+## v0.6.98 阅读器正文去白底与紧凑复制按钮
+
+- 用户反馈：验证码卡片里的复制按钮偏大、突兀；邮件正文出现白色矩形背景与边界，希望像另一款邮箱 App 一样直接铺在页面背景上。
+- 根因：
+  - `Reader.kt` 的 WebView 固定 `setBackgroundColor(Color.WHITE)`，注入样式 `mobileStyle` 写死 `body{background:white}` 与 `color:#202124`、`a{color:#0868cb}`，导致正文在阅读页浅灰背景上显示为一块白色矩形，深色模式下也不跟随主题。
+  - `VerifyCodeUi.kt` 把 48dp 最小触控高度直接做成胶囊背景高度，视觉按钮偏大；验证码 24sp、分隔线 32dp、图标 15dp 也偏重。
+- 修复：
+  - 新增 `ReaderStyle.kt`：`ReaderPalette` + `readerPalette(dark)` + `readerMobileStyle(size,dark)`；`html` 与 `body` 使用 `background:transparent!important`（覆盖发件人 `<style>` 中 body 白色背景），浅色正文 `#202124`、链接 `#0868cb`，深色正文 `#E6E8EB`、链接 `#8AB4F8`。
+  - `Reader.kt`：`HtmlReader` 读取 `isSystemInDarkTheme()`，WebView 背景改 `Color.TRANSPARENT`，`key`/`remember` 与 `mailHtml` 参数加入 `dark`，主题切换时重建页面；删除旧 `mobileStyle`。
+  - `VerifyCodeUi.kt`：复制按钮外层保留 48dp 触控热区，视觉胶囊缩到 32dp 高、水平内边距 12dp、图标 14dp、文字 12.5sp、间距 4dp；分隔线 32→24dp、水平间距 12→10dp；验证码字号 24→23sp（行高 28sp，自适应范围 12..23sp）。文件夹详情共用同一张卡片同步生效。
+  - 阅读器页面容器、加载占位与纯文本回退继续保持原主题背景；发件人 HTML 自带的白色卡片/背景不强行去除。
+- 版本：versionCode 117→118，versionName `0.6.97-cache-pager-verify-ui`→`0.6.98-reader-flat-verify-compact`；`app/build.gradle.kts`、`README.md` 同步。
+- 改动文件：`app/src/main/kotlin/app/shixin/mail/ReaderStyle.kt`（新增）、`Reader.kt`、`VerifyCodeUi.kt`；`app/src/check/ReaderTransitionCheck.kt`、`check-mail.sh`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（exit 0，新增 Reader 基础样式透明背景/主题配色断言）；Gradle `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease` BUILD SUCCESSFUL（含 `lintVitalRelease`，无编译错误）；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；QEMU `zipalign -c -P 16 4` exit 0；`unzip -tq` 无错误且包含 `lib/arm64-v8a/libshixin.so`；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 118 / versionName `0.6.98-reader-flat-verify-compact` 且非 debuggable；ART 固定 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `25b92bc33692c8e37fe35df5e7837b1839b4e486459acee7f6f66ef2c1cac912`，`cmp` 与两端 `sha256sum` 一致）。
+- 限制/未验证：未在真机安装新 APK 实测浅色/深色主题阅读器去白底后的实际视觉、发件人自带白底卡片与深色内联文字邮件表现、紧凑复制按钮在验证码卡片中的触控与观感，以及翻译/文件夹详情复用 `HtmlReader` 的透明效果；上述改动由离线断言、Release 编译、签名校验与 ART 冒烟覆盖，未读取或使用用户真实邮件内容。
+
+## v0.6.99 暗色模式正文反色适配（发件人内联颜色/背景）
+
+- 用户反馈：暗色模式下部分邮件看不见字（如 Google 安全提醒中的内联 `rgba(0,0,0,0.87)` 黑色正文铺在黑底上不可见）；另有邮件发件人 HTML 自带的白色/浅色背景（如 pixiv 登录通知白色卡片）在暗色模式下不会变暗。
+- 根因：v0.6.98 仅去掉 WebView/body 白底并把默认文字改成浅色，但发件人 HTML 内联 `color`/`background-color`/`bgcolor` 与 `<style>` 规则优先级更高，未做暗色映射：深色文字保持深色不可见，浅色背景保持浅色形成白色区块。
+- 修复：
+  - `ReaderStyle.kt`：新增 `READER_DARK_FILTER = "invert(1) hue-rotate(180deg)"`；`readerMobileStyle(size, dark)` 浅色模式保持原样式，深色模式追加 `body{filter:invert(1) hue-rotate(180deg)}`，对整个正文做一致反色（白色背景→黑、深色内联文字→亮、浅色灰底→暗灰、蓝色链接保持蓝色系），并追加 `img,picture,video,canvas,svg{filter:invert(1) hue-rotate(180deg)}` 对图片/媒体二次反色还原原始色彩；`html`/`body` 继续 `background:transparent!important`，页面仍透明铺在阅读页背景上。
+  - `Reader.kt` 无需额外改动（已按主题将 `dark` 传入 `readerMobileStyle` 并随主题重建页面）；验证码卡片等原生 UI 不受反色影响。
+  - `ReaderTransitionCheck.kt`：更新 Reader 样式断言，覆盖浅色不含反色滤镜、深色包含 body 反色与媒体二次反色、背景透明与基础配色。
+- 验证样本：以用户提供的 `[pixiv] 请输入验证码进行登录.eml`（`#474747` 文字 + `#ffffff` 背景）与 `安全提醒.eml`（`rgba(0,0,0,0.87)` 内联正文 + `#FFFFFF` body）做离线预览，确认反色后黑色背景、亮色正文、蓝色链接与图片原色正常。
+- 版本：versionCode 118→119，versionName `0.6.98-reader-flat-verify-compact`→`0.6.99-reader-dark-invert`；`app/build.gradle.kts`、`README.md`、`MEMORY.md` 同步。
+- 改动文件：`app/src/main/kotlin/app/shixin/mail/ReaderStyle.kt`、`app/src/check/ReaderTransitionCheck.kt`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`、`MEMORY.md`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（exit 0）；Gradle `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease` BUILD SUCCESSFUL（1m 52s，含 `lintVitalRelease`，无编译错误）；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；QEMU `zipalign -c -P 16 4` exit 0；`unzip -tq` 无错误且包含 `lib/arm64-v8a/libshixin.so`；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 119 / versionName `0.6.99-reader-dark-invert` 且非 debuggable；ART 固定 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `4472ac60ed8d039ab7046b4d04bdcd8420df98a4218a051ff82d1b15cd9bb42f`，`cmp` 与两端 `sha256sum` 一致）。
+- 限制/未验证：未在真机安装新 APK 实测暗色反色在真实 WebView 中的视觉与性能、使用 CSS `background-image` 的图标/背景会被整体反色（对应元素未单独二次还原）、黑字透明 PNG 图标在反色后仍偏暗、以及自带 `prefers-color-scheme: dark` 样式的邮件可能被再次反色；离线预览用浏览器模拟，真机效果待用户安装确认。
+
+## v0.6.100 已缓存邮件不再显示「正在排版…」
+
+- 用户反馈：从收件箱再次进入已经看过的邮件（渲染缓存已命中）时仍会显示「正在排版…」，截图显示正文区域空白、仅顶部出现提示文字。
+- 根因：v0.6.97 的内存/磁盘渲染缓存只避免重复解析与 `pictures()`，但每次进入邮件仍会新建 WebView 并调用 `loadDataWithBaseURL`；WebView 的 `onPageFinished` 与高度稳定采样通常超过 300ms，因此 reveal 阶段仍会触发 `rememberDelayedLoadingHint` 的「正在排版…」提示，与是否已缓存无关。
+- 修复：
+  - `Reader.kt`：新增 `fromCache` 状态，区分渲染结果来源——内存缓存命中（`memoryHit != null`）初始即 true；磁盘 `RENDER` 缓存解码命中时置 true；首次执行 `pictures()` 排版时置 false。`produceState` 的 IO 结果改为返回 `RenderedMail to Boolean`（是否缓存命中），失败回退保持原逻辑。
+  - 两处「正在排版…」提示统一使用 `readerPendingHintActive(loading && result==null, fromCache)` / `readerPendingHintActive(awaitingReveal!=null, fromCache)`，并作为 `rememberDelayedLoadingHint` 的 key 之一；缓存命中邮件再次进入时不再显示该提示，首次排版且超过 300ms 仍照常显示。WebView 加载、高度稳定、硬切 reveal 与缓存读写逻辑保持不变。
+  - `ReaderTransition.kt`：新增纯函数 `readerPendingHintActive(pending, fromCache) = pending && !fromCache`；`ReaderTransitionCheck.kt` 增加 4 条断言（缓存命中不提示、首次排版仍提示）。
+- 版本：versionCode 119→120，versionName `0.6.99-reader-dark-invert`→`0.6.100-reader-cache-no-hint`；`app/build.gradle.kts`、`README.md`、`MEMORY.md` 同步。
+- 改动文件：`app/src/main/kotlin/app/shixin/mail/Reader.kt`、`ReaderTransition.kt`；`app/src/check/ReaderTransitionCheck.kt`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`、`MEMORY.md`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（exit 0）；Gradle `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease` BUILD SUCCESSFUL（3m 15s，含 `lintVitalRelease`，无编译错误）；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；QEMU `zipalign -c -P 16 4` exit 0；`unzip -tq` 无错误且包含 `lib/arm64-v8a/libshixin.so`；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 120 / versionName `0.6.100-reader-cache-no-hint` 且非 debuggable；ART 固定 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `0ee18548ec530aaffb9ead9fd63f3a98a95ba298de0abdceba405790e25f4630`，`cmp` 与两端 `sha256sum` 一致）。
+- 限制/未验证：未在真机安装新 APK 实测再次进入缓存邮件时不再出现提示、WebView 首次加载耗时与空白间隔的视觉体验；缓存命中时仅隐藏提示文字，WebView 仍需短暂加载 HTML 后才会 reveal 正文。
+
+## v0.6.101 邮件按主题聚合
+
+- 需求：新增「邮件按主题聚合」功能并在设置里添加开关；用户确认默认关闭、只做收件箱聚合、跨邮箱聚合。
+- 实现：
+  - `InboxRows.kt`：新增 `subjectKey()`（循环剥离 `Re:`、`Fwd:`、`Fw:`、`回复:`、`转发:`、`答复:` 等前缀，兼容全角冒号与大小写，空白主题返回空串不参与合并）、`InboxThread`、`inboxThreadGroups()`（先按筛选/搜索过滤，再跨邮箱按主题合并，组按最新邮件归入今天/昨天/更早，组内时间倒序）与 `selectedThreadMail()`；原有 `inboxGroups()`、`selectedMail()` 签名与行为保持不变。
+  - `MainActivity.kt`：收件箱列表改用 `InboxThread` 渲染；新增 `InboxThreadSummary`（未读圆点、主题、星标、`N 封` 胶囊、时间、发件人、展开/收起提示与摘要）；点击组行展开/收起，成员行缩进显示并打开阅读器；左滑星标/删除、右滑已读/未读（组内有未读则全部标为已读，否则全部标为未读）、长按多选与按日期全选本组均作用于整组；展开状态按 `scopeSlot/filter/search/groupBySubject` 记住，进出阅读器不丢。设置「收信与缓存」在「打开邮件时标为已读」下方新增「按主题聚合邮件」开关（默认关闭，`sample` 键 `groupBySubject`，说明「同一主题的邮件合并为一组，可跨邮箱」）。
+  - `InboxRowsCheck.kt`：新增 17 条断言（前缀剥离、跨邮箱合并、按最新邮件归日、无主题不合并、未读筛选、搜索、勾选成员映射）。
+- 版本：versionCode 120→121，versionName `0.6.100-reader-cache-no-hint`→`0.6.101-subject-thread`；`app/build.gradle.kts`、`README.md`、`MEMORY.md` 同步。
+- 改动文件：`app/src/main/kotlin/app/shixin/mail/InboxRows.kt`、`MainActivity.kt`；`app/src/check/InboxRowsCheck.kt`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`、`MEMORY.md`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（exit 0，InboxRowsCheck 32 项含新增断言）；Gradle `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease` BUILD SUCCESSFUL（3m 8s，含 `lintVitalRelease`，无编译错误）；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；QEMU `zipalign -c -P 16 4` exit 0；`unzip -tq` 无错误且包含 `lib/arm64-v8a/libshixin.so`；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 121 / versionName `0.6.101-subject-thread` 且非 debuggable；ART 固定 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `44ecf04627e2eb6674cbb3002bcda8ee75b325013767675d8b9be788209d14c4`，`cmp` 与两端 `sha256sum` 一致）。
+- 限制/未验证：未在真机安装新 APK 实测主题聚合列表的展开/收起、滑动与多选视觉；仅收件箱本地列表聚合，远程筛选（已发送/草稿/回收站/垃圾箱）不聚合。
+
+## v0.6.102 主题聚合改为二级页面
+
+- 用户反馈：要的不是收件箱聚合行的展开／折叠，而是点击聚合主题进入独立二级页面（参考截图：顶栏返回＋主题标题＋右侧清单全选图标，卡片列表与底部悬浮回复／删除按钮）。
+- 实现：
+  - `InboxRows.kt`：新增 `subjectDisplay()`（保留原大小写、仅剥离回复／转发前缀，作为页面标题）与 `threadRowsFor(rows, key)`（按规范化主题取整组邮件，跨邮箱生效）；`subjectKey()` 复用同一剥离逻辑。
+  - `MainActivity.kt`：移除聚合行展开／折叠与内嵌成员及 `expandedThreads`，点击聚合行设置 `threadKey` 并 `push("thread")`；`backFrom("thread")` 先 pop 再清 `threadKey`。新增 `thread` 路由主题页：顶栏 `TopAppBar` 返回＋主题标题（单行省略）＋`selectAllIcon` 全选清单按钮（进入多选并全选／取消全选）；多选时顶栏换 `SelectionBar`、底栏换 `BatchBar`（批量已读／未读、星标／取消星标、删除）；成员卡片 `SwipeMailRow` + 新增 `ThreadMailSummary`（未读圆点、发件人、星标、时间、原始主题、两行摘要），按时间倒序，点击 `openMail` 进阅读器并返回主题页，支持左右滑与长按多选；非多选时底部常驻 `FloatingToolbar`（API 34+，旧版为 `Action`）提供「回复」（回复组内最新一封，`respond(latest,false)`，正文未下载时禁用）与「删除」（整组走现有确认弹窗与批量回收站）；组内邮件清空时 `LaunchedEffect` 守卫当前路由后自动 `backFrom("thread")`；`InboxThreadSummary` 去掉展开／收起提示。
+  - `InboxRowsCheck.kt`：新增 5 条断言（`subjectDisplay` 保留大小写、`threadRowsFor` 跨邮箱取整组、无主题与空 key 返回空），共 37 项通过。
+- 版本：versionCode 121→122，versionName `0.6.101-subject-thread`→`0.6.102-subject-page`；`app/build.gradle.kts`、`README.md`、`MEMORY.md` 同步。
+- 改动文件：`app/src/main/kotlin/app/shixin/mail/InboxRows.kt`、`MainActivity.kt`；`app/src/check/InboxRowsCheck.kt`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`、`MEMORY.md`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（exit 0，InboxRowsCheck 37 项）；Gradle `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease` BUILD SUCCESSFUL（2m 15s，含 `lintVitalRelease`，无编译错误）；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；QEMU `zipalign -c -P 16 4` exit 0；`unzip -tq` 无错误且包含 `lib/arm64-v8a/libshixin.so`；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 122 / versionName `0.6.102-subject-page` 且非 debuggable；ART 固定 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `b66269fcd30c3fbe790a7f5d1e6e8a1228b673c30116e487b935ad93d178225e`，`cmp` 与两端 `sha256sum` 一致）。
+- 限制/未验证：未在真机安装新 APK 实测二级页的视觉（标题省略、卡片间距、悬浮工具条）与返回转场、多选与左右滑手势；主题页只显示当前收件箱范围（全部邮箱或当前邮箱）内的同主题邮件；仅收件箱本地列表聚合，远程筛选不聚合。
+
+## v0.6.103 收件箱细节与乐观状态同步
+
+- 用户反馈：聚合数量移到日期下面居中、仅未读时蓝色已读时灰色；二级页移除底栏；多选按钮难看；已读／未读、星标、删除等要先等服务器同步才更新界面，希望本地实时更新、后台同步。
+- 实现：
+  - `InboxThreadSummary`（收件箱聚合行）：右侧改为 `Column(horizontalAlignment = CenterHorizontally)`，时间在上、`N 封` 胶囊在下（间距 3dp）；未读（组内任一未读）用强调蓝底 12% + 蓝字，全部已读用 `onSurfaceVariant` 12% + 灰字。
+  - 主题页：`bottomBar` 仅在多选时显示 `BatchBar`，移除非多选的回复／删除 `FloatingToolbar` 与旧版 `Action` 分支；`selectAllIcon` 重画为描边圆角方框＋圆角对勾（1.75 与 1.9 线宽、圆角端点）。
+  - 乐观更新：`InboxRows.kt` 新增 `InboxSnapshot.withUpdated()`（按 slot+uid 替换，不存在则插入，用于恢复被移出的邮件）与 `InboxSnapshot.optimisticBatch()`（按 `Letter.afterBatch` 应用批量动作并移除回收站项）；`MainActivity.kt` 新增 `syncMutex`，`update()` 立即写 `snapshot` 后协程串行同步：锁内取最新本地状态与 `cache.list()` 持久状态比对，无差异直接跳过，有差异时构造包含持久邮件的 owner 账户调用 `setServerFlags` 并 `cache.save(latest)`，失败仅在该封本地状态未被再次修改时按持久状态回滚并显示 `stateSyncHint()`；`batch()` 立即应用 `optimisticBatch`、清空 `selection`／`threadSelection`，后台串行调用 `runMailBatch`（传入操作前 `baseAccounts`），部分失败时按缓存恢复失败邮件、保留失败选择并提示「N 封未完成」，成功后提示回收站数量；单封与批量共用一个 `Mutex` 保证服务器写入顺序，快速连续切换自动合并为最新状态。
+  - `InboxRowsCheck.kt`：新增 6 条断言（单封乐观替换、批量已读、批量移除顺序、回滚恢复已移除邮件），共 43 项通过。
+- 版本：versionCode 122→123，versionName `0.6.102-subject-page`→`0.6.103-optimistic-state`；`app/build.gradle.kts`、`README.md`、`MEMORY.md` 同步。
+- 改动文件：`app/src/main/kotlin/app/shixin/mail/InboxRows.kt`、`MainActivity.kt`；`app/src/check/InboxRowsCheck.kt`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`、`MEMORY.md`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（exit 0，InboxRowsCheck 43 项）；Gradle `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease` BUILD SUCCESSFUL（1m 29s，含 `lintVitalRelease`，无编译错误）；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；QEMU `zipalign -c -P 16 4` exit 0；`unzip -tq` 无错误且包含 `lib/arm64-v8a/libshixin.so`；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 123 / versionName `0.6.103-optimistic-state` 且非 debuggable；ART 固定 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `828e9472f5ab1e26db884fb22e641131e407f07912aff04d93ac0cfb47299d1a`，`cmp` 与两端 `sha256sum` 一致）。
+- 限制/未验证：未在真机安装新 APK 实测乐观更新在真实 IMAP/Gmail 网络下的即时反馈、失败回滚提示与连续快速切换；乐观更新仅覆盖收件箱本地列表、聚合主题页与阅读器操作，远程筛选（已发送／草稿／回收站／垃圾箱）仍保持服务器优先；后台同步与手动下拉刷新同时发生时以服务器返回校准，极端竞态下可能短暂显示旧状态并随后被同步结果覆盖。
+
+## v0.6.104 聚合行右侧居中与多选按钮材质
+
+- 用户反馈：聚合数量不在右侧居中位置；多选按钮仍用多个勾的图标更直观，且要和左上角返回图标一样的外观材质。
+- 实现：
+  - `InboxThreadSummary` 改为外层 `Row(verticalAlignment = CenterVertically)`：左侧 `Column(weight(1f))` 放主题行（未读圆点＋主题＋星标）、发件人与摘要；右侧独立 `Column`（时间在上、`N 封` 胶囊在下并 `CenterHorizontally`）在整行高度内垂直居中。未读用强调蓝、全已读用 `onSurfaceVariant` 灰色保持不变。
+  - `selectAllIcon` 重画为双勾图标（两个圆头描边对勾，1.7 线宽、圆角端点）；`TopIconAction` 在 API 34+ 改用 COUI `TopAppBarButton` 承载图标（与 `RoundBack` 返回按钮同款圆形材质与按压反馈，禁用时图标 38% 透明度且点击不触发），API <34 回退原 48dp 点击区；阅读器回复按钮同步使用该材质。
+- 版本：versionCode 123→124，versionName `0.6.103-optimistic-state`→`0.6.104-thread-ui-polish`；`app/build.gradle.kts`、`README.md`、`MEMORY.md` 同步。
+- 改动文件：`app/src/main/kotlin/app/shixin/mail/MainActivity.kt`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`、`MEMORY.md`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（exit 0，InboxRowsCheck 43 项）；Gradle `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease` BUILD SUCCESSFUL（3m 18s，含 `lintVitalRelease`，无编译错误）；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；QEMU `zipalign -c -P 16 4` exit 0；`unzip -tq` 无错误且包含 `lib/arm64-v8a/libshixin.so`；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 124 / versionName `0.6.104-thread-ui-polish` 且非 debuggable；ART 固定 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `4531951aea6816358508693a92c1afc7a546b6be03edf072d3f0fdcafa3924af`，`cmp` 与两端 `sha256sum` 一致）。
+- 限制/未验证：未在真机安装新 APK 实测聚合行右侧竖列在长短摘要下的视觉居中、双勾图标与 `TopAppBarButton` 圆形材质在浅色／深色主题下的观感；仅在 API 34+ 使用新材质，旧系统保留原点击反馈。
+
+## v0.6.105 聚合行发件人主标题与上下多勾清单图标
+
+- 用户反馈：聚合行主标题应是发件人（如 Cloudflare），而不是主题；多选按钮应是图二那种上下多勾清单图标，而不是左右双勾。
+- 实现：
+  - `InboxThreadSummary`：左侧列改为第一行发件人（16sp，未读 Bold／已读 Medium，配未读圆点与星标）、第二行主题（14sp 半粗 `ink.copy(alpha=.86f)`）、第三行摘要；右侧时间与 `N 封` 胶囊竖列布局不变。单封 `InboxSummary` 不变。
+  - `selectAllIcon`：改为上下多勾清单图标——左侧竖排三个对勾（`M3.2 7.1L5.4 9.3L9 5.1` 等三组）＋右侧三条横线（`M11.8 7.1H20.8` 等，第三行到 17.2），圆头描边 1.6 线宽，仍由 `TopAppBarButton` 圆形材质承载。
+- 版本：versionCode 124→125，versionName `0.6.104-thread-ui-polish`→`0.6.105-thread-header-icon`；`app/build.gradle.kts`、`README.md`、`MEMORY.md` 同步。
+- 改动文件：`app/src/main/kotlin/app/shixin/mail/MainActivity.kt`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`、`MEMORY.md`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（exit 0，InboxRowsCheck 43 项）；Gradle `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease` BUILD SUCCESSFUL（1m 55s，含 `lintVitalRelease`，无编译错误）；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；QEMU `zipalign -c -P 16 4` exit 0；`unzip -tq` 无错误且包含 `lib/arm64-v8a/libshixin.so`；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 125 / versionName `0.6.105-thread-header-icon` 且非 debuggable；ART 固定 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `36e7f893bd6741f201fb3c7c4d8189365bac3c4e8493d0798df25936bc3e98b8`，`cmp` 与两端 `sha256sum` 一致）。
+- 限制/未验证：未在真机安装新 APK 实测聚合行发件人主标题的视觉层级与上下多勾清单图标在浅色／深色主题下的观感。
+
+## v0.6.106 列表摘要过滤 logo alt 文本
+
+- 用户反馈：聚合行／主题页摘要显示「Cloudflare logo」而无实际内容，参考其他邮箱应显示正文文字；另多选图标三条横线需等长。
+- 根因：`parseBody` 把 HTML `<img alt="...">` 注入纯文本正文，Cloudflare 营销邮件的 logo alt 排在最前，`inboxSnippet` 直接取其开头，导致摘要只有「Cloudflare logo」。
+- 修复：
+  - `InboxText.kt`：新增 `isImageAltBoilerplate()`（≤60 字、以 ` logo` 结尾且空白 ≤3 处的文本视为 logo alt）；`inboxSnippet(body, subject, html = null)` 先按行过滤 logo 与「view in browser／view online／email not displaying correctly／having trouble viewing this email／if you can't see/view this email」等模板行并剥离开头 logo 短语，保留原有主题前缀去重与 600 字上限；纯文本无可用内容时解析 `html`（去掉 `<!--sx6-->` 注释及 script/style/noscript/template/svg/head）取可见文本作为摘要。
+  - `MailBody.parseBody`：生成纯文本时跳过 `isImageAltBoilerplate` 的 `img[alt]`，新下载邮件不再注入 logo alt；历史缓存由摘要回退覆盖。
+  - `InboxRows.kt`：`InboxRow` 构造时传 `mail.html` 给 `inboxSnippet`。
+  - `MainActivity.kt`：`selectAllIcon` 第三条横线终点由 17.2 改为 20.8，三条横线等长。
+  - `InboxRowsCheck.kt`：新增 4 条断言（logo alt 识别、纯文本过滤、HTML 回退、parseBody 纯文本不含 logo alt），共 47 项通过。
+- 版本：versionCode 125→126，versionName `0.6.105-thread-header-icon`→`0.6.106-snippet-logo-fix`；`app/build.gradle.kts`、`README.md`、`MEMORY.md` 同步。
+- 改动文件：`app/src/main/kotlin/app/shixin/mail/InboxText.kt`、`MailBody.kt`、`InboxRows.kt`、`MainActivity.kt`；`app/src/check/InboxRowsCheck.kt`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`、`MEMORY.md`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（exit 0，InboxRowsCheck 47 项）；Gradle `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease` BUILD SUCCESSFUL（1m 46s，含 `lintVitalRelease`，无编译错误）；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；QEMU `zipalign -c -P 16 4` exit 0；`unzip -tq` 无错误且包含 `lib/arm64-v8a/libshixin.so`；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 126 / versionName `0.6.106-snippet-logo-fix` 且非 debuggable；ART 固定 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `6db86f61046dca8e172d7ed968c32ced3d053e20630c5e7e0814d68c9a515b3e`，`cmp` 与两端 `sha256sum` 一致）。
+- 限制/未验证：未在真机安装新 APK 核对真实 Cloudflare 邮件的摘要；logo alt 识别基于「≤60 字且以 logo 结尾」启发式，可能漏掉其他模板化 alt（如 `brand image`）或误滤真实正文中以 logo 结尾的短句；HTML 摘要回退对单条可疑摘要最多解析前 20,000 字符且仅在纯文本过滤后为空时触发。
+
+## v0.6.107 刷新可被邮件操作中断
+
+- 用户反馈：刷新时不能点进邮件不合理；进一步明确邮件操作为首要目标——允许左右滑、进入邮件立即自动下载并中断刷新，不要中断或禁用邮件操作。
+- 实现：
+  - `InboxGestures.kt`：`SwipeMailRow` 新增 `tapEnabled` 参数，点击可用性与手势开关分开（刷新期间点击可用、左右滑等改由上层 `mailReady` 控制）。
+  - `MainActivity.kt`：新增 `activeKind`（0 空闲／1 收信刷新／2 单封正文下载／3 其它任务）、`activeJob`、`activeSeq`、`interruptSync(cancelDownload)` 与 `mailReady = !busy || activeKind in 1..2`；`job(message, kind, done, action)` 记录任务句柄，取消时立即清 `busy`/`loadingOlder`，用 `activeSeq` 丢弃迟到结果并避免旧 `finally` 覆盖新状态；`sync()` 按 `id>0` 区分正文下载与刷新；`update()`、`batch()`、`openMail()`、`write()` 与阅读器切页先中断刷新，打开/删除/切页同时取消旧正文下载；`update`/`batch` 在正文下载期间（kind 2）仍可立即执行并走乐观更新。
+  - UI：收件箱普通行/聚合行、主题页成员行以 `mailReady` 启用，刷新期间可点击、左右滑、长按多选；选择栏、批量栏、邮箱范围与筛选菜单、底部写信按钮同样在刷新期间可用；`openMail` 立即 `sync(id=x.uid, mark=…)` 自动下载正文，不再等刷新结束；阅读器底部收藏/删除在正文下载期间也可用。
+  - `bash check-mail.sh` 离线回归通过（exit 0，InboxRowsCheck 47 项）。
+- 版本：versionCode 126→127，versionName `0.6.106-snippet-logo-fix`→`0.6.107-interruptible-refresh`；`app/build.gradle.kts`、`README.md`、`MEMORY.md` 同步。
+- 改动文件：`app/src/main/kotlin/app/shixin/mail/InboxGestures.kt`、`MainActivity.kt`；`app/build.gradle.kts`、`README.md`、`HANDOFF.md`、`MEMORY.md`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（exit 0，InboxRowsCheck 47 项）；Gradle `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease` BUILD SUCCESSFUL（9m 13s，含 `lintVitalRelease`，无编译错误）；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；QEMU `zipalign -c -P 16 4` exit 0；`unzip -tq` 无错误且包含 `lib/arm64-v8a/libshixin.so`；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 127 / versionName `0.6.107-interruptible-refresh` 且非 debuggable；ART 固定 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `3267d3b0905b8645a278c9bef555a90b0490b530c3acb27f62a4256ba89cb457`，`cmp` 与两端 `sha256sum` 一致）。
+- 限制/未验证：未在真机安装新 APK 实测刷新中被邮件操作打断的体验；底层阻塞中的 IMAP/Gmail 网络请求线程无法被协程取消立即中止，其结果会被丢弃且不再影响界面/缓存（`stores.fetch` 可能短暂继续完成原请求）；远程筛选（已发送／草稿／回收站／垃圾箱）仍保持原加载逻辑。
+
+## v0.6.108 本机新邮件通知（无服务器；FCM 方案评估后改本机监测）
+
+- 背景：用户希望接入 Gmail/QQ/163 新邮件推送并显示发件人＋主题＋摘要；因无服务器、无 Firebase/GCP/厂商推送资质，确认改为本机后台收信＋本地通知，设置三档「实时（含定时兜底）／仅定时检查／关闭」。
+- 实现：
+  - `MailAlerts.kt`（新增）：`NotifyMode`、`AlertMail`、`alertSender/alertSubject/alertSnippet/alertMailWithBody/alertMailFromSnippet`、`imapScan`（UIDVALIDITY/UID 基线，首次不补发）、`gmailNewMessageIds`、`gmailAlertLabels`、`gmailAlertMail` 纯逻辑。
+  - `MailWatch.kt`（新增）：`MailWatchService`（`specialUse` 前台服务＋低优先级常驻通知；IMAP 用 `IMAPFolder.idle(true)` 长连接、断线 15 秒重连、不支持 IDLE 时 60 秒轮询；Gmail 每 60 秒 `history.list` 增量，首次只记录 historyId；每账户锁与 `watchKey` 避免重复重连）、`MailCheckJobService`（JobScheduler 15 分钟周期、`setPersisted(true)` 跨重启）、`MailBootReceiver`（BOOT_COMPLETED/MY_PACKAGE_REPLACED 恢复）、`MailAlertController`、通知渠道 `new_mail`/`mail_watch`、BigText 通知（发件人/主题/摘要）、点击通知打开拾信并切到对应邮箱收件箱并刷新、`openBackgroundSettings`；`notifyNewMail` 内联 `POST_NOTIFICATIONS` 检查。
+  - `GoogleMail.kt`：新增 `authorizedBackground`（`Identity` 后台授权失败回退 `GoogleAuthUtil`）、`GmailDelta`、`checkNew(prevHistoryId,max)` 与 `historyRequest`（400/404 重置 historyId；401/403 NeedsConsent）。
+  - `AndroidManifest.xml`：新增 POST_NOTIFICATIONS、FOREGROUND_SERVICE、FOREGROUND_SERVICE_SPECIAL_USE、RECEIVE_BOOT_COMPLETED、REQUEST_IGNORE_BATTERY_OPTIMIZATIONS；`MailWatchService` 声明 `specialUse` + `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`，`MailCheckJobService`（BIND_JOB_SERVICE），`MailBootReceiver`，`MainActivity` `launchMode=singleTop`；新增 `res/drawable/ic_stat_mail.xml`。
+  - `SettingsControls.kt`：新增 `NotifyPreference` 三档菜单（关闭／仅定时检查／实时（含定时兜底））与说明。
+  - `MainActivity.kt`：设置新增「新邮件通知」分组（三档菜单＋「后台运行设置」入口）、Android 13+ 通知权限申请；启动时应用 `MailAlertController`；`onNewIntent`/`pendingOpen`/`pendingRefresh` 处理通知点击跳转对应邮箱收件箱并刷新。
+  - `check-mail.sh` + `app/src/check/MailAlertsCheck.kt`（新增）：离线覆盖模式解析、发件人/主题/摘要格式化、IMAP UID 标记边界、Gmail history 解析/标签过滤/头解码。
+- 版本：versionCode 127→128，versionName `0.6.107-interruptible-refresh`→`0.6.108-mail-notify`；`app/build.gradle.kts`、`README.md`、`HANDOFF.md`、`MEMORY.md` 同步。
+- 改动文件：新增 `app/src/main/kotlin/app/shixin/mail/MailAlerts.kt`、`MailWatch.kt`、`app/src/main/res/drawable/ic_stat_mail.xml`、`app/src/check/MailAlertsCheck.kt`；修改 `GoogleMail.kt`、`SettingsControls.kt`、`MainActivity.kt`、`AndroidManifest.xml`、`check-mail.sh`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`、`MEMORY.md`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（exit 0，新增 MailAlertsCheck OK）；Gradle `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease` BUILD SUCCESSFUL（2m 29s，含 `lintVitalRelease`，无编译错误）；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；QEMU `zipalign -c -P 16 4` exit 0；`unzip -tq` 无错误且包含 `lib/arm64-v8a/libshixin.so`；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 128 / versionName `0.6.108-mail-notify` 且非 debuggable；ART 固定 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `2f5b7e8357808f905dfdf63d5e1c235ea2de5a155af0077078dcb6fbccf02337`，`cmp` 与两端 `sha256sum` 一致）。
+- 限制/未验证：未在真机安装新 APK 验证 `specialUse` 前台服务在 Android 17/realme 上的存活、真实 QQ/163 的 IMAP IDLE、Gmail 后台静默授权/通知与通知点击跳转刷新；需授予通知权限并允许自启动、关闭电池优化；Gmail API 在国内需代理；监听不写入收件箱本地缓存，点击通知后需联网刷新才能看到新邮件；通知点击仅打开对应邮箱收件箱并刷新，不直接定位单封邮件；默认关闭（`notifyMode=off`）。
+
+## v0.6.109 每账户同步频率与定时缓存同步
+
+- 需求：同步频率从设置根全局控制移到每个邮箱的「账号设置 → 数据使用」独立控制（对齐参考 App 的 手动／每隔 15 分钟／每隔 1 小时／每隔 4 小时／每隔 12 小时，另保留拾信已有的实时模式）；默认手动；后台检查发现新邮件时也要写入本地收件箱缓存；设置根保留「后台运行」分组与「后台运行设置」入口。
+- 实现：
+  - `MailAlerts.kt`：`NotifyMode` 替换为 `SyncMode`（`manual`／`realtime`／`15m`／`1h`／`4h`／`12h`，标签「手动、实时、每隔 15 分钟、每隔 1 小时、每隔 4 小时、每隔 12 小时」）与 `periodMillis()`（手动 0；实时 15 分钟兜底；定时 15/60/240/720 分钟），缺省/未知值回退 `manual`。
+  - `MailConfig.kt`：`AccountSettings` 新增 `syncMode`（默认 `manual`），`encode`/`from` 读写加密元数据。
+  - `AccountSettingsUi.kt`：「数据使用」分组新增 `AnchorMenuRow("同步频率", ...)`，下方保留「自动缓存邮件正文」。
+  - `MailWatch.kt`：移除全局 `notifyMode` 偏好；`MailAlertController.apply(ctx)` 按账户同步模式调度——为每个非手动账户创建独立 JobScheduler 周期任务（`0x6000+slot`，周期按 `SyncMode.periodMillis()`，`setPersisted(true)`，失配取消重建），任意账户实时时启动 `MailWatchService`、全部非实时时停止；`MailCheckJobService` 按 `JobParameters.getJobId()` 解析 slot 只检查该账户；`MailWatchService` 仅监听实时账户，取消时关闭打开的 IMAP 连接；`alertAccount(slot)` 轻量读取单个账户元数据。
+  - 后台写缓存：`scanImap` 发现新 UID 后调用 `receive(cache, address, secret, count, false, autoCache)`；`checkGmail` 在 `history.list` 有新增时调用 `api.sync(cache, address, count, false, autoCache, 0, false)`；随后仍按原逻辑发通知（发件人＋主题＋摘要、点击打开对应邮箱收件箱并刷新）。首次建立各账户 UID/historyId 基线仍不补发历史邮件；通知权限缺失时仍会写缓存。
+  - `MainActivity.kt`：移除设置根全局「新邮件通知」三档菜单与状态，替换为 `Group(title="后台运行")` 下「后台运行设置」+ 说明「管理后台活动、电池优化和自启动权限，确保邮件及时同步。」；账号设置保存后按新 `syncMode` 申请 Android 13+ 通知权限（非手动且未授权）并应用 `MailAlertController.apply`；删除账户后取消其定时任务并停止无用的前台服务。
+  - `SettingsControls.kt`：删除不再使用的 `NotifyPreference`。
+  - `MailAlertsCheck.kt`：更新为 SyncMode 解析/标签/周期断言，并新增旧账户缺省 `manual`、`AccountSettings` 编解码 `syncMode` 往返断言。
+  - README 同步更新功能说明与 v0.6.109 章节。
+- 版本：versionCode 128→129，versionName `0.6.108-mail-notify`→`0.6.109-per-account-sync`；`app/build.gradle.kts`、`README.md`、`HANDOFF.md`、`MEMORY.md` 同步。
+- 改动文件：`app/src/main/kotlin/app/shixin/mail/MailAlerts.kt`、`MailConfig.kt`、`AccountSettingsUi.kt`、`MailWatch.kt`、`MainActivity.kt`、`SettingsControls.kt`；`app/src/check/MailAlertsCheck.kt`；`app/build.gradle.kts`、`README.md`、`HANDOFF.md`、`MEMORY.md`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（exit 0，MailAlertsCheck OK）；Gradle `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease` BUILD SUCCESSFUL（3m 25s，含 `lintVitalRelease`，无编译错误）；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；QEMU `zipalign -c -P 16 4` exit 0；`unzip -tq` 无错误且包含 `lib/arm64-v8a/libshixin.so`；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 129 / versionName `0.6.109-per-account-sync` 且非 debuggable；ART 固定 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `db94127cfe99f94707bc3dc1e932cc7199240c92fa822eaf45c4cbf192662cf8`，`cmp` 与两端 `sha256sum` 一致）。
+- 限制/未验证：未在真机安装新 APK 实测每个账户的实时/多档定时调度、后台写缓存与通知联动、账户设置同步频率菜单与删除账户清理；JobScheduler 周期受系统 Doze/厂商后台策略影响可能延迟；实时模式仍需通知权限、常驻通知与电池/自启动白名单；后台写缓存与前台刷新并发时依赖 SQLite/`GoogleCacheLock` 串行写入，极端并发下以最后写入的 meta 为准（新增邮件行仍保留）；升级后所有旧账户默认变为手动，需要手动到各账户选择同步频率。
+
+## v0.6.110 权限状态页面
+
+- 需求：设置根的「后台运行」卡片改成参考截图的「运行与权限」分组（条目「权限状态」＋副标题「检查后台运行、通知等权限授权情况」＋箭头），点击进入二级界面检测电池优化、自启动、后台活动、通知权限。
+- 实现：
+  - `MainActivity.kt`：设置根新增 `Group(title="运行与权限")` 卡片，点击 `push("permission-status")`；新增 `permission-status` 路由 `DetailPage("权限状态") { PermissionStatusPage() }`。
+  - `PermissionStatusUi.kt`（新增）：`PermissionStatusPage` 使用 Lifecycle ON_RESUME 自动刷新，展示四项状态与点击跳转：
+    - 通知权限：`POST_NOTIFICATIONS` 权限与 `NotificationManager.areNotificationsEnabled()`，显示已开启／未开启；点击打开系统应用通知设置（失败回退应用详情）。
+    - 电池优化：`PowerManager.isIgnoringBatteryOptimizations`，显示已忽略／未忽略；已忽略打开电池优化列表，未忽略请求忽略电池优化（失败回退列表／应用详情）。
+    - 自启动：优先尝试调用 ColorOS `content://com.oplus.startup.provider` 的 `getStartupState`（传入 `packageList` 查询当前包名）；异常或无数据时回退到开机广播证据（本次开机已收到 BOOT_COMPLETED 显示「已允许」，否则「未确认」并提示系统未开放查询）；点击依次尝试 ColorOS 自启动管理页（无权限自动跳过）并回退应用详情。
+    - 后台活动：综合 `ActivityManager.isBackgroundRestricted()` 与 AppOps `android:run_any_in_background`／`android:run_in_background`，显示已允许／已限制；点击打开应用详情。
+  - `PermissionState.kt`（新增）：`CheckState`（OK／LIMITED／UNKNOWN）与 `bootAutostartEvidence(lastBootAt, currentBootTime)` 纯逻辑。
+  - `MailWatch.kt`：`MailBootReceiver` 收到 `BOOT_COMPLETED` 时记录 `sample` 偏好 `lastBootAt`，供自启动兜底检测使用。
+  - `check-mail.sh` + `MailAlertsCheck.kt`：新增自启动开机证据边界断言（0／提前 5 秒内／同刻／未来时间）。
+  - README 同步更新功能说明与 v0.6.110 章节。
+- 版本：versionCode 129→130，versionName `0.6.109-per-account-sync`→`0.6.110-permission-status`；`app/build.gradle.kts`、`README.md`、`HANDOFF.md`、`MEMORY.md` 同步。
+- 改动文件：新增 `app/src/main/kotlin/app/shixin/mail/PermissionStatusUi.kt`、`PermissionState.kt`；修改 `MainActivity.kt`、`MailWatch.kt`、`app/src/check/MailAlertsCheck.kt`、`check-mail.sh`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`、`MEMORY.md`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（exit 0，MailAlertsCheck OK）；Gradle `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease` BUILD SUCCESSFUL（2m 8s，含 `lintVitalRelease`，无编译错误）；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；QEMU `zipalign -c -P 16 4` exit 0；`unzip -tq` 无错误且包含 `lib/arm64-v8a/libshixin.so`；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 130 / versionName `0.6.110-permission-status` 且非 debuggable；ART 固定 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `ad18dbf89eff94fed0eef69b187a1a532cb7bbe55be6c30b5c4869772be59d40`，`cmp` 与两端 `sha256sum` 一致）。
+- 限制/未验证：未在真机安装验证权限状态页视觉与从各系统页面返回自动刷新；ColorOS 自启动查询接口受 `oplus.permission.OPLUS_COMPONENT_SAFE` 保护，普通应用通常无法读取，故可能显示「未确认」并依赖本次开机广播证据；ColorOS 自启动管理页同样受该权限保护，点击可能回退到应用详情；后台活动采用系统 `isBackgroundRestricted` 与 AppOps 判断，可能与 ColorOS 自有耗电管理开关不完全一致；电池优化/通知页跳转以系统实际可用页面为准。
+
+## v0.6.111 权限状态改为「后台数据」
+
+- 反馈：删除权限状态页的「后台活动」条目（与电池管理、自启动功能重叠，且 ColorOS 未必提供可靠的公开检测接口），改为「后台数据」权限。
+- 实现：
+  - `PermissionStatusUi.kt`：移除 `ActivityManager.isBackgroundRestricted()` 与 AppOps `run_any_in_background`／`run_in_background` 检测、`AccessSnapshot.backgroundAllowed` 与「后台活动」行；新增「后台数据」行，使用 `ConnectivityManager.getRestrictBackgroundStatus()`（仅 `RESTRICT_BACKGROUND_STATUS_ENABLED` 显示「已限制」，`DISABLED`／`WHITELISTED` 显示「已允许」），摘要「允许应用在后台使用移动数据同步邮件」；点击优先打开 `Settings.ACTION_IGNORE_BACKGROUND_DATA_RESTRICTIONS_SETTINGS`（`package:` URI），失败回退应用详情。
+  - `PermissionState.kt`：新增 `backgroundDataAllowed(restrictStatus, restrictedStatus)` 纯函数。
+  - `MailAlertsCheck.kt`：新增三种 `getRestrictBackgroundStatus` 值映射断言。
+  - README 同步更新 v0.6.111 章节。
+- 版本：versionCode 130→131，versionName `0.6.110-permission-status`→`0.6.111-background-data`；`app/build.gradle.kts`、`README.md`、`HANDOFF.md`、`MEMORY.md` 同步。
+- 改动文件：`app/src/main/kotlin/app/shixin/mail/PermissionStatusUi.kt`、`PermissionState.kt`；`app/src/check/MailAlertsCheck.kt`；`app/build.gradle.kts`、`README.md`、`HANDOFF.md`、`MEMORY.md`。
+- 验证：`bash check-mail.sh` 全部离线测试通过（exit 0，MailAlertsCheck OK）；Gradle `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease` BUILD SUCCESSFUL（5m 4s，含 `lintVitalRelease`，无编译错误）；v3 签名校验通过（v1/v2/v4=false，v3=true，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`）；QEMU `zipalign -c -P 16 4` exit 0；`unzip -tq` 无错误且包含 `lib/arm64-v8a/libshixin.so`；`aapt2 dump badging` 为 `app.shixin.mail` versionCode 131 / versionName `0.6.111-background-data` 且非 debuggable；ART 固定 10 项冒烟（ScopeSmoke、MailTabsSmoke、SelectionSmoke、MenuPositionSmoke、ReaderSmoke、SettingsSmoke、VerifyCodeSmoke、ProviderSmoke、NavSmoke、GoogleAndroidSmoke）全部 exit 0；APK 已同步 `Download/Shixin-release.apk`（SHA-256 `778ab4e038502286bd5283eb4cb35f3242570633ab3676e47f76156fef59919c`，`cmp` 与两端 `sha256sum` 一致）。
+- 限制/未验证：未在真机安装验证「后台数据」状态与跳转；`getRestrictBackgroundStatus()` 反映系统 Data Saver／后台数据限制，ColorOS 自有联网管理开关若未映射到该系统接口，状态可能显示与实际 ColorOS 设置不完全一致；跳转失败会回退应用详情。
+
+## v0.6.112 后台同步可靠性与两个竞态修复（正式稳定版）
+
+- 版本：versionCode 131→132，versionName `0.6.111-background-data`→`0.6.112-sync-reliability`；正式稳定版，版本名不带 debug／beta／rc。本次发布准备修改 `app/build.gradle.kts`（仅 versionCode／versionName）、`README.md`、`HANDOFF.md`；交付同步另更新 `README.md` 验证状态、`HANDOFF.md` 本记录与 `output/` 交付记录。
+- 本轮目标：在既有后台收信／通知链路上补强并发协调、账户代际保护、元数据所有权、持久通知队列与 Gmail 错误分类，并修复两个竞态（UI 缓存重载快照竞态、后台监听批次／Job worker 竞态）。
+- 实现与模块：
+  - 账户协调与代际保护（`MailSync.kt`、`MailMeta.kt`、`Cache.kt`、`Accounts.kt`、`AccountStore.kt`、`MainActivity.kt`）：`MailSyncCoordinator` 按大小写不敏感 owner 维护 `ReentrantLock`，支持 `WAIT`／`SKIP_IF_BUSY`、等待超时与中断转 `CancellationException`；`AccountIdentity(user, oauth, gen)` 与 `newAccountGeneration()` 标识账户代际，`Cache.requireIdentity`／`commit`／`saveFor`、`Accounts.fetch`、设置保存、手动配置改密、删除账户与后台监听等主要路径在读写前后核对预期身份，账户删除或重建后旧任务抛出 `AccountChanged` 并停止（不表示所有账户设置路径都做严格代际校验）；`MailDataBus` 使用 `AtomicLong` 单调递增版本。
+  - 只合并同步 meta 字段（`MailMeta.kt`、`Cache.kt`）：`mergeSyncMeta` 只从同步结果复制 `SYNC_META_KEYS = {v, last, more, next, paged, seq, ids}`，保留当前身份、凭据 `key`、全部账户设置与未知字段；结果为深拷贝，`Cache.commit` 在事务中按预期身份合并并写回，同步不会覆盖密码／授权码、身份或设置。
+  - 持久通知队列与 Gmail 分类（`MailQueue.kt`、`MailAlerts.kt`、`MailSyncState.kt`、`GmailErrors.kt`、`GoogleMail.kt`、`MailWatch.kt`）：队列复用现有加密 `LocalVault` 的 `pending_alert`／`notified_alert`／`alert_summary`／`discovery_receipt` kind，未新增 SQLite 表、未修改现有 `entries(id,data)` 表结构或数据库版本；`markNotifiedAndRemovePending` 等在 `vault.atomic` 中原子迁移终态，`posted` 标志与去重账本降低重复通知风险（不保证严格恰好一次通知），`discovery_receipt` 防止同一发现范围重复入队；待处理队列上限 200、已通知账本上限 1000、单次最多 10 封单独通知、超过 20 封时汇总其余为「另有 N 封新邮件」，失败最多重试 6 次并指数退避；损坏密文／解析失败仅清理坏条目，临时存储故障或 KeyStore 故障保留队列并抛 `AlertStorageException`；`MailSyncStatusStore` 的持久字段先 `commit` 成功再推进游标，旧 JSON 缺字段可兼容解码。`GmailErrors.kt` 将 Gmail HTTP 结果细分为 `OK`／`CONSENT`／`RATE_LIMITED`／`NOT_FOUND`／`HISTORY_EXPIRED`／`HISTORY_PAGE_FAILED`／`OTHER`（401、403 非限流归授权，403 限流标记与 429 归限流，400/404 仅 history 首页归过期、后续页归分页失败）；`discoverNew` 分页最多 10 页、每页 100 条，达到页数上限时只推进到最后一条已处理 history 条目，不吞掉未处理区间；history 首页过期时以 `recentInboxAlerts(sinceMillis, max=20)` 补偿最近最多 20 封 INBOX 新邮件并强制同步缓存，游标提交失败不推进。
+  - 竞态修复一：UI 快照版本与 epoch 保护（`MailDataBus.kt`、`MailReloadGate.kt`、`MainActivity.kt`）：`MailReloadGate` 分别跟踪 `appliedVersion`／`pendingVersion`／进行中请求与乐观 epoch，`tryApplySnapshot` 拒绝早于已应用版本、乐观操作进行中（`optimisticOps > 0`）、epoch 变化、加载期间总线版本继续推进或已有更新请求在途的旧快照，并保留待重载版本；`job`／排序／账户设置保存统一经过该校验；后台任务快照可用 `markApplied` 标记覆盖范围且不清除更新的待处理版本；加载失败最多重试 3 次后放弃，后续版本仍可恢复；初始加载失败时 gate 以 `-1` 启动，回退快照与待重载仍可恢复；`MainActivity` 的乐观更新通过 `optimisticEpoch` 递增与 `optimisticOps` 计数阻止迟到快照覆盖本地乐观状态。
+  - 竞态修复二：服务批次 token 与迟到注册栅栏（`MailServiceGeneration.kt`、`MailWatch.kt`、`MailJobWorkers.kt`）：`MailWatchGeneration` 批次 token 提供 `isClosed`／`markClosed`／`ifOpen`（封口与状态写入原子），`MailWatchRegistry` 在锁内封口并按 token 摘除句柄、锁外关闭网络连接，`register` 拒绝已关闭 token 的迟到注册，`unregister` 仅按精确连接身份移除；`MailWatchService` 每次启动／切换批次生成新 token，取消旧 watcher 任务、关闭旧 token 连接并最多等待旧任务 5 秒（新旧批次可能短暂重叠；JavaMail 阻塞调用的取消只在阻塞返回后检查），批次内关键状态写入经 `ifOpen` 校验（`MailAlertEngine` 内部仍有正常串行写入），`onDestroy` 只捕获并关闭自己的 token；`JobWorkerRegistry` 按 jobId＋worker 精确登记／移除／`finish`，先登记再启动线程，`onStopJob` 仅中断对应 worker，旧 worker 不能清理或结束新任务。
+  - 测试与脚本：新增 `app/src/check/MailSyncCheck.kt`、`MailReloadGateCheck.kt`、`MailMetaCheck.kt`、`MailQueueStoreCheck.kt`、`QueueTestSupport.kt`、`check-sync-storage.sh`，并扩充 `MailAlertsCheck.kt` 与 `check-mail.sh`。
+- 改动文件（本轮工作区源码，非本次发布准备新增）：新增 `MailSync.kt`、`MailMeta.kt`、`MailQueue.kt`、`MailReloadGate.kt`、`MailServiceGeneration.kt`、`MailJobWorkers.kt`、`MailDataBus.kt`、`MailSyncState.kt`、`MailAlerts.kt`、`GmailErrors.kt`、`MailWatch.kt` 及对应离线检查；修改 `Cache.kt`、`Accounts.kt`、`AccountStore.kt`、`GoogleMail.kt`、`MainActivity.kt`、`check-mail.sh` 等。本次发布准备只修改 `app/build.gradle.kts`、`README.md`、`HANDOFF.md`。
+- 构建前验证（本次构建前已完成，证据保存于 `output/two-race-validation/`）：
+  - `bash check-mail.sh`：exit 0，输出包含 `MailSyncCheck OK: account lock serialization/parallelism, skip/timeout/interrupt, reactive data bus, job worker isolation and service generation cleanup passed`、`MailReloadGate: initial bump, blocked pending, epoch discard, coalescing, abandon, job mark, bounded failure, snapshot race guards, sorting bump, initial fallback recovery, stale/same-version guard OK`、`MailMeta: identity, sync-only merge, setting/credential preservation and generation checks OK`、`MailAlertsCheck OK` 等。
+  - `bash check-sync-storage.sh`：exit 0，`MailQueueStoreCheck OK`。
+  - Gradle `:app:compileReleaseKotlin`：exit 0，`BUILD SUCCESSFUL in 1m 2s`（6 tasks: 1 executed, 5 up-to-date；仅 `MainActivity.kt:81` 参数名警告）。
+  - `git diff --check`：exit 0。
+  - 以上均为构建前验证，不等同于正式 Release 构建或真机验证。
+- 正式 Release 构建与校验（证据保存于 `output/stable-132-build/`，交付证据保存于 `output/stable-132-delivery/`）：
+  - `bash check-mail.sh`：exit 0（`02-check-mail.log`，含 `MailSyncCheck`、`MailReloadGate`、`MailMeta`、`MailAlertsCheck` 等通过）；`bash check-sync-storage.sh`：exit 0（`02-check-sync-storage.log`，`MailQueueStoreCheck OK`）。
+  - `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease`：exit 0，`BUILD SUCCESSFUL in 1m 43s`（elapsed_seconds=104，含 `:app:lintVitalRelease`，`03-assembleRelease.log`）。
+  - `apksigner` v3 签名校验：exit 0，`Verified using v3 scheme: true`，v1／v2／v3.1／v3.2／v4 为 false，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`（`05-apksigner-verify.log`、`05-signature-assertions.log`）。
+  - QEMU `zipalign -c -P 16 4`：exit 0；`unzip -tq`：exit 0；`lib/arm64-v8a/libshixin.so` 存在：exit 0；`aapt2 dump badging`：exit 0，`package app.shixin.mail`、`versionCode=132`、`versionName=0.6.112-sync-reliability`、非 debuggable 断言全部通过（`05-zipalign.log`、`05-unzip-test.log`、`05-native-lib.log`、`05-badging-assertions.log`、`release-badging.txt`）。
+  - ART 固定 10 项冒烟：`ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke`、`GoogleAndroidSmoke` 全部 exit 0（`art/art-*.exit`、`art/art-*.log`；编译与 D8 退出码亦为 0）。
+  - APK：`output/stable-132-build/Shixin-0.6.112-release.apk`，31408516 bytes，SHA-256 `9b83c066c04e2b8dda9cceab86ee7ae156d4db98a6b5b92b69cbd5a7ce981fc9`。
+  - 交付同步：临时文件写入后原子 `rename` 到 `output/Shixin-release.apk` 与 `/storage/emulated/0/Download/Shixin-release.apk`；三份 APK `cmp` 均 exit 0，`sha256sum` 均为上述 SHA-256；`output/release-SHA256SUMS` 指向 `output/Shixin-release.apk` 且 `sha256sum -c` 通过；`output/release-badging.txt`、`output/release-verify.txt` 已同步；旧版 v0.6.111 包已备份到 `output/stable-132-delivery/backup-v131/`。未安装或卸载应用。
+- 限制／未验证：
+  - 正式稳定版指正式 Release 渠道（非 Debug／测试通道），不等于已完成真实邮箱／ColorOS 长期真机可靠性验证。
+  - 两个竞态修复仅在 JVM 离线回归、Release 构建与 ART 冒烟中验证，未在真机安装、真实后台进程切换、系统杀进程／重启／断网重连场景验证，不能声称端到端真机通过；本轮不声称所有历史问题均已解决。
+  - Gmail history 过期补偿仅查询最近最多 20 封 INBOX（`recentInboxAlerts(sinceMillis, max=20)`），更早的新邮件可能不单独通知；history 分页最多 10 页（每页 100 条），达到上限只推进到最后已处理条目；首次建立基线不补发历史邮件；Gmail 后台授权与 API 在国内可能需代理。
+  - ColorOS 后台存活不能保证：前台服务（`specialUse`）、JobScheduler、自启动、电池优化、后台数据与通知权限均可能被系统限制或延迟；应用被强制停止后需下次启动或系统调度恢复。
+  - `MailWatchService` 切换批次时最多等待旧任务 5 秒，新旧任务可能短暂重叠；JavaMail 阻塞调用的取消只在阻塞返回后检查；`MailAlertEngine` 内部仍有正常串行写入，不表示所有状态写入都经批次 token 校验。
+  - 队列复用现有加密 `LocalVault`，已确认未新增 SQLite 表或修改现有 `entries` 表结构／数据库版本；真实邮箱 IMAP IDLE／重连、Gmail history／通知、后台写缓存与前台并发仍待真实环境验证。
+
+## v0.6.113 设置交互与列表细节（正式稳定版）
+
+- 版本：versionCode 132→133，versionName `0.6.112-sync-reliability`→`0.6.113-settings-interaction`；正式稳定版，版本名不带 debug／beta／rc。本次发布准备修改 `app/build.gradle.kts`（仅 versionCode／versionName 两行）、`README.md`（当前基线版本与本轮说明）、`HANDOFF.md`（当前源码状态与本章节）；交付同步阶段更新 `README.md` 验证状态、`HANDOFF.md` 本章节与 `output/` 交付记录，未改动应用源码。
+- 本轮实现：
+  - 加载更早邮件 footer（`MailControls.kt`、`MainActivity.kt`、`FolderView.kt`）：新增共享 `LoadOlderFooter`，收件箱与远程筛选列表底部入口改为卡片内居中的向下箭头 + 灰字「加载更早邮件」，最小高度 56dp、无胶囊底色、可点击角色与无障碍描述；footer 与最后一张邮件卡片衔接并保留底部圆角（`InboxLast`／`InboxSingle`）；加载中显示「正在读取…」，`enabled = !busy`／`enabled && !feed.loading` 时置灰并禁用点击，本地收件箱在选择模式下隐藏 footer，远程筛选列表按原条件显示。
+  - 权限状态邮箱通知行（`PermissionStatusUi.kt`、`MainActivity.kt`）：「邮箱通知设置」由静态 `InfoRow` 改为 `PermissionRow`，与其它权限行状态对齐、带右侧箭头并可点击进入「我的邮箱」；`PermissionStatusPage` 新增 `onOpenMailboxes`、`isTop`、`accountNotifyKey`，从我的邮箱／账号设置返回或账户通知开关变化时重新查询，页面不在栈顶时不做状态查询 IO；底部提示改为「点击各项前往对应设置，返回后自动刷新状态」。
+  - 账号设置乐观交互（`AccountSettingsOptimism.kt`、`AccountSettingsUi.kt`、`AccountStore.kt`、`MainActivity.kt`、`AccountSettingsOptimismCheck.kt`）：发件密送自己、自动缓存邮件正文、新邮件通知三开关点击后立即乐观显示；`SettingsPatch` 为 typed 单字段 patch（`AccountName`／`SenderNick`／`BccSelf`／`AutoCache`／`NotifyNewMail`／`SyncModeValue`），仅写对应偏好字段，不触碰凭据、身份、同步游标与未知字段；`AccountSettingsSaveRunner` 对每个账户按 FIFO 串行保存；`saveAccountSettingsPatch` 校验账户身份与代际（gen），失败时回滚该次乐观修改并提示；保存确认后通过快照 ack 与 `reconcile` 防止迟到的旧快照把已确认值闪回；同步频率、通知关闭等副作用依据当前持久配置判断后执行，同一 owner 的副作用使用局部互斥锁串行（不等同于全 App 同步，也不承诺严格恰好一次）。
+  - 测试与脚本：新增 `AccountSettingsOptimismCheck.kt` 并接入 `check-mail.sh`，覆盖单字段 patch、即时显示、不同字段 FIFO、同开关快速切换、失败回滚、快照 ack 与 gen 校验等。
+- 改动文件（本轮工作区源码，非本次发布准备新增）：`MailControls.kt`、`MainActivity.kt`、`FolderView.kt`、`PermissionStatusUi.kt`、`AccountSettingsOptimism.kt`、`AccountSettingsUi.kt`、`AccountStore.kt`、`app/src/check/AccountSettingsOptimismCheck.kt`、`check-mail.sh` 等；发布准备阶段只修改 `app/build.gradle.kts`、`README.md`、`HANDOFF.md`，交付同步阶段未再改动源码。
+- 构建前验证（证据保存于 `output/load-older-footer-validation/` 与 `output/settings-interaction-validation/`）：
+  - `output/load-older-footer-validation/`：`check-mail.sh` exit 0，`:app:compileReleaseKotlin` exit 0，`git diff --check` exit 0。
+  - `output/settings-interaction-validation/`：`bash check-mail.sh` exit 0（输出含 `Account settings optimism: immediate UI, FIFO patch saves, rollback, snapshots, generations and cancellation OK`、`MailSyncCheck OK`、`MailReloadGate`、`MailMeta`、`MailAlertsCheck OK` 等）；`bash check-sync-storage.sh` exit 0（`MailQueueStoreCheck OK`）；Gradle `:app:compileReleaseKotlin` exit 0（`BUILD SUCCESSFUL in 1m 18s`，6 tasks: 1 executed, 5 up-to-date）；`git diff --check` exit 0；前后关键源码 SHA-256 一致，验证后未再改动源码。
+  - 以上均为构建前验证，不等同于正式 Release 构建或真机验证。
+- 正式 Release 构建与校验（证据保存于 `output/stable-133-build/`，交付证据保存于 `output/stable-133-delivery/`）：
+  - `bash check-mail.sh`：exit 0（`02-check-mail.log`，含 `Account settings optimism: immediate UI, FIFO patch saves, rollback, snapshots, generations and cancellation OK`、`MailSyncCheck OK`、`MailReloadGate`、`MailMeta`、`MailAlertsCheck OK` 等）；`bash check-sync-storage.sh`：exit 0（`02-check-sync-storage.log`，`MailQueueStoreCheck OK`）。
+  - `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease`：exit 0，`BUILD SUCCESSFUL in 1m 45s`（elapsed_seconds=107，47 actionable tasks: 17 executed, 30 up-to-date，含 `:app:lintVitalRelease`，`03-assembleRelease.log`）。
+  - `apksigner` v3 签名校验：exit 0，`Verified using v3 scheme: true`，v1／v2／v3.1／v3.2／v4 为 false，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`（`05-apksigner-verify.log`、`05-signature-assertions.log`）。
+  - QEMU `zipalign -c -P 16 4`：exit 0；`unzip -tq`：exit 0；`lib/arm64-v8a/libshixin.so` 存在：exit 0；`aapt2 dump badging`：exit 0，`package app.shixin.mail`、`versionCode=133`、`versionName=0.6.113-settings-interaction`、非 debuggable 断言全部通过（`05-zipalign.log`、`05-unzip-test.log`、`05-native-lib.log`、`05-badging-assertions.log`、`release-badging.txt`）。
+  - ART 固定 10 项冒烟：`ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke`、`GoogleAndroidSmoke` 全部 exit 0（`art/art-*.exit`、`art/art-*.log`）。ART 测试 `javac` 首次因测试 classpath 缺少 `kotlin-stdlib` 未通过，仅调整测试 classpath 后重新编译成功，未修改源码；随后 `javac`／D8／jar 退出码均为 0（`art/06-*.exit`、`06-javac.log` 仅有 `NavSmoke.java` unchecked 提示，不是功能缺陷）。
+  - APK：`output/stable-133-build/Shixin-0.6.113-release.apk`，31490436 bytes，SHA-256 `184d925b58ed9ccf61bff33f7349242d89d4da7ee1f3a7ccbd33ef7a46ce18da`。
+  - 交付同步（`output/stable-133-delivery/sync.log`、`records.log`）：临时文件写入后原子 `rename` 到 `output/Shixin-release.apk` 与 `/storage/emulated/0/Download/Shixin-release.apk`；三份 APK `cmp` 均 exit 0，`sha256sum` 均为上述 SHA-256（31490436 bytes）；`output/release-SHA256SUMS` 指向 `output/Shixin-release.apk` 且 `sha256sum -c` 通过；`output/release-badging.txt`、`output/release-verify.txt`（并另存 `release133-badging.txt`、`release133-verify.txt`）已同步；旧版 v0.6.112 包已从 `output/Shixin-release.apk` 备份到 `output/stable-133-delivery/backup-v132/Shixin-release-v132-output.apk`（交付前 Download 目录不存在旧包）。交付前后 133 个源码／构建清单文件 SHA-256 一致（`source-sha256-before-delivery.txt` 与 `source-sha256-after-delivery.txt`），`git diff --check` exit 0，README／HANDOFF 前后精确 diff 保存于 `output/stable-133-delivery/`。未安装或卸载应用。
+- 限制／未验证：
+  - 正式稳定版指正式 Release 渠道（非 Debug／测试通道），不等于已完成真实邮箱／ColorOS 长期后台验证。
+  - 加载更早邮件 footer 的卡片衔接、圆角、灰字禁用态与「正在读取…」加载中文案（无动画）仅经离线编译与 ART 类检查，未在真机验证视觉、动画与导航真实点击；权限状态行跳转到我的邮箱及返回刷新、账号设置三开关的真机点击反馈／失败回滚／迟到快照防闪回均未在真机验证。
+  - 真实邮箱（IMAP／Gmail）收发与通知、ColorOS 长期后台存活与权限行为仍未验证；本轮不声称所有历史问题均已解决。
+
+## v0.6.114 加载更早指示器内联适配（正式稳定版）
+
+- 版本：versionCode 133→134，versionName `0.6.113-settings-interaction`→`0.6.114-coui-loading`；正式稳定版，版本名不带 debug／beta／rc。发布准备仅修改 `app/build.gradle.kts`（仅 versionCode／versionName 两行）、`README.md` 与 `HANDOFF.md`；交付同步阶段更新 `README.md`、`HANDOFF.md` 与 `output/` 交付记录，未改应用源码。
+- 本轮实现：
+  - 内联适配 COUI-Kit v17.0.1 官方 `LoadingDialog.kt` 中的私有 `LoadingIndicator`（`CouiLoadOlderIndicator.kt`）：保留官方周期、缓动曲线、trim／旋转计算与 `drawArc` 绘制，抽取为可传入 `color`／`modifier` 的独立内联 Composable，不含弹窗外壳；仅在 `LoadOlderFooter` 加载中替换原向下箭头，尺寸 18dp，保留「正在读取…」文案、禁用点击与无障碍进度语义。不是直接调用 COUI 公开指示器 API；随包附带许可与来源 `app/src/main/assets/licenses/coui-load-older/`（`MPL-2.0.txt`、`NOTICE.txt`、`CouiLoadOlderIndicator.kt.txt`）。
+  - 同范围分页状态与远程禁重复（`FolderView.kt`、`MailTabs.kt`、`MainActivity.kt`、`MailControls.kt`）：`FolderLoadState` 用请求序号与 `acceptReload`／`finish(expected)` 防止加载中重复发起、旧请求结束误清新状态，并区分首次加载与「加载更早」；`LocalOlderScope(slot, filter)` 限定本地分页加载态只作用于发起它的邮箱范围与筛选，避免切换范围后误显示或重复；远程筛选列表与本地收件箱 footer 只在对应 `olderLoading` 时显示指示器。
+  - 失败取消与恢复：本地同步开始前由 `canStartLocalSync` 拦截忙碌重复发起；`finally`、中断同步与取消路径复位 `loadingOlder`／`olderScope`，失败后恢复可点击重试；`FolderFeed.fetch` 捕获分页异常并在 `finish(expected)` 复位加载态，旧结束回调不会清新请求的加载态。`MailTabsCheck` 补充分页状态与范围匹配断言。
+- 构建前验证（记录于 `output/coui-footer-validation/`、`output/coui-footer-scope-validation/`、`output/coui-footer/check-mail.log`、`output/coui-footer-scope/check-mail.log`）：离线回归 `check-mail.sh` 含 `Mail tabs OK: ... footer loading transitions`，`:app:compileReleaseKotlin` exit 0，`git diff --check` exit 0；均为构建前记录，不替代正式 Release 构建与真机验证。
+- 正式 Release 构建与校验（证据保存于 `output/stable-134-build/`，交付证据保存于 `output/stable-134-delivery/`）：
+  - `bash check-mail.sh`：exit 0（`02-check-mail.log`）；`bash check-sync-storage.sh`：exit 0（`02-check-sync-storage.log`，`MailQueueStoreCheck OK`）。
+  - `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease`：exit 0，`BUILD SUCCESSFUL in 2m 9s`（elapsed_seconds=130，47 actionable tasks: 19 executed, 28 up-to-date，含 `:app:lintVitalRelease`，`03-assembleRelease.log`）。
+  - `apksigner` v3 签名校验：exit 0，`Verified using v3 scheme: true`，v1／v2／v3.1／v3.2／v4 为 false，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`（`05-apksigner-verify.log`、`05-signature-assertions.log`）。
+  - QEMU `zipalign -c -P 16 4`：exit 0；`unzip -tq`：exit 0；`lib/arm64-v8a/libshixin.so` 存在：exit 0；`aapt2 dump badging`：exit 0，`package app.shixin.mail`、`versionCode=134`、`versionName=0.6.114-coui-loading`、非 debuggable 断言全部通过（`05-zipalign.log`、`05-unzip-test.log`、`05-native-lib.log`、`05-badging-assertions.exit`、`release-badging.txt`）。
+  - 许可与 DEX：APK 内含 `assets/licenses/coui-load-older/MPL-2.0.txt`、`NOTICE.txt`、`CouiLoadOlderIndicator.kt.txt`（`05-license-entries.log`、`05-license-check.log`）；DEX 检查 `classes2.dex: Lapp/shixin/mail/CouiLoadOlderIndicatorKt; FOUND`（`05-dex-class.log`、`05-dex-class.exit`）。
+  - ART 固定 10 项冒烟：`ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke`、`GoogleAndroidSmoke` 全部 exit 0（`art/art-*.exit`、`art/art-*.log`）。ART 测试 `javac`：首次 javac 测试类路径不完整，调整测试 classpath 后通过，未改源码；随后 `javac`／D8／jar 退出码均为 0（`art/06-*.exit`，`06-javac.log` 仅有 `NavSmoke.java` unchecked 提示）。
+  - APK：`output/stable-134-build/Shixin-0.6.114-release.apk`，31515296 bytes，SHA-256 `e0a832e3fe14d5aeb7a0f842a4186903b14b0ec03604a35b821960c2f5d9173a`。
+  - 交付同步（`output/stable-134-delivery/sync.log`、`records.log`）：临时文件写入后原子 `rename` 到 `output/Shixin-release.apk` 与 `/storage/emulated/0/Download/Shixin-release.apk`；三份 APK `cmp` 均 exit 0，`sha256sum` 均为上述 SHA-256（31515296 bytes）；`output/release-SHA256SUMS` 指向 `output/Shixin-release.apk` 且 `sha256sum -c` 通过；`output/release-badging.txt`、`output/release-verify.txt`（并另存 `release134-badging.txt`、`release134-verify.txt`）已同步。旧版 v0.6.113 包已从 output 与 Download 分别备份到 `output/stable-134-delivery/backup-v133/Shixin-release-v133-output.apk`、`Shixin-release-v133-download.apk`（均为 31490436 bytes，SHA-256 `184d925b58ed9ccf61bff33f7349242d89d4da7ee1f3a7ccbd33ef7a46ce18da`）。构建前后 152 个源码／构建清单文件 SHA-256 一致（`01-source-sha256-before.txt` 与 `07-source-sha256-after.txt`），交付前后 150 个非文档源码／构建清单文件 SHA-256 一致（`source-sha256-before-delivery.txt` 与 `source-sha256-after-delivery.txt`），`git diff --check` exit 0，README／HANDOFF 前后精确 diff 保存于 `output/stable-134-delivery/`。未安装或卸载应用。
+- 限制／未验证：
+  - 正式稳定版指正式 Release 渠道（非 Debug／测试通道），不等于已完成真实邮箱／ColorOS 长期后台验证。
+  - 指示器的视觉、动画、真机点击、分页与失败／取消恢复仅经离线回归、Release 构建与 ART 类检查，未在真机验证，不是端到端验证。
+  - 真实邮箱（IMAP／Gmail）收发与通知、ColorOS 长期后台存活与权限行为仍未验证；本轮不声称所有历史问题均已解决。
+
+## v0.6.115 上拉加载更早邮件（正式稳定版）
+
+- 版本：versionCode 134→135，versionName `0.6.114-coui-loading`→`0.6.115-pull-up`；正式稳定版，版本名不带 debug／beta／rc。交付阶段仅更新 `README.md`、`HANDOFF.md` 与 `output/` 交付记录，未改应用源码、版本号、规范或测试。
+- 本轮实现与改动文件：
+  - 手势与门控（新增 `OlderPull.kt`，更新 `MailTabs.kt`）：到达列表底部后继续上拉，达到 64dp 阈值并在真实指针 `ACTION_UP` 松手时才加载下一页更早邮件，每次只加载一页，不是滚动触底自动无限加载；未达阈值、反向拖动或 `ACTION_CANCEL` 复位不加载。仅响应真实按下期间的垂直用户滚动，忽略横向滑动、惯性、滚轮／键盘及顶栏下拉刷新已拉出时的上拉；短列表（不可上下滚动）同样可上拉；加载中、选择模式、忙碌、列表未到底或范围／筛选不匹配时门控关闭。
+  - 浮层与动效（`OlderPull.kt`、`MainActivity.kt`、`MailControls.kt`）：移除收件箱与远程筛选列表底部常驻 `LoadOlderFooter`，不显示底部常驻按钮；上拉时列表跟手上移，底部 52dp 浮层按 0.75 阻尼、最大 56dp 露出并以弹簧回弹，箭头在阈值处旋转 180°，文案依次为「上拉加载更早邮件」「松开加载更多」「正在读取…」「加载失败，上拉重试」「已全部加载」；加载中复用内联 COUI 旋转指示器并保留无障碍进度语义，失败／完成提示约 1.8 秒后自动收起；保留自定义无障碍操作「加载更早邮件」。
+  - 取消、重试与多邮箱（`MainActivity.kt`、`MailTabs.kt`、`FolderView.kt`）：本地分页按 `LocalOlderScope(slot, filter)` 与请求 token 隔离，切换邮箱范围或筛选后旧结果不会串入；中断同步按 `Cancelled` 回到空闲且不显示失败，可再次上拉重试；失败显示「加载失败，上拉重试」；多邮箱下只要任一可见邮箱仍有更早邮件即可继续上拉，全部完成且有内容才显示「已全部加载」，未知／部分失败／首屏为空不误报完成。远程筛选 `FolderFeed` 用请求号防重复与丢弃迟到结果，按 `initialized` 与 `more` 区分继续／失败／完成。
+  - 失败回调（`Accounts.kt`）：`Accounts.fetch` 增加可选参数 `onFailure: (() -> Unit)? = null`，同步跳过／账户变化／授权失败／网络异常时回调，供上拉失败态与重试提示使用；默认空值保持旧调用兼容。
+  - 测试（`MailTabsCheck.kt`）：补充 64dp 阈值、反向拖动／取消、重复上拉、失败重试、无更多／全部加载完成、范围匹配、无障碍门控与多邮箱完成判断断言。
+- 正式 Release 构建与校验（构建证据 `output/stable-135-build/`，交付证据 `output/stable-135-delivery/`）：
+  - 离线回归：`bash check-mail.sh` exit 0（`02-check-mail.log`，含 `Mail tabs OK: ... pull-up older transitions`）；`bash check-sync-storage.sh` exit 0（`02-check-sync-storage.log`，`MailQueueStoreCheck OK`）。
+  - `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease`：exit 0，`BUILD SUCCESSFUL in 3m 39s`（2026-12-23T01:50:41Z→01:54:21Z，47 actionable tasks: 17 executed, 30 up-to-date，含 `:app:lintVitalRelease`，`03-assembleRelease.log`、`03-assembleRelease.exit`）。
+  - `apksigner` v3 签名校验：exit 0，`Verified using v3 scheme: true`，v1／v2／v3.1／v3.2／v4 为 false，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`、SHA-1 `6c7d49fb305df31c01dcd01655ae97aef9e8e549`（`05-apksigner-verify.log`、`05-signature-assertions.exit`）。
+  - QEMU `zipalign -c -P 16 4`：exit 0；`unzip -tq`：exit 0；`lib/arm64-v8a/libshixin.so` 存在：exit 0；`aapt2 dump badging`：exit 0，`package app.shixin.mail`、`versionCode=135`、`versionName=0.6.115-pull-up`、不出现 `application-debuggable`（`05-zipalign.exit`、`05-unzip-test.exit`、`05-native-lib.exit`、`05-badging-assertions.exit`、`release-badging.txt`）。
+  - 许可与 DEX：APK 内含 `assets/licenses/coui-load-older/MPL-2.0.txt`、`NOTICE.txt`、`CouiLoadOlderIndicator.kt.txt`（`05-license-entries.log`、`05-license-check.exit`）；DEX 检查 `classes2.dex` 中 `Lapp/shixin/mail/OlderPullController;`、`Lapp/shixin/mail/OlderPullKt;`、`Lapp/shixin/mail/CouiLoadOlderIndicatorKt;` 均 FOUND（`05-dex-class.log`、`05-dex-class.exit`）。
+  - ART 固定 10 项冒烟：`ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke`、`GoogleAndroidSmoke` 全部 exit 0；额外 `PullOlderSmoke` 合成控制器测试 exit 0（`ART: synthetic pull-up below-threshold, reverse cancel, release-once, failure retry and no-more transitions OK`）；共 11 项均见 `art/art-*.exit`、`art/art-*.log`。ART 测试 `javac`／D8／jar 退出码均为 0（`art/06-*.exit`，`06-javac.log` 仅有 `NavSmoke.java` unchecked 提示）。
+  - APK：`output/stable-135-build/Shixin-0.6.115-release.apk`，31564448 bytes，SHA-256 `78ce88f4c7e618c3623d3d9c4f9b548239b2bba7903e50013a07beeb491fe589`。
+  - 交付同步（`output/stable-135-delivery/`）：临时文件写入后原子 `rename` 到 `output/Shixin-release.apk` 与 `/storage/emulated/0/Download/Shixin-release.apk`；三份 APK `cmp` 均 exit 0，`sha256sum` 均为上述 SHA-256（31564448 bytes）；`output/release-SHA256SUMS` 指向 `output/Shixin-release.apk` 且 `sha256sum -c` 通过；`output/release-badging.txt`、`output/release-verify.txt` 已同步。旧版 v0.6.114 包已分别备份到 `output/stable-135-delivery/backup-v134/Shixin-release-v134-output.apk` 与 `Shixin-release-v134-download.apk`（均为 31515296 bytes，SHA-256 `e0a832e3fe14d5aeb7a0f842a4186903b14b0ec03604a35b821960c2f5d9173a`）。交付前后 3023 个源码／构建清单文件 SHA-256 一致（`source-sha256-before-delivery.txt` 与 `source-sha256-after-delivery.txt`），`git diff --check` exit 0，README／HANDOFF 前后精确 diff 保存于 `output/stable-135-delivery/`。未安装或卸载应用，未提交／tag／push／GitHub 发布。
+- 限制／未验证：
+  - 正式稳定版指正式 Release 渠道（非 Debug／测试通道），不等于已完成真实邮箱／ColorOS 长期后台验证。
+  - 上拉手势、浮层视觉与动画、短列表上拉、失败／取消恢复仅经离线回归、正式 Release 构建与 ART 合成控制器测试验证，未在真机实际触摸或视觉确认；合成测试不等于端到端。
+  - 上拉手势与下拉刷新、顶栏折叠、LazyColumn 嵌套滚动在真机上的优先级与观感未验证；短列表上拉与顶栏折叠并存未真机验证；多邮箱部分失败会整体提示失败；远程筛选完成态依赖 `initialized`；移除底部常驻入口后无手势用户依赖无障碍自定义操作；真实邮箱（IMAP／Gmail）分页收发与通知、ColorOS 长期后台仍未验证。
+
+## v0.6.116 列表内嵌上拉提示（正式稳定版）
+
+- 版本：`app/build.gradle.kts` 的 versionCode 135 → 136，versionName `0.6.115-pull-up` → `0.6.116-inline-footer`。
+- 原因：原提示依靠独立屏底浮层，不拖动时看不到入口；拉动过程中列表让出的空间不足时，文字可能覆盖邮件。
+- 改动：`MainActivity.kt`、`FolderView.kt`、`OlderPull.kt`、`MailTabs.kt` 共用列表末尾的内嵌页脚。提示行最小 48dp，承接末组卡片底部圆角，本地草稿独立。拖动只利用末尾 16dp 间距伸展，松手即回弹，不改变列表滚动范围。保留 64dp 阈值、反向撤销、一次一页、无障碍操作及原下拉刷新；加载、重试和完成提示在页脚内切换。
+- 回归：`MailTabsCheck.kt` 增补可见条件、文案状态、卡片圆角与伸展边界断言。`:app:compileReleaseKotlin`、`bash check-mail.sh`、`bash check-sync-storage.sh` 均 exit 0。
+- 正式构建：`.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease` 含 `lintVitalRelease`，exit 0（9m 38s）。构建与检查日志在 `output/stable-136-build/`，`07-exits.txt` 中的 32 项退出码均为 0。
+- 签名与内容：按 `BUILD.md` 签名，`apksigner verify --verbose --print-certs` 通过，v3 true，v1/v2/v4 false，唯一证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`。`zipalign -c -P 16 4`、`unzip -tq`、ARM64 `libshixin.so` 和 `aapt2 dump badging` 校验通过；包名 `app.shixin.mail`、136／`0.6.116-inline-footer`、非 debuggable。三项 COUI 许可及源码资产与源文件一致；`classes2.dex` 中存在 `OlderPullKt.OlderPullFooter` 方法，全部 DEX 均未检出旧 `OlderPullOverlay`。
+- Android ART：用签名包和合成数据执行固定 10 项 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke`、`GoogleAndroidSmoke`，另执行 `PullOlderSmoke`（阈值、反向取消、松手一次、失败重试、无更多）与 `InlineFooterSmoke`（可见条件、五种文案、单行及多行圆角、不同密度下的伸展范围），12 项均 exit 0。附加测试源码及各项日志在 `output/stable-136-build/art/`。
+- 交付：两处旧包分别备份到 `output/stable-136-delivery/backup-v135/` 的 `Shixin-release-v135-output.apk` 与 `Shixin-release-v135-download.apk`。新旧包均为 31564448 bytes，但旧包 SHA-256 为 `78ce88f4c7e618c3623d3d9c4f9b548239b2bba7903e50013a07beeb491fe589`，新包为 `a23bd30085c1865eb8448c27abd4ec22fc5cefb59d7e3e3febca3c2f1e380b23`。通过同目录临时文件重命名同步至 `output/Shixin-release.apk` 和 `/storage/emulated/0/Download/Shixin-release.apk`。原签名包与两份交付包逐对 `cmp`、三份哈希及 `sha256sum -c output/release-SHA256SUMS` 均通过；验签及包信息已同步，见 `output/stable-136-delivery/sync.log`。
+- 限制：未安装应用，未做界面、手势、短列表回弹、字体放大、TalkBack 或真实邮箱分页的端到端验证；合成测试不代表实际渲染与触摸结果。
+
+## v0.6.117 邮件列表底部间距（正式稳定版）
+
+- 版本：`app/build.gradle.kts` 的 versionCode 136 → 137，versionName `0.6.116-inline-footer` → `0.6.117-bottom-spacing`。
+- 原因：底部导航栏仅通过位移滑出屏幕，Scaffold 仍按完整栏高为邮件列表预留空间。
+- 改动：`MainActivity.kt`、`MailTabs.kt`、`OlderPull.kt` 仅在普通邮件页自动隐藏动画完成、手指抬起、滚动和上拉回弹结束后释放底栏占位。Scaffold 回退到系统安全区；内嵌页脚或末尾占位二选一，额外间距为 8dp。导航栏重显时恢复实际测量栏高和原 16dp 间距。多选不释放操作栏占位，短列表不吸底。
+- 回归：`MailTabsCheck.kt` 增补底栏释放条件、间距与上拉伸展边界断言。改版号前 `bash check-mail.sh` 和 `:app:compileReleaseKotlin` 均 exit 0，日志见 `output/gap137-dev/`、`output/gap137-compile/`。改版号后 `bash check-mail.sh` 和 `bash check-sync-storage.sh` 均 exit 0。
+- 正式构建：`.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease` 含 `lintVitalRelease`，exit 0（1m 30s）。`output/stable-137-build/07-exits.txt` 与 33 个退出码文件一致，均为 0。
+- 校验：按 `BUILD.md` 完成签名。`apksigner verify --verbose --print-certs` 通过，v3 true，v1/v2/v4 false，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`。`zipalign -c -P 16 4`、`unzip -tq`、ARM64 `libshixin.so` 和 `aapt2 dump badging` 均通过，包名 `app.shixin.mail`，版本 `137 / 0.6.117-bottom-spacing`，非 debuggable。三份 COUI 资产与源码一致，`classes2.dex` 包含 `MailBottomSpace` 和内嵌 `OlderPullFooter`，无旧浮层。
+- ART 合成测试：签名 APK 上执行固定 10 项 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke`、`GoogleAndroidSmoke`，以及 `PullOlderSmoke`、`InlineFooterSmoke`、`BottomSpacingSmoke`，共 13 项均 exit 0。新增用例覆盖 16 种隐藏资格组合、动画与手势状态、回弹后释放、恢复条件和 8dp/16dp 伸展边界，见 `output/stable-137-build/art/`。
+- 交付：两份 v136 旧包分别备份为 `output/stable-137-delivery/backup-v136/Shixin-release-v136-output.apk`、`Shixin-release-v136-download.apk`，SHA-256 均为 `a23bd30085c1865eb8448c27abd4ec22fc5cefb59d7e3e3febca3c2f1e380b23`。经同目录临时文件复核和重命名，正式签名包、项目交付包、手机 Download 包逐对 `cmp` 一致，大小 31580832 bytes，SHA-256 `b2e0b6fc0f72d2548e5758f0f9dd6b3182adbdddbf8e291ee132b7b4d7590c5d`。`sha256sum -c output/release-SHA256SUMS` 通过，见 `output/stable-137-delivery/sync.log`。
+- 限制：未安装或卸载应用；未实测真机视觉与系统安全区、底栏隐藏与唤回、临界一屏、横屏、键盘及上拉手势，未访问真实邮箱。合成测试不代表实际渲染或触摸结果。
+
+## v0.6.118 VIP 联系人（正式稳定版）
+
+- 版本：`app/build.gradle.kts` 的 versionCode 137 → 138，versionName `0.6.117-bottom-spacing` → `0.6.118-vip-contacts`。发布准备阶段仅修改 `app/build.gradle.kts`（仅版本两行）、`README.md`、`HANDOFF.md`，准备与离线回归记录在 `output/vip-138-prep/`；工作区既有未提交源码改动全部保留。
+- 功能与改动文件（均为已有工作区源码，非本轮发布准备新增）：
+  - 本地联系人簿（`MailContacts.kt`、`ContactStore.kt`）：纯逻辑 CRUD 与校验，姓名／公司／电话／备注及最多 20 个邮箱；首个邮箱为默认写信地址；禁止联系人内重复邮箱、跨联系人占用邮箱、非法／控制字符；同一联系人的多个邮箱互为别名，合法单地址 From 按小写邮箱解析到同一联系人；近期发件人去重、排除本机地址与无效头、合并保存姓名并支持隐藏；独立加密 `LocalVault` 行（owner `local-contacts`、kind `contact_book`、ref `book`，上限 900000 字节）原子保存，数据损坏或版本不支持时报错并保留旧数据；拼音转写与首字母索引。
+  - 联系人页面与详情（`ContactsUi.kt`、`ContactDetailUi.kt`、`ContactEditUi.kt`、`ContactIcons.kt`）：分「VIP 联系人」「最近联系」（默认 5 人，可展开全部／收起／隐藏）、按首字母分组的「全部联系人」；搜索姓名／邮箱／公司／备注／拼音全拼与首字母；新建、编辑、设为默认邮箱、增删邮箱、追加到已有联系人、删除联系人（不删邮件）与确认；皇冠设为／取消 VIP；详情列出本地收件箱关联邮件（匹配全部别名、去重、按时间倒序，先显示 3 封可展开，点击打开阅读器），并逐邮箱写信／复制。
+  - 收件箱／阅读器／文件夹联动（`MainActivity.kt`、`InboxRows.kt`、`MailTabs.kt`、`FolderView.kt`、`SettingsControls.kt`）：筛选菜单新增「VIP邮件」，仅匹配合法单地址发件人（含已保存别名）对应的 VIP 联系人；阅读器、邮件预览与文件夹详情仅对合法单地址且非本机的发件人（已发送／草稿为对手方）提供联系人详情跳转，展示保存姓名与 VIP 皇冠；阅读器打开时冻结 VIP 范围，避免取消 VIP 后阅读页收缩自动关闭；撰写联想（`Outbox.kt`、`RecipientUi.kt`、`ComposeMail.kt`）按 VIP 已保存联系人 > 其他已保存联系人 > 近期联系人排序、小写去重、过滤隐藏的近期地址，匹配姓名／邮箱／拼音全称与首字母，支持「搜索多选」一次添加多个地址，只插入邮箱地址，保存联系人芯片显示姓名与 VIP 皇冠。
+- 范围边界：不提供独立联系人通知，不向邮件服务器全量同步或上传联系人，不读取系统通讯录；全部仅基于本地缓存邮件与本地联系人簿。
+- 回归（记录于 `output/vip-138-prep/`）：改前副本在 `before/`（`app/build.gradle.kts`、`README.md`、`HANDOFF.md`）；`bash check-mail.sh` exit 0（`check-mail.log`、`check-mail.exit`，含 `Contacts: local VIP CRUD, labels, aliases, normalization, hiding, injection, vault reload/corruption checks OK`、`Outbox 40 checks OK (local only)`、`Inbox: 47 checks OK`、`Mail tabs OK` 等）；`git diff --check` exit 0（`git-diff-check.log`、`git-diff-check.exit`）。以上仅为构建前离线回归（合成数据，不访问真实邮箱），不等同于正式 Release 构建、签名、ART 冒烟或真机验证。
+- 正式构建：`.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease` 含 `lintVitalRelease`，exit 0（2m 40s）。`output/vip-138-build/07-exits.txt` 中 javac/D8/jar 与 14 项 ART 退出码，以及构建、签名与校验退出码均为 0。
+- 校验：按 `BUILD.md` 完成签名。`apksigner verify --verbose --print-certs` 通过，v3 true，v1/v2/v4 false，唯一证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`；`zipalign -c -P 16 4`、`unzip -tq`、ARM64 `libshixin.so`（仅 `lib/arm64-v8a/libshixin.so`）和 `aapt2 dump badging` 均通过；包名 `app.shixin.mail`，版本 `138 / 0.6.118-vip-contacts`，非 debuggable；`assertions.log` 全部 PASS。验签记录见 `output/release-138-verify.txt`，完整日志在 `output/vip-138-build/`。
+- ART 合成测试：签名 APK 上执行全部 14 项——固定 10 项 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke`、`GoogleAndroidSmoke`，以及 `PullOlderSmoke`、`InlineFooterSmoke`、`BottomSpacingSmoke`、`VipContactsSmoke`——全部 exit 0。新增 `VipContactsSmoke` 覆盖新联系人 UI／Store 类在 ART 加载、Android ICU 拼音转写、多邮箱别名解析与非法多地址／头注入拒绝、VIP 筛选及撰写联想排序去重隐藏，初次因合成夹具问题修正后通过；源码与日志见 `output/vip-138-build/art/`。
+- 交付：两份 v0.6.117 旧包分别备份为 `output/vip-138-delivery/backup-v137/Shixin-release-v137-output.apk`、`Shixin-release-v137-download.apk`，SHA-256 均为 `b2e0b6fc0f72d2548e5758f0f9dd6b3182adbdddbf8e291ee132b7b4d7590c5d`。经同目录临时文件复核和重命名，正式签名包、项目交付包、手机 Download 包逐对 `cmp` 一致，大小 31924896 bytes，SHA-256 `4968d71d1f8ec0b42a1d9799fd4e1534ea99d566960826143fabac55abbe02ff`。`sha256sum -c output/release-SHA256SUMS` 通过，见 `output/vip-138-delivery/sync.log`。
+- 限制：未安装或卸载应用；未实测真机 UI 与联系人页布局／折叠与索引、拼音 ICU 转写、编辑输入与输入法、确认框与返回栈、阅读器／文件夹／预览点击跳转、VIP 收件箱筛选、撰写联想与搜索多选、Android Keystore 下联系人加解密读写及升级兼容性；真实邮件头复杂格式下的别名解析兼容性未全面验证；未访问真实邮箱。合成测试不代表实际渲染或触摸操作结果。
+
+## v0.6.119 联系人 Dialog 返回崩溃修复（正式稳定版）
+
+- 版本：`app/build.gradle.kts` 的 versionCode 138 → 139，versionName `0.6.118-vip-contacts` → `0.6.119-contact-dialog-fix`。版本与文档准备阶段的改前副本及 diff 留存于 `output/fix139-prep/`；工作区既有未提交源码改动全部保留；交付阶段仅同步交付文件、校验文件与本记录，未安装、卸载或推送。
+- 问题与证据：API 37 上 v0.6.118 的联系人 Dialog 实际崩溃（打开联系人详情 3 次、新建联系人 1 次），堆栈 `RoundBack` → `TopAppBarButton`，原因为 Dialog 内缺少 COUI 顶栏背景源。v0.6.118 的离线回归与 ART 合成测试（含 `VipContactsSmoke`）未实际渲染 Compose UI，未能暴露该组合崩溃。
+- 实际修复文件与改动（3 处独立返回）：
+  - `app/src/main/kotlin/app/shixin/mail/SettingsControls.kt`：新增独立 `StandaloneRoundBack(back)`，使用 48dp `Box` + `couiButtonFeedback` + `clickable`（`Role.Button`、无障碍描述「返回」）和返回图标，不依赖 COUI 顶栏背景源；`RoundBack` 保留 API 34+ 的 `TopAppBarButton` 分支供真实顶栏路径使用，低版本 fallback 改为调用 `StandaloneRoundBack`。
+  - `app/src/main/kotlin/app/shixin/mail/ContactDetailUi.kt`：`ContactDetailPage`（联系人详情）与 `ContactPickerPage`（追加到已有联系人）两处返回按钮改为 `StandaloneRoundBack`。
+  - `app/src/main/kotlin/app/shixin/mail/ContactEditUi.kt`：`ContactEditPage`（新建／编辑联系人）返回按钮改为 `StandaloneRoundBack`（保留保存中禁用返回）。
+  - `check-mail.sh` 接入 `app/src/check/ContactDialogCheck.sh`（新增源码回归守卫：检查 3 处独立返回、`StandaloneRoundBack` 不依赖 `TopAppBarButton`／`RoundBack`／`TopIconAction`，真实 `RoundBack` 保留 COUI 分支与 fallback）。本轮未改动其他页面或其他返回入口；其他在 Dialog 或缺少 COUI 顶栏背景源的容器内复用 `RoundBack`／`TopAppBarButton` 的位置仍待排查。
+- 离线回归与负对照（证据在 `output/fix139-prep/`、`output/fix139-review/`）：`bash check-mail.sh` exit 0（`check-mail.exit`、`check-mail.log`，含 `Contact dialog check OK: 3 contact dialog pages use StandaloneRoundBack; real RoundBack keeps COUI TopAppBarButton branch with standalone fallback` 及既有 Contacts／MailTabs／Inbox／Translation／AI 等回归）；正对照当前树 exit 0；负对照 138 源码备份 exit 1，单点变异（详情／追加／编辑任一处仍用 RoundBack、StandaloneRoundBack 依赖 TopAppBarButton、RoundBack 丢失 COUI 分支或 fallback）6 项均 exit 1 expected=1，空白容忍布局变体 exit 0 expected=0，旧调用点配新 `SettingsControls` 负对照 exit 1（`static-regression.log`、`tightened-check.log`、`negative-callsite.log`）；`git diff --check` exit 0（`output/fix139-review/git-diff-check.log`）。
+- 正式 Release 构建：`.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease`，exit 0，`BUILD SUCCESSFUL in 2m 3s`（47 actionable tasks: 16 executed, 31 up-to-date，含 `:app:lintVitalRelease`；`output/fix139-build/03-assembleRelease.log`、`03-assembleRelease.exit`）。
+- 签名、完整性与 badging 校验（`output/fix139-build/`）：`apksigner verify --verbose --print-certs` exit 0，唯一签名者，v3 true，v1／v2／v3.1／v3.2／v4 false，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`、SHA-1 `6c7d49fb305df31c01dcd01655ae97aef9e8e549`；`zipalign -c -P 16 4`、`unzip -tq`、`lib/arm64-v8a/libshixin.so` 存在、`aapt2 dump badging` 均 exit 0；包名 `app.shixin.mail`，版本 `139 / 0.6.119-contact-dialog-fix`，非 debuggable；`06-assertions.log` 为 `ALL_ASSERTIONS_PASS`，且构建／签名／校验前后 160 个非构建源码文件 SHA-256 一致（`07-source-unchanged.exit`、`07-source-nobuild-cmp.exit`）。验签记录见 `output/release-139-verify.txt`。
+- ART 合成冒烟（签名 APK 上执行全部 14 项，源码与 138 相同、复用 `test.jar`，见 `output/fix139-build/art/`）：固定 10 项 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke`、`GoogleAndroidSmoke`，以及 `PullOlderSmoke`、`InlineFooterSmoke`、`BottomSpacingSmoke`、`VipContactsSmoke`，全部 exit 0（`art/07-exits.txt`、`art-*.exit`／`art-*.log`）。ART 冒烟不执行 Compose 组合／布局／绘制。
+- v0.6.118 与 v0.6.119 DEX 调用图对照（`output/fix139-render/`）：
+  - 138 原包（`output/vip-138-build/Shixin-0.6.118-release.apk`，SHA-256 `4968d71d1f8ec0b42a1d9799fd4e1534ea99d566960826143fabac55abbe02ff`）：3 个 DEX，`class_defs=21744`、`defined_methods=137464`、`code_items=133116`、解码 `invoke` 指令 502495 条；`ContactDetailPage`、`ContactPickerPage`、`ContactEditPage` 三根均直接 `invoke-static` → `SettingsControlsKt.RoundBack` → `TopAppBarButtonKt.TopAppBarButton-3csKH6Y`，`ContactOverlay` 经 lambda 亦可达；`--expect-buggy` exit 0，`--expect-clean` exit 1（`138-report.json`、`138-expect-buggy.log`、`138-expect-clean.log`）；SDK `dexdump -d` 交叉核对偏移 `0x0418`、`0x027f`、`0x02d8` 与 `RoundBack` 内 `0x0068`（`dexdump-crosscheck.txt`）。
+  - 139 新包（`output/fix139-build/Shixin-0.6.119-release.apk`，SHA-256 `d7e644afdada6b7130d0af037d9c4e0947480c14658083c86c05c16cc98c55ae`）：3 个 DEX，`class_defs=21745`、`defined_methods=137468`、`code_items=133120`、解码 `invoke` 指令 502514 条；三根均直接 `invoke-static` → `SettingsControlsKt.StandaloneRoundBack`（各 1 次），`TopAppBarButton` 0 次，未调用 `RoundBack`；`ContactOverlay` 可达 `TopAppBarButton` 为 false；`--expect-clean` exit 0（`139-report.json`、`139-expect-clean.log`）；独立 `dexdump -d` 交叉核对 `0x0418`、`0x027f`、`0x02d8` 指向 `StandaloneRoundBack`（`139-crosscheck.txt`）；原 `RoundBack` 的顶栏 `TopAppBarButton` 分支仍保留（`dexdump-crosscheck.txt`）。
+- 交付（`output/fix139-delivery/sync.log`）：两份 v0.6.118 旧包分别备份为 `output/fix139-delivery/backup-v138/Shixin-release-v138-output.apk`、`Shixin-release-v138-download.apk`，SHA-256 均为 `4968d71d1f8ec0b42a1d9799fd4e1534ea99d566960826143fabac55abbe02ff`（备份前后 `cmp` 一致）。经同目录临时文件复核（`cmp` 与 sha256 通过）和重命名同步到 `output/Shixin-release.apk` 与 `/storage/emulated/0/Download/Shixin-release.apk`；正式源包、项目交付包、手机 Download 包逐对 `cmp` exit 0，三份均为 31924896 bytes、SHA-256 `d7e644afdada6b7130d0af037d9c4e0947480c14658083c86c05c16cc98c55ae`，并使用新包时间。`output/release-SHA256SUMS` 指向 `output/Shixin-release.apk` 且 `sha256sum -c` 通过；`output/release-badging.txt` 与源构建 badging `cmp` 一致；`output/release-139-verify.txt` 与源构建验签日志一致。文档改动 diff 留存于 `output/fix139-delivery/docs.diff`，`git diff --check` exit 0。
+- 限制／未验证：未安装或卸载应用；未执行真实 Compose 渲染或真机验证，联系人 Dialog 修复仅经源码回归、DEX 调用图与正式构建／签名／ART 合成冒烟确认，不声称实际渲染或运行时不会因其他原因抛异常；未实测联系人页布局／折叠与索引、拼音 ICU 转写、编辑输入与输入法、确认框与返回栈、阅读器／文件夹／预览点击跳转、VIP 收件箱筛选、撰写联想与搜索多选、Android Keystore 下联系人加解密读写及升级兼容性；真实邮件头复杂格式下的别名解析兼容性未全面验证；未访问真实邮箱。合成测试不代表实际渲染或触摸操作结果。
+
+## v0.6.120 联系人首页改版（正式稳定版）
+
+- 版本：`app/build.gradle.kts` 的 versionCode 139 → 140，versionName `0.6.119-contact-dialog-fix` → `0.6.120-contact-home`；正式稳定版。准备阶段改前副本与 diff 留存于 `output/home140-prep/`；交付阶段备份、同步与文档记录位于 `output/home140-delivery/`；工作区既有未提交源码改动全部保留。交付阶段仅更新 `README.md`、`HANDOFF.md`、APK 同步与交付证明文件，未改动应用源码、签名材料或构建配置，未安装、卸载、联网或推送。
+- 本轮实现与合并范围：
+  - 联系人首页（`ContactHomeRules.kt`、`ContactsUi.kt`、`RecentSendersUi.kt`）：首页按「VIP 联系人 → 已保存联系人 → 近期发件人」顺序分区展示；近期发件人默认显示 3 条，可进入二级页（Dialog）查看全部并隐藏单个近期发件人；联系人与近期发件人数量未达 8 人阈值时不按字母分组，达到阈值后按首字母分组；本地部分为 `noreply`／`no-reply`／`donotreply`（含分隔符与 `+` 标签）的发件人仅在行内显示「通知」标记，`notify`／`notifications` 等普通词与域名不标记，且不据此自动隐藏或删除联系人与邮件；首页与近期发件人二级页按各自数据来源范围维护索引，旧范围结果不会带入，拼音转写与索引在 `Dispatchers.Default` 后台线程计算并共享 `ContactPinyinCache`、支持协作式取消，组合期只读缓存占位，不在主线程执行 ICU 拼音转写。用户示意图中的示例姓名、邮箱、公司、电话、备注与邮件仅作视觉参考，未写入产品代码、真实数据或本文档正文；联系人数据仍仅来自本地联系人簿与本地收件箱缓存。
+  - 上一轮未交付 polish 合并：详情页移除原有四个大按钮与多余提示，改为轻量图标操作（逐邮箱写信／复制），复制成功「已复制到剪贴板」或失败「复制失败，请手动选择邮箱」在 Dialog 本层以 Toast 提示；点击皇冠静默切换 VIP 并保存，仅保存失败时提示；编辑页采用紧凑字段、备注三行输入，默认邮箱可删除并由其余邮箱按顺序顺延，底部固定保存按钮。保留 v0.6.119 联系人 Dialog 返回崩溃修复（`StandaloneRoundBack`），未回退。
+  - 主要相关文件：`app/src/main/kotlin/app/shixin/mail/ContactHomeRules.kt`（新建）、`ContactsUi.kt`、`RecentSendersUi.kt`（新建）、`ContactDetailUi.kt`、`ContactEditUi.kt`、`ContactEditRules.kt`、`MailContacts.kt`、`ContactIcons.kt`、`SettingsControls.kt`、`check-mail.sh`、`app/src/check/ContactHomeCheck.kt`（新建）、`app/src/check/ContactPolishCheck.sh`（新建）；`ContactHomeCheck.kt` 与 `ContactPolishCheck.sh` 已接入 `check-mail.sh`。
+- 离线回归与编译（记录于 `output/home140-review/bgfix/`、`output/home140-review/`）：`bash check-mail.sh` exit 0（`check-mail.log`／`check-mail.exit`，含 Contact dialog check、Contact polish check、`ContactHome: section order VIP -> saved(by person, incl VIP) -> recent(by normalized address); 3-row home + full secondary list OK`、`ContactHome: hidden filter, same-name distinct addresses, notification local-part classification, small/large index threshold, errors and VIP toggle OK` 及 Contacts／MailTabs／Inbox／Translation／AI 等既有回归）；Gradle `:app:compileReleaseKotlin` exit 0（`compileReleaseKotlin.log`，`BUILD SUCCESSFUL in 44s`，仅既有编译警告）；`git diff --check` exit 0；负对照按预期拦截（`output/home140-review/logs/negative-summary.log`：`static_mutation_exit=1`、`recent_limit_mutation_exit=1`）。以上仅为离线／构建前验证，不等同于正式 Release 构建或真机验证；本轮未单独重跑 `check-sync-storage.sh`，不宣称其结果。
+- 正式 Release 构建、Lint 与校验（`output/home140-build/`）：
+  - `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease`：exit 0，`BUILD SUCCESSFUL in 1m 35s`（47 actionable tasks: 17 executed, 30 up-to-date，含 `:app:lintVitalRelease`；`build.log`、`build.exit`、`build-timing.log`）；`sign.exit`、`verify.exit`、`sha256-check.exit`、`zipalign.exit`、`unzip-test.exit`、`arm64-lib.exit`、`badging.exit` 均为 0。`source-manifest.diff` 为空，`before.sha256` 与 `after.sha256` 比对一致（构建前后源码未变）。
+  - `apksigner verify --verbose --print-certs`：exit 0，唯一签名者，v3 true，v1／v2／v3.1／v3.2／v4 false，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`、SHA-1 `6c7d49fb305df31c01dcd01655ae97aef9e8e549`（`verify.txt`，同步为 `output/release-140-verify.txt`）。
+  - `zipalign -c -P 16 4` exit 0；`unzip -tq` exit 0；`lib/arm64-v8a/libshixin.so` 存在；`aapt2 dump badging` exit 0，包名 `app.shixin.mail`，`versionCode=140`，`versionName=0.6.120-contact-home`，不出现 `application-debuggable`（`badging.txt`，同步为 `output/release-badging.txt`）。
+  - APK：`output/home140-build/Shixin-0.6.120-release.apk`，31990432 bytes，SHA-256 `5e00d3fea3d075bd93795323cfbabe2795ef0fc3e8039c098026b0099b8fc5e8`（`SHA256SUMS` 与 `sha256sum` 复核一致）。
+- DEX 调用图与 15 项 ART 合成冒烟（汇总 `output/home140-tests/140-validation-summary.txt`，明细见同目录）：
+  - 输入与 Linux 检查：`test.jar` SHA-256 `32c461b210c462bee3040651b932fbb9e6e79ee3696a0d2f46be9a80b99b57f1`（27905 bytes；`javac --release 11` major=55，D8 `--min-api 31`，仅 `classes.dex`，25 个顶层 smoke 类，无 `Lapp/shixin/mail` 应用类遮蔽）；`check_apk_inputs.py` PASS（APK 含 `classes.dex`、`classes2.dex`、`classes3.dex` 与 ELF64 LE AArch64 的 `lib/arm64-v8a/libshixin.so`）。
+  - `verify_render_callgraph.py --expect-clean` exit 0：3 个 DEX，`class_defs=21810`、`defined_methods=137787`、`code_items=133439`、`decoded_invokes=504398`；`detail`／`append`／`edit`／`ContactOverlay`／`RecentSendersDialog` 五条路径均为 `RoundBack=False`、`TopAppBarButton=False`（0 命中）、`StandaloneRoundBack=True`，其中 `RecentSendersDialog` 经 `RecentSendersDialog$$ExternalSyntheticLambda3` → `RecentSendersDialog$lambda$13` → `SettingsControlsKt.StandaloneRoundBack`，确认原页面与新弹层均无 `TopAppBarButton` 链。138 负对照（`output/vip-138-build/Shixin-0.6.118-release.apk`，SHA-256 `4968d71d1f8ec0b42a1d9799fd4e1534ea99d566960826143fabac55abbe02ff`）：`--expect-buggy` exit 0，`--expect-clean` exit 1，`--expect-clean --allow-missing-recent` exit 1。
+  - ART 合成冒烟（Android identity=user，uid 10540）实际执行 15 项：`ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke`、`GoogleAndroidSmoke`、`PullOlderSmoke`、`InlineFooterSmoke`、`BottomSpacingSmoke`、`VipContactsSmoke`、`Home140Smoke`，全部 exit 0（`art-exits.txt`、`art-run-summary.txt`、`art-*.log`／`.exit`）。`Home140Smoke` 仅覆盖合成规则（首页近期 3 条、分区顺序、VIP／已保存地址计数、通知保守分类、编辑默认邮箱回退／空白守卫／稳定 id／非空保存）与新 UI 类加载，日志明确注明不执行 Compose 组合／布局／绘制。
+  - ART 执行环境差异：首次以可写源 APK（Android 模式 0600）运行时 15 项均 exit 134，logcat 为 `SecurityException: Writable dex file ... is not allowed`，测试 main 未执行（归档 `first-failure-writable-apk/`，含 `CAUSE.txt`）；随后使用与源 APK 同 SHA-256、字节一致（`cmp` 相同）且权限 0444 的只读副本重新运行，15 项全部 exit 0。该失败是 ART 拒绝可写 dex 的测试文件权限限制，不是产品 bug；首次失败不计作通过也不计作功能失败。
+- 交付同步（`output/home140-delivery/sync.log`、`records.log`）：两份 v0.6.119 旧包分别备份为 `output/home140-delivery/backup-v139/Shixin-release-v139-output.apk`、`Shixin-release-v139-download.apk`（均 31924896 bytes，SHA-256 `d7e644afdada6b7130d0af037d9c4e0947480c14658083c86c05c16cc98c55ae`，备份前后 `cmp` 一致）；旧 `release-SHA256SUMS`、`release-badging.txt` 以及改前 `README.md`、`HANDOFF.md` 留存于 `before/` 与 `backup-v139/`。经同目录临时副本 `cmp` 复核后原子重命名同步到 `output/Shixin-release.apk` 与 `/storage/emulated/0/Download/Shixin-release.apk`；源包、项目交付包、手机 Download 包逐对 `cmp` exit 0，三份均 31990432 bytes、SHA-256 `5e00d3fea3d075bd93795323cfbabe2795ef0fc3e8039c098026b0099b8fc5e8`，mtime 统一为新包时间 `2026-12-23 14:42:03.932680976 +0000`（Download 模式 660 / owner 10306:1023）。`output/release-SHA256SUMS` 指向 `output/Shixin-release.apk` 且 `sha256sum -c` 通过；`output/release-badging.txt`、`output/release-140-verify.txt` 与源构建记录 `cmp` 一致；文档改动 diff 留存 `output/home140-delivery/docs.diff`，`git diff --check` exit 0。未安装、卸载、联网、上传或推送。
+- 限制／未验证：未执行真机实际 Compose 渲染、触摸、输入法、Android Keystore 联系人加解密读写及升级兼容性验证；用户示意图不是真机渲染，ART 类加载与合成规则检查也不代表实际渲染或真机交互；DEX 调用图仅确认当前联系人相关页面／Dialog／新弹层无 `TopAppBarButton` 链，不保证其他历史路径或运行期不会因其他原因抛异常；本轮未单独重跑 `check-sync-storage.sh`；未访问真实邮箱、真实联系人或系统通讯录；本版不声称所有历史问题均已解决。
+
+## v0.6.121 联系人／邮件交互整改（正式稳定版）
+
+- 版本：`app/build.gradle.kts` 的 versionCode 140 → 141，versionName `0.6.120-contact-home` → `0.6.121-contact-refine`；正式稳定版。交付阶段仅更新 `README.md`、`HANDOFF.md`、APK 同步与 `output/release-*` 记录，未改动应用源码、测试、脚本、构建配置、签名材料或宿主记忆；未安装、卸载、联网、上传或推送。工作区既有未提交源码改动全部保留。准备与审核记录位于 `output/ref141-review/`，正式构建记录位于 `output/ref141-build/`，测试记录位于 `output/ref141-tests/`，交付备份与同步记录位于 `output/ref141-delivery/`。
+- 本轮实现范围：
+  - 联系人切 tab 空态闪与范围索引：新增 `ContactHomeState` 将拼音缓存、已保存／近期索引提升到页面根，后台 `Dispatchers.Default` 构建；按当前邮箱范围与数据版本隔离缓存，同一范围刷新期间保留已有行，旧范围结果被拒绝，未命中当前范围缓存时显示加载态而非空态；`buildContactListModel` 仅在 `recentReady` 后输出空态。保留保存失败提示与重试行为。
+  - 写信来源与发件账号：`openCompose` 支持关闭来源回调，写信不切回主页；联系人页、详情与近期发件人 Dialog 选择发件账号后编辑器压在联系人页面上，返回回到联系人页面（详情／近期 Dialog 在进入编辑器时关闭）；新增 `SenderChoiceDialog`，列表主标题显示账号设置中的账号名称（未设置时回退邮箱地址），地址作为副标题，使用 `StandaloneRoundBack`。
+  - 多选上拉底部空白：新增 `olderPullBlockingConsume` 与选择态越界滚动守卫；多选态禁用上拉加载并消费列表底部剩余的向上越界滚动，避免默认拉伸露出大块空白，不启动加载且不影响向下／横向／非触摸滚动；收件箱、远程文件夹、草稿共用 `blockingPull={remoteSel}`，主题二级页使用 `rememberSelectionOverscrollConnection`。
+  - 编辑表单：压缩字段与留白（单行输入最小高度 36→32dp、基本信息字段最小高度 80→64dp、备注最小高度 88→72dp、行内垂直内边距 10→8dp、备注 8→6dp、行高 24→21sp），为姓名／公司／电话／邮箱／备注增加灰色占位提示，邮箱行操作保持 44dp 触达；保留备注多行、默认邮箱可删除并顺序顺延、底部固定保存与保存中禁用，保留静默保存、Dialog 本层复制 Toast 与详情／编辑既有交互。
+  - 通知号识别与手动纠正：新增 `NotificationRules.kt`，本地多特征跨邮件聚合启发式判断（仅信任合法单地址发件人；核心 `noreply`／`do-not-reply` 强证据，候选词、事务模板、自动发送／免回复声明、Reply-To 差异按邮件去重计分，同一地址跨账户邮件达到阈值才标记）；仅使用本地缓存 From／主题／正文或 HTML／Reply-To，不上传邮件、不调用 AI、不读取额外邮件头。详情页新增「发件类型」，支持手动标记为通知号、设为普通地址或恢复自动识别，手动优先并加密保存到 `LocalVault`（owner `local-contacts`、kind `notice_overrides`、ref `overrides`，版本 1，最多 2000 条／200 KB，原子替换，损坏或超限失败保护）；`ContactStore` 串行保存。通知判断不保证通用准确，不据此自动隐藏或删除联系人与邮件。
+  - 圆润信封：`ContactEnvelopeIcon`、底部导航写信图标、滑动已读／未读信封与联系人行写信入口统一为圆角 Q 曲线风格。
+  - 三区互斥与行样式：首页「VIP 联系人／已保存联系人／近期发件人」互斥，已保存区不含 VIP，近期排除本地联系人簿全部已保存别名与已隐藏地址；搜索按联系人身份去重（同名不同地址均保留），分区计数按最终展示／筛选后范围计算；VIP 分区标题保留皇冠、行内不再显示皇冠；通知标记紧跟姓名，通知行不显示右侧箭头与写信按钮，点击整行进入详情，普通行保留写信入口与菜单；保留 `StandaloneRoundBack` 崩溃修复、静默保存 VIP、Dialog 本层复制 Toast、详情轻量操作与关联邮件、编辑页既有交互。
+- 主要相关文件：`ContactHomeState.kt`（新建）、`ContactHomeRules.kt`、`ContactsUi.kt`、`RecentSendersUi.kt`、`ContactDetailUi.kt`、`ContactEditUi.kt`、`ContactEditRules.kt`、`ContactStore.kt`、`MailContacts.kt`、`NotificationRules.kt`（新建）、`ContactIcons.kt`、`SenderChoiceUi.kt`（新建）、`MainActivity.kt`、`MailControls.kt`、`OlderPull.kt`、`MailTabs.kt`、`FolderView.kt`、`InboxGestures.kt`、`Cache.kt`、`Qq.kt`、`GoogleMail.kt`、`MailMeta.kt`，以及 `check-mail.sh`、`ContactHomeCheck.kt`、`NotificationCheck.kt`、`ContactPolishCheck.sh`、`ContactDialogCheck.sh`、`MailTabsCheck.kt` 等检查与断言。
+- 离线回归与编译：
+  - `bash check-mail.sh`：exit 0（`output/ref141-review/final-check-mail.exit/log`）。含 `Contact dialog check`、`Contact polish check`、纯规则检查 `ContactHome`（VIP／已保存／近期互斥、全部别名与隐藏排除、3 条首页与二级全量、通知集合标签、加载／空态门控、范围保留与来源校验）、`Notification`（手动优先、核心 noreply、候选＋模板＋自动聚合、跨邮件／跨账户比例、伪装与无效头、Reply-To 弱证据、JSON 往返与损坏失败保护、与联系人簿／VIP／隐藏独立、存储纯规则）、紧凑编辑邮箱规则、`Mail tabs`（多选阻止越界消费等）及既有 Contacts／Selection／Move／Inbox／Translation／AI 等回归全部通过。
+  - `bash app/src/check/ContactDialogCheck.sh`、`bash app/src/check/ContactPolishCheck.sh`：exit 0（`output/ref141-review/final-contact-dialog-check.*`、`final-contact-polish-check.*`）。
+  - Gradle `:app:compileReleaseKotlin`：exit 0（`output/ref141-build/compile-release-kotlin.log`，`BUILD SUCCESSFUL in 31s`，6 tasks up-to-date，仅既有警告）。
+  - 负对照：`output/ref141-review/final-negative-a-polish.exit`、`final-negative-b-polish.exit`、`final-negative-c-polish.exit`、`final-negative-c-rule.exit` 均 exit 1（移除通知行写信守卫、改为提前关闭近期 Dialog、移除 `recentReady` 空态门控均被静态／纯规则检查拦截）；`final-negative-c-compile.exit` exit 0（变异规则可编译，说明失败来自断言而非编译错误）。138 旧版 DEX 负对照：`--expect-buggy` exit 0、`--expect-clean` exit 1（`output/ref141-tests/138-negative-buggy.exit`、`138-negative-clean.exit`）。
+  - `git diff --check`：exit 0（记录见 `output/ref141-delivery/git-diff-check.log`）。
+- 正式 Release 构建、Lint 与校验（`output/ref141-build/`）：
+  - `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease`：exit 0，`BUILD SUCCESSFUL in 3m 35s`（47 actionable tasks: 17 executed, 30 up-to-date，含 `:app:lintVitalRelease`；`build-release.log`、`build-release.exit`）。`source-before.sha256` 与 `source-after.sha256` 逐字节一致（cmp exit 0，`source-diff.exit` 为 `source_diff_exit=0`）。
+  - `apksigner sign` exit 0；`apksigner verify --verbose --print-certs` exit 0（`apksigner-verify.txt`，同步为 `output/release-141-verify.txt`）：唯一签名者，v3 true，v1／v2／v3.1／v3.2／v4 false，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`、SHA-1 `6c7d49fb305df31c01dcd01655ae97aef9e8e549`。
+  - `zipalign -c -P 16 4` exit 0；`unzip -tq` exit 0；`lib/arm64-v8a/libshixin.so` 存在；`aapt2 dump badging` exit 0，包名 `app.shixin.mail`，`versionCode=141`，`versionName=0.6.121-contact-refine`，不出现 `application-debuggable`（`badging.txt`，同步为 `output/release-badging.txt`）。
+  - APK：`output/ref141-build/Shixin-0.6.121-release.apk`，32055968 bytes，SHA-256 `f252a2f1567158e54257b05ee9715c106306f4365646f67f9b9f00651f6d554b`（`SHA256SUMS` 与 `sha256sum` 复核一致）。
+- DEX 调用图与 15 项 ART 合成冒烟（`output/ref141-tests/`）：
+  - 输入与 Linux 检查：`linux-checks.exit` exit 0；`test.jar` SHA-256 `952b63a76a58fd5f5b487031a4462cc8452ef0126146c15374571ced633128fc`（javac `--release 11` major=55，D8 `--min-api 31`，仅 `classes.dex`，无应用类遮蔽）；`check_apk_inputs.py` PASS（APK 含 `classes.dex`、`classes2.dex`、`classes3.dex` 与 ELF64 LE AArch64 的 `lib/arm64-v8a/libshixin.so`；Home141 直接应用目标 86 项、`SenderChoiceDialog` 根 1 个）。
+  - `verify_render_callgraph.py --expect-clean` exit 0（`06-dex-clean.exit`）：3 个 DEX，`class_defs=21860`、`defined_methods=138040`、`code_items=133691`、`decoded_invokes=505957`；六个弹层根 `detail`、`append`、`edit`、`overlay`（`ContactOverlay`）、`recent`（`RecentSendersDialog`）、`sender_choice`（`SenderChoiceDialog`）均 `RoundBack=False`、`TopAppBarButton=False`、`StandaloneRoundBack=True`（`all_roots_exist=True`、`any_root_forbidden=False`、`any_root_round_back=False`、`all_roots_standalone_round_back=True`）。
+  - ART 合成冒烟（Android identity=user，uid 10540；同 SHA-256 只读 0444 副本 `Shixin-141-release-ro.apk`）：15 项全部 exit 0（`art-exits.txt`、`art-run-summary.txt`、`android-art-checks.log`、`art-*.log/.exit`）：固定 10 项 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke`、`GoogleAndroidSmoke`，以及 `PullOlderSmoke`、`InlineFooterSmoke`、`BottomSpacingSmoke`、`VipContactsSmoke`、Home141 合成规则冒烟（ART 实际测试类名 `Home141Smoke`，JVM 规则预检同名；覆盖联系人三区互斥／全部别名与隐藏排除／通知解析与手动优先／多特征评分／搜索去重／紧凑编辑规则与新 UI 类加载，不做 Compose 组合、布局、绘制或真实存储）。`art-run-summary.txt` 记录 `classes=15 failures=0`。首次 `prepare_ro_apk.sh` 在 Linux proot 侧 stat 仍见 644 而 wrapper exit 2，Android 侧确认 0444 后运行成功（`prepare-ro-apk.first-failure.note`）。
+- 交付同步（`output/ref141-delivery/`）：旧 v0.6.120 `output` 包备份为 `backup-v140/Shixin-release-v140-output.apk`（31990432 bytes，SHA-256 `5e00d3fea3d075bd93795323cfbabe2795ef0fc3e8039c098026b0099b8fc5e8`，备份前后 cmp 一致），旧 `release-SHA256SUMS`、`release-badging.txt`、`release-140-verify.txt` 与改前 `README.md`、`HANDOFF.md` 留存于 `backup-v140/` 与 `before/`；交付开始时 `/storage/emulated/0/Download/Shixin-release.apk` 不存在，已在 `sync.log`／`backup-v140/download-old-absent.txt` 记录，未覆盖任何旧文件。经同目录临时副本复核后原子重命名同步到 `output/Shixin-release.apk` 与 `/storage/emulated/0/Download/Shixin-release.apk`，源包、项目交付包、手机 Download 包逐对 `cmp` exit 0，三份均 32055968 bytes、SHA-256 `f252a2f1567158e54257b05ee9715c106306f4365646f67f9b9f00651f6d554b`，mtime 统一为新包时间 `2026-12-23 18:21:54.115893064 +0000`；`output/release-SHA256SUMS` 指向 `output/Shixin-release.apk` 且 `sha256sum -c` exit 0；`output/release-badging.txt`、`output/release-141-verify.txt` 与源构建记录 cmp 一致；文档 diff 留存 `output/ref141-delivery/docs.diff`。未安装、卸载、联网、上传或推送。
+- 限制／未验证：未执行真机实际 Compose 渲染、触摸、输入法、Android Keystore 联系人／通知设置加解密读写及升级兼容性验证；ART 类加载与合成规则检查不代表实际渲染或真机交互；通知号识别为本地启发式，不声称对所有通知类发件人通用准确，可能误判或漏判，需结合详情手动纠正；未访问真实邮箱、真实联系人或系统通讯录；DEX 调用图仅覆盖六个指定弹层根，不保证其他历史路径或运行期不会因其他原因抛异常；本轮未单独重跑 `check-sync-storage.sh`；本版不声称所有历史问题均已解决。
+
+## v0.6.122 联系人／写信／通知／上拉整改（正式稳定版）
+
+- 版本：`app/build.gradle.kts` 的 versionCode 141 → 142，versionName `0.6.121-contact-refine` → `0.6.122-contact-compose`（命名含义：联系人首页与写信／收件人选择整改，同时合并通知域名规则与列表拉伸修复）；正式稳定版。交付阶段仅更新 `README.md`、`HANDOFF.md`、APK 同步与 `output/release-*` 记录，未改动应用源码、测试、脚本、构建配置、签名材料或宿主记忆；未安装、卸载、联网、上传或推送。工作区既有未提交源码改动全部保留。准备与回归记录位于 `output/ref142-prep/`，正式构建记录位于 `output/ref142-build/`，测试记录位于 `output/ref142-tests/`，交付备份与同步记录位于 `output/ref142-delivery/`。
+- 上一已交付稳定版：`0.6.121-contact-refine`（versionCode 141，APK 与验证记录见 v0.6.121 章节及 `output/ref141-build/`）；本版不覆盖其历史记录。
+- 本轮实现范围（均为构建前已完成的源码整改，本轮发布准备未修改源码／测试／脚本／配置／签名材料）：
+  - 邮件列表上拉拉伸：`overscrollEffect = null` 在长按／拖拽（多选）期间关闭内建 overscroll 拉伸空白，修复上拉露出大块空白，保留正常滚动与加载逻辑；保留 v0.6.121 的选择态越界滚动消费守卫。
+  - 通知域名规则与手动纠正：常见个人消费邮箱服务商域仍按内容／邮件头多特征启发式判断，其余自定义域直接标记为通知；联系人详情「发件类型」手动纠正优先并本地加密保存；首页标签与详情发件类型统一，不据此自动隐藏或删除联系人与邮件。
+  - 联系人首页：顺序改为「最近联系人 → VIP 联系人 → 全部联系人」；最近联系人仅展示未保存近期发件人，排除本地联系人簿的全部已保存别名与已隐藏地址，无「查看全部」二级页，改为分区内折叠／展开直接列出全量，仍可隐藏单个近期发件人；全部联系人包含 VIP（可重复出现）；保留既有加载／空态门控与范围隔离。
+  - 写信：底部写信信封图标直接进入编辑，不再弹出发件邮箱选择；顶栏仅显示当前发件账户在账号设置中的名称并可切换，切换时保留／迁移草稿与附件；保留圆润信封图标与返回栈行为。
+  - 收件人与选择页：移除收件人自动联想；收／抄／密送仅聚焦时显示通讯录图标，点击进入按字母分组、可搜索多选的联系人选择页，优先使用默认邮箱、支持多别名并自动防重，取消不修改输入；旧 SenderChoice／RecentSenders 表面已删除。
+  - 联系人编辑与添加邮箱：新建／编辑移除灰字占位提示，默认邮箱 label 为「默认邮箱」，保留紧凑字段、多行备注与固定保存；添加邮箱页保留输入框上方「输入邮箱地址」标题，移除「邮箱地址」label、下划线与聚焦底色，高度更紧凑；保留静默保存 VIP、Dialog 本层复制 Toast、`StandaloneRoundBack` 等旧修复。
+- 主要相关文件：`MainActivity.kt`、`ComposeMail.kt`、`RecipientPickerUi.kt`、`RecipientUi.kt`、`ContactHomeRules.kt`、`ContactHomeState.kt`、`ContactsUi.kt`、`ContactDetailUi.kt`、`ContactEditUi.kt`、`ContactEditRules.kt`、`ContactStore.kt`、`MailContacts.kt`、`NotificationRules.kt`、`InboxGestures.kt`、`MailTabs.kt`、`FolderView.kt`、`OlderPull.kt`、`SettingsControls.kt` 等，以及 `check-mail.sh` 与新增／更新的离线检查断言。
+- 离线回归与格式检查：准备阶段 `bash check-mail.sh` exit 0（`output/ref142-prep/check-mail.log`、`check-mail.exit`，含通知域名规则、联系人首页、收件人多选与既有邮箱／附件／翻译等回归，仅合成数据不访问真实邮箱）；`output/ref142-prep/git-diff-check.exit` exit 0（输出为空）；交付阶段 `git diff --check` exit 0（`output/ref142-delivery/git-diff-check.exit`）。
+- 正式 Release 构建、Lint 与校验（`output/ref142-build/`）：
+  - `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease`：`build-release.exit` 0，`BUILD SUCCESSFUL in 4m 25s`（47 actionable tasks: 17 executed, 30 up-to-date，含 `:app:lintVitalRelease`；`build-release.log`）。`source-before.sha256` 与 `source-after.sha256` 经 `cmp` exit 0 逐字节一致（`source-diff.exit` 0，`source-diff.txt` 为空）。
+  - `apksigner sign` exit 0（`apksigner-sign.exit`）；`apksigner verify --verbose --print-certs` exit 0（`apksigner-verify.exit`、`apksigner-verify.txt`，同步为 `output/release-142-verify.txt`）：唯一签名者，v3 true，v1／v2／v3.1／v3.2／v4 false，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`、SHA-1 `6c7d49fb305df31c01dcd01655ae97aef9e8e549`。
+  - `zipalign.exit` 0；`unzip-test.exit` 0；`aapt2 dump badging` exit 0（`badging.exit`、`badging.txt`，同步为 `output/release-badging.txt`）：包名 `app.shixin.mail`，`versionCode=142`，`versionName=0.6.122-contact-compose`，不出现 `application-debuggable`。
+  - APK：`output/ref142-build/Shixin-0.6.122-release.apk`，32088736 bytes，SHA-256 `ce317cb280c713744db9b98b9179ee020272251c5c3f086d0202d422a73abc44`（`SHA256SUMS` 与 `sha256sum` 复核一致，mtime `2026-12-24 05:53:32.361741378 +0000`）。
+- DEX 调用图与 15 项 ART 合成冒烟（`output/ref142-tests/`）：
+  - Linux 检查 `linux-checks.exit` 0：`test.jar` SHA-256 `7281af6d3bc06ec237039fb0db0c464f4051f3419767a87837c8b78250e65ae7`（javac `--release 11` major=55，D8 `--min-api 31` 仅 `classes.dex`，无应用类遮蔽）；`check_apk_inputs.py` PASS（3 个 DEX、`classes.dex`／`classes2.dex`／`classes3.dex`、ELF64-LSB-AArch64 `lib/arm64-v8a/libshixin.so`；Home142 直接应用目标 82 项、`RecipientContactPicker` 根 1 个、`RecentSendersUiKt`／`SenderChoiceUiKt` 不存在）。
+  - `verify_render_callgraph.py --expect-clean` exit 0（`06-dex-clean.exit`、`06-dex-clean.log`、`06-dex-report.json`）：3 个 DEX，`class_defs=21865`、`defined_methods=138152`、`code_items=133803`、`decoded_invokes=506247`；原页 `detail`／`append`／`edit`／`overlay`（`ContactOverlay`）与新增 `picker`（`RecipientContactPickerDialog`）均 `exists=True`、`reaches RoundBack=False`、`reaches TopAppBarButton/TopIconAction=False`（0 命中）、`calls StandaloneRoundBack=True`；`all_roots_exist=True`、`any_root_forbidden=False`、`any_root_round_back=False`、`all_roots_standalone_round_back=True`。旧 `RecentSendersDialog`／`SenderChoiceDialog` 均明确记录 `absent in 142 (deleted legacy surface)`，`legacy_recent_present=False`、`legacy_sender_choice_present=False`，日志对应 `recent`／`sender_choice` 根为 `MISSING ROOT`。138 旧版 DEX 负对照（`output/ref142-tests/138-negative-buggy.exit` 0、`138-negative-clean.exit` 1，日志 PASS）确认检查可拦截旧缺陷。
+  - ART 合成冒烟（Android identity=user，uid 10540；`Shixin-142-release-ro.apk` 与源包同 SHA-256、权限 0444）：`art-run-summary.txt` 记录 `classes=15 failures=0`，`art-exits.txt` 15 项全部 exit 0（`art-*.log`／`.exit`）：固定 10 项 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke`、`GoogleAndroidSmoke`，4 项补充 `PullOlderSmoke`、`InlineFooterSmoke`、`BottomSpacingSmoke`、`VipContactsSmoke`，以及 `Home142Smoke`（JVM 预检 `jvm-home142-smoke.exit` 0）。`Home142Smoke` 仅覆盖合成纯规则（首页最近→VIP→全部且全部含 VIP、近期折叠全量无「查看全部」、全部已保存别名与隐藏排除、自定义域通知／个人服务商正常、手动纠正优先、紧凑编辑默认邮箱顺延／空白守卫／稳定 id、收件人多选别名分组／去重／已选／确认）与新 UI 类加载，日志明确注明不执行存储／SQLite、Compose 组合、布局、绘制或触摸。
+- 交付同步（`output/ref142-delivery/`）：交付前旧 v0.6.121 `output` 包与 Download 包 SHA-256 均为 `f252a2f1567158e54257b05ee9715c106306f4365646f67f9b9f00651f6d554b`（32055968 bytes），备份为 `backup-v141/Shixin-release-v141-output.apk`、`Shixin-release-v141-download.apk`（备份前后 `cmp` exit 0），旧 `release-SHA256SUMS`、`release-badging.txt`、`release-141-verify.txt` 留存于 `backup-v141/`，改前 `README.md`、`HANDOFF.md` 留存于 `before/`。通过同目录临时副本经 `cmp` 复核后原子重命名同步到 `output/Shixin-release.apk` 与 `/storage/emulated/0/Download/Shixin-release.apk`（`sync.log`）；源包、项目交付包、Download 包逐对 `cmp` exit 0，三份均 32088736 bytes、SHA-256 `ce317cb280c713744db9b98b9179ee020272251c5c3f086d0202d422a73abc44`，mtime 统一为新包时间 `2026-12-24 05:53:32.361741378 +0000`；Download 属主权限保持 `10306:1023`、模式 `660`。`output/release-SHA256SUMS` 指向 `output/Shixin-release.apk` 且 `sha256sum -c` exit 0；`output/release-badging.txt`、`output/release-142-verify.txt` 与源构建记录 `cmp` 一致；文档 diff 留存 `output/ref142-delivery/docs.diff`（`records.log` 记录各校验命令与退出码）。未安装、卸载、联网、上传或推送。
+- 限制／未验证：未执行真机实际 Compose 渲染、触摸、输入法、Android Keystore 联系人／通知设置加解密读写及升级兼容性验证；离线逻辑回归、ART 类加载与合成规则检查不代表实际渲染或真机交互；通知域名规则为本地启发式，不声称对所有通知类发件人通用准确，可能误判或漏判，以详情手动纠正为准；未访问真实邮箱、真实联系人或系统通讯录；DEX 调用图仅覆盖上述五个指定弹层根并确认旧表面缺失，不保证其他历史路径或运行期不会因其他原因抛异常；本轮未单独重跑 `check-sync-storage.sh`；本版不声称所有历史问题均已解决。
+
+## v0.6.123 写信页行内标题与底栏加号（正式稳定版）
+
+- 版本：`app/build.gradle.kts` 的 versionCode 142 → 143，versionName `0.6.122-contact-compose` → `0.6.123-compose-ui`；正式稳定版。构建前已完成源码改动：新增 `MailControls.kt` 的 `ComposeFieldRow`，接入 `RecipientUi.kt`、`ComposeMail.kt`，放大通讯录图标（`ContactIcons.kt`、`RecipientUi.kt`），底栏写信按钮改回加号（`MainActivity.kt`）；发布准备阶段仅修改版本号、同步文档与 `output/release-*` 记录，未改动其他源码、测试、脚本或签名材料；未安装、卸载、联网、上传或推送。
+- 上一已交付稳定版：`0.6.122-contact-compose`（versionCode 142，APK 与验证记录见 v0.6.122 章节及 `output/ref142-build/`）；本版不覆盖其历史记录。
+- 本轮改动：
+  - 写信页行内标题（`MailControls.kt` 新增 `ComposeFieldRow`，`RecipientUi.kt`、`ComposeMail.kt` 接入）：收件人／抄送／密送／主题改为与输入框同一行的灰色常规字重标题，输入内容紧随标题右侧；整行下划线用 `drawBehind` 绘制（隐藏 `UnderlinedTextField` 自带 indicator 避免双线），未聚焦为 `outlineVariant` 细线（0.33dp，最小 1px），聚焦时 250ms 过渡为 `accent` 蓝色并加粗到 1dp，左右各缩进 16dp；收件人标题由「收件人 · 多人用逗号分隔」简化为「收件人」；正文改为灰色「正文」占位（multiline，5..16 行），去掉粗黑大标题与底线。
+  - 通讯录图标（`RecipientUi.kt`、`ContactIcons.kt`）：`ContactIconButton` 增加 `iconSize` 参数（默认 21dp 不变）；写信页收件人／抄送／密送聚焦时的通讯录图标调到 26dp，仍只聚焦时显示，点击仍打开联系人选择页；联系人行与详情的写信信封图标保持原样。
+  - 底栏写信按钮（`MainActivity.kt`）：`writeIcon` 由「未添加邮箱=加号、已有邮箱=圆润信封」改为始终 `composeIcon()` 加号；API 34+ 的 COUI `NavigationBar` 与旧版自绘底栏共用该图标，均改回加号；无障碍描述、点击跳转以及联系人行与详情里的写信小信封保持不变。
+- 主要相关文件：`MailControls.kt`、`RecipientUi.kt`、`ComposeMail.kt`、`ContactIcons.kt`、`MainActivity.kt`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`。
+- 离线回归与格式检查：`bash check-mail.sh` exit 0（`output/ref143-prep/check-mail.log`、`check-mail.exit`，仅合成数据不访问真实邮箱）；`git diff --check` exit 0（`output/ref143-prep/git-diff-check.log`、`git-diff-check.exit` 及交付阶段复核）。
+- 正式 Release 构建、Lint 与校验（`output/ref143-build/`）：
+  - `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease`：`build-release.exit` 0，`BUILD SUCCESSFUL in 3m 36s`（47 actionable tasks: 15 executed, 32 up-to-date，含 `:app:lintVitalRelease`；`build-release.log`）。`source-before.sha256`／`source-after.sha256` 经 `cmp` exit 0 逐字节一致（`source-diff.txt` 空）。
+  - `apksigner sign` exit 0（`apksigner-sign.exit`）；`apksigner verify --verbose --print-certs` exit 0（`apksigner-verify.exit`、`apksigner-verify.txt`，同步为 `output/release-143-verify.txt`）：唯一签名者，v3 true，v1／v2／v3.1／v3.2／v4 false，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`、SHA-1 `6c7d49fb305df31c01dcd01655ae97aef9e8e549`。
+  - `zipalign -c -P 16 4` exit 0（`zipalign.log`）；`unzip -tq` exit 0（`unzip-test.log`）；`lib/arm64-v8a/libshixin.so` 存在；`aapt2 dump badging` exit 0（`badging.txt`，同步为 `output/release-badging.txt`）：包名 `app.shixin.mail`，`versionCode='143'`，`versionName='0.6.123-compose-ui'`，无 `application-debuggable`。
+  - APK：`output/ref143-build/Shixin-0.6.123-release.apk`，32088736 bytes，SHA-256 `7bbf2aaed0c5317dee7d2b6e431401f6bba4ea8981735c0e27d09d0ca0c4ab8c`（`SHA256SUMS` 与 `sha256sum` 复核一致）。
+- ART 合成冒烟（`output/ref143-tests/`）：`build_art_tests.sh` exit 0 重建 `test.jar`（SHA-256 `7281af6d3bc06ec237039fb0db0c464f4051f3419767a87837c8b78250e65ae7`，javac `--release 11`，D8 `--min-api 31`）；`check_apk_inputs.py` exit 0（3 个 DEX、`classes.dex`／`classes2.dex`／`classes3.dex`、ELF64-LSB-AArch64）；Android identity=user（uid 10540）上 `Shixin-143-release-ro.apk`（同 SHA-256，权限 0444）执行 15 项全部 exit 0（`art-run-summary.txt` 记录 `classes=15 failures=0`、`art-exits.txt`、`art-*.log`／`.exit`、`android-art-checks.log`）：固定 10 项 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke`、`GoogleAndroidSmoke`，以及 `PullOlderSmoke`、`InlineFooterSmoke`、`BottomSpacingSmoke`、`VipContactsSmoke`、Home142 合成规则冒烟（ART 实际测试类名 `Home142Smoke`）。本版未重跑 `verify_render_callgraph.py` DEX 调用图专项检查与旧 138 负向对照（本轮未改动联系人 Dialog 相关根路径）。
+- 交付同步（`output/ref143-delivery/`）：交付前旧 v0.6.122 `output` 包与 Download 包 SHA-256 均为 `ce317cb280c713744db9b98b9179ee020272251c5c3f086d0202d422a73abc44`（32088736 bytes），备份为 `backup-v142/Shixin-release-v142-output.apk`、`Shixin-release-v142-download.apk`（备份前后 `cmp` exit 0），旧 `release-SHA256SUMS`、`release-badging.txt`、`release-142-verify.txt` 留存于 `backup-v142/`，改前 `README.md`、`HANDOFF.md` 留存于 `before/`。通过同目录临时副本经 `cmp` 复核后原子重命名同步到 `output/Shixin-release.apk` 与 `/storage/emulated/0/Download/Shixin-release.apk`（`sync.log`）；源包、项目交付包、Download 包逐对 `cmp` exit 0，三份均 32088736 bytes、SHA-256 `7bbf2aaed0c5317dee7d2b6e431401f6bba4ea8981735c0e27d09d0ca0c4ab8c`；Download 权限保持 `10306:1023`、模式 `660`。`output/release-SHA256SUMS` 指向 `output/Shixin-release.apk` 且 `sha256sum -c` exit 0；`output/release-badging.txt`、`output/release-143-verify.txt` 与源构建记录 `cmp` 一致。未安装、卸载、联网、上传或推送。
+- 限制／未验证：未执行真机实际 Compose 渲染、触摸、输入法与聚焦表现验证；离线逻辑回归、ART 类加载与合成规则检查不代表实际渲染或真机交互；未访问真实邮箱、真实联系人或系统通讯录；联系人页折叠顶栏透明叠字的既有问题本轮未处理；本版不声称所有历史问题均已解决。
+
+## v0.6.124 写信页交互整改与联系人顶栏叠字修复（正式稳定版）
+
+- 版本：`app/build.gradle.kts` 的 versionCode 143 → 144，versionName `0.6.123-compose-ui` → `0.6.124-compose-refine`；正式稳定版。构建前已完成源码改动（写信页交互与收件人缩略名、联系人顶栏修复），发布准备阶段仅修改版本号、同步文档与 `output/release-*` 记录，未改动其他源码、测试、脚本或签名材料；未安装、卸载、联网、上传或推送。
+- 上一已交付稳定版：`0.6.123-compose-ui`（versionCode 143，APK 与验证记录见 v0.6.123 章节及 `output/ref143-build/`）；本版不覆盖其历史记录。
+- 本轮改动：
+  - 写信页顶栏（`ComposeMail.kt`）：发件账户选择在顶栏居中——左 X／中发件账户／右发送按 1:2:1 权重三段布局；`SenderAccountMenu` 改用 `rememberCouiMenuAnchor` + `couiMenuAnchor`，菜单锚定在选择器上弹出（不再从屏幕左侧弹出）；「存稿」按钮改为圆形浅底 X 关闭按钮（`ComposeCloseButton`，40dp 圆形、`composeCloseIcon` 叉号、`couiButtonFeedback` 反馈）；发送按钮改为自绘扁平胶囊 `ComposeSendButton`（34dp 高、11dp 圆角、蓝底白字，禁用浅灰）。
+  - 返回存稿弹窗（`ComposeMail.kt`）：`requestClose()` 统一处理 X 与系统返回；有内容时弹 `SaveDraftDialog`「要保存草稿吗？」，COUI `Dialog` 三行操作按钮：不保存（红字 `ContactErrorColor`）、保存、取消；不保存→`leaveWithoutSaving()`，保存→`saveAndLeave()`，取消→留在编辑器；空草稿直接退出不弹窗；翻译面板打开时返回仍先关闭翻译；`BackHandler` 在弹窗打开时先关闭弹窗。
+  - 收件人缩略名称（`Outbox.kt`、`RecipientUi.kt`、`MailControls.kt`）：新增 `recipientChipLabel(token, alias, limit=16)`（已保存联系人名 → 显式显示名 → 邮箱 @ 前本地部分，过长截断加省略号，永不返回含域名的完整地址）；新增 `RecipientDisplayMap` 与 `RecipientDisplayTransformation`（`VisualTransformation`），输入框显示文本也只呈现缩略名称，光标偏移在原始值与显示文本间单调映射，模型值与发送数据仍保存完整邮箱地址；`ComposeFieldRow` 增加 `visualTransformation` 参数（默认 `None`）。
+  - 联系人页顶栏叠字修复（`ContactsUi.kt`、`MainActivity.kt`）：根因是冷启动后首次进入联系人页时拼音索引尚未就绪，列表模型为空、`LazyColumn` 只有末尾 `end` 占位项；索引就绪后真实行插入 `end` 之前，`LazyColumn` 按 key 保持滚动锚点跟随 `end` 把列表顶到下方，该程序化重排不产生嵌套滚动事件，`contactHeader` 偏移仍为 0（大标题展开、背景透明），于是行文字叠在标题与搜索栏上；之后手动滑动触发 nested scroll 校正，故只首次出现。修复：`ContactsPage` 新增 `header: CouiCollapsingAppBarState` 参数并把 `.nestedScroll(header.nestedScrollConnection)` 直接挂在联系人 `LazyColumn` 上（与收件箱一致），`MainActivity` 的 `Scaffold` 不再在 `page==1` 挂该连接并传入 `contactHeader`；新增 `listWasReady`／`rowsReady` 在首次索引就绪时 `scrollToItem(0)` 回顶消除锚点跳动；新增 `reconcileHeaderWithList()` 在搜索清空回顶、字母索引跳转、键盘收起视口补偿、数据刷新后按列表位置同步顶栏折叠状态。
+- 主要相关文件：`ComposeMail.kt`、`RecipientUi.kt`、`Outbox.kt`、`MailControls.kt`、`ContactsUi.kt`、`MainActivity.kt`、`app/src/check/OutboxCheck.kt`、`app/src/check/ContactPolishCheck.sh`、`app/build.gradle.kts`、`README.md`、`HANDOFF.md`。
+- 离线回归与格式检查：`bash check-mail.sh` exit 0（`output/ref144-prep/check-mail.log`、`check-mail.exit`，含新增 `recipientChipLabel`／`RecipientDisplayMap` 断言与联系人顶栏源码守卫，仅合成数据不访问真实邮箱）；`git diff --check` exit 0（`output/ref144-prep/git-diff-check.log`、`git-diff-check.exit` 及交付阶段复核）。
+- 正式 Release 构建、Lint 与校验（`output/ref144-build/`）：
+  - `.tools/gradle-9.6.0/bin/gradle --offline --no-daemon --max-workers=2 -PshixinDeviceApk=true :app:assembleRelease`：`build-release.exit` 0，`BUILD SUCCESSFUL in 4m 11s`（47 actionable tasks: 15 executed, 32 up-to-date，含 `:app:lintVitalRelease`；`build-release.log`）。`source-before.sha256`／`source-after.sha256` 经 `cmp` exit 0 逐字节一致（`source-diff.txt` 空）。
+  - `apksigner sign` exit 0（`apksigner-sign.exit`）；`apksigner verify --verbose --print-certs` exit 0（`apksigner-verify.exit`、`apksigner-verify.txt`，同步为 `output/release-144-verify.txt`）：唯一签名者，v3 true，v1／v2／v3.1／v3.2／v4 false，证书 SHA-256 `8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417`。
+  - `zipalign -c -P 16 4` exit 0（`zipalign.log`）；`unzip -tq` exit 0（`unzip-test.log`）；`lib/arm64-v8a/libshixin.so` 存在；`aapt2 dump badging` exit 0（`badging.txt`，同步为 `output/release-badging.txt`）：包名 `app.shixin.mail`，`versionCode='144'`，`versionName='0.6.124-compose-refine'`，无 `application-debuggable`。
+  - APK：`output/ref144-build/Shixin-0.6.124-release.apk`，32121504 bytes，SHA-256 `' + SHA + '`（`SHA256SUMS` 与 `sha256sum` 复核一致）。
+- ART 合成冒烟（`output/ref144-tests/`）：`build_art_tests.sh` exit 0 重建 `test.jar`（SHA-256 `7281af6d3bc06ec237039fb0db0c464f4051f3419767a87837c8b78250e65ae7`，javac `--release 11`，D8 `--min-api 31`）；`check_apk_inputs.py` exit 0（3 个 DEX、`classes.dex`／`classes2.dex`／`classes3.dex`、ELF64-LSB-AArch64）；Android identity=user（uid 10540）上 `Shixin-144-release-ro.apk`（同 SHA-256，权限 0444）执行 15 项全部 exit 0（`art-run-summary.txt` 记录 `classes=15 failures=0`、`art-exits.txt`、`art-*.log`／`.exit`、`android-art-checks.log`）：固定 10 项 `ScopeSmoke`、`MailTabsSmoke`、`SelectionSmoke`、`MenuPositionSmoke`、`ReaderSmoke`、`SettingsSmoke`、`VerifyCodeSmoke`、`ProviderSmoke`、`NavSmoke`、`GoogleAndroidSmoke`，以及 `PullOlderSmoke`、`InlineFooterSmoke`、`BottomSpacingSmoke`、`VipContactsSmoke`、Home142 合成规则冒烟（ART 实际测试类名 `Home142Smoke`）。本版未重跑 `verify_render_callgraph.py` DEX 调用图专项检查与旧 138 负向对照。
+- 交付同步（`output/ref144-delivery/`）：交付前旧 v0.6.123 `output` 包与 Download 包 SHA-256 均为 `7bbf2aaed0c5317dee7d2b6e431401f6bba4ea8981735c0e27d09d0ca0c4ab8c`（32088736 bytes），备份为 `backup-v143/Shixin-release-v143-output.apk`、`Shixin-release-v143-download.apk`（备份前后 `cmp` exit 0），旧 `release-SHA256SUMS`、`release-badging.txt`、`release-143-verify.txt` 留存于 `backup-v143/`，改前 `README.md`、`HANDOFF.md` 留存于 `before/`。通过同目录临时副本经 `cmp` 复核后原子重命名同步到 `output/Shixin-release.apk` 与 `/storage/emulated/0/Download/Shixin-release.apk`（`sync.log`）；源包、项目交付包、Download 包逐对 `cmp` exit 0，三份均 32121504 bytes、SHA-256 `' + SHA + '`，mtime 统一为构建产物时间 `2026-12-24 10:02:17.439395228 +0000`；Download 权限保持 `10306:1023`、模式 `660`。`output/release-SHA256SUMS` 指向 `output/Shixin-release.apk` 且 `sha256sum -c` exit 0；`output/release-badging.txt`、`output/release-144-verify.txt` 与源构建记录 `cmp` 一致。未安装、卸载、联网、上传或推送。
+- 限制／未验证：未执行真机实际 Compose 渲染、触摸、输入法与聚焦表现验证；收件人输入框缩略名称经 `VisualTransformation` 显示映射，真实输入法组合输入、光标与删除光标位置、多收件人编辑体验未在真机验证；联系人页首次启动顶栏叠字修复未在真机冷启动复现确认（源码、编译与离线守卫通过）；离线逻辑回归、ART 类加载与合成规则检查不代表实际渲染或真机交互；未访问真实邮箱、真实联系人或系统通讯录；本版不声称所有历史问题均已解决。

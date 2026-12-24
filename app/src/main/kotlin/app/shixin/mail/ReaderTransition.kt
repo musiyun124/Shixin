@@ -81,6 +81,15 @@ internal fun readerHeightWaitExpired(elapsedMs: Long, maxWaitMs: Long): Boolean 
 /** Delay before showing the "正在排版…" hint so fast/cached loads never flash it. */
 internal const val READER_LOADING_HINT_DELAY_MS = 300L
 
+/**
+ * Cached renders (memory or disk hit) never show the "正在排版…" hint again: the layout
+ * WebView still has to load its HTML, but re-opening an already rendered mail should not
+ * flash a layout placeholder while that happens. Only genuinely fresh renders show it
+ * once they exceed the delay threshold.
+ */
+internal fun readerPendingHintActive(pending: Boolean, fromCache: Boolean): Boolean =
+    pending && !fromCache
+
 /** The loading hint is visible only after a pending load has lasted at least [delayMs]. */
 internal fun readerLoadingVisible(
     elapsedMs: Long,

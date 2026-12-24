@@ -5,20 +5,53 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.DpOffset
 import androidx.compose.ui.unit.dp
+import com.itos.coui.button.CouiButtonDefaults
+import com.itos.coui.dialog.CouiDialogAction
+import com.itos.coui.dialog.CouiDialogDefaults
+import com.itos.coui.dialog.Dialog
+import com.itos.coui.effect.couiButtonFeedback
+import com.itos.coui.icon.Icon
 import com.itos.coui.layout.Item
+import com.itos.coui.menu.CouiMenuItem
+import com.itos.coui.menu.Menu
+import com.itos.coui.menu.couiMenuAnchor
+import com.itos.coui.menu.rememberCouiMenuAnchor
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
+import com.itos.coui.theme.CouiTheme
 import com.google.android.gms.auth.api.identity.Identity
 import com.google.android.gms.tasks.Tasks
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -63,183 +96,722 @@ import kotlinx.coroutines.sync.withLock
     } }
 }
 
-@Composable internal fun MailEditor(activity:Activity,start:EditDraft,stores:Accounts,vault:LocalVault,exit:(String)->Unit){
-    val acc=start.account
+private data class PendingAuthorization(val attemptId: Int, val account: Account, val draft: Draft)
+private data class StoredDraftBackup(val draft: Draft, val files: List<MailFile>)
+private class SenderChangedException : Exception()
+private class DraftReadException : Exception()
+
+private val senderArrow: ImageVector by lazy {
+    ImageVector.Builder("SenderArrow", 24.dp, 24.dp, 24f, 24f).addPath(
+        pathData = PathParser().parsePathString("M6 9L12 15L18 9Z").toNodes(),
+        fill = SolidColor(Color.Black)
+    ).build()
+}
+
+@Composable
+private fun SenderAccountMenu(
+    accounts: List<Account>,
+    current: Account,
+    enabled: Boolean,
+    onChoose: (Account) -> Unit
+) {
+    val label = composeSenderName(current)
+    if (accounts.size < 2) {
+        // Single mailbox: show the configured name without a switch arrow.
+        Box(
+            Modifier.heightIn(min = 48.dp).padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            T(label, 15, true, colors.onSurface, m = Modifier.widthIn(max = 220.dp), lines = 1)
+        }
+        return
+    }
+    var expanded by remember { mutableStateOf(false) }
+    LaunchedEffect(enabled) { if (!enabled) expanded = false }
+    val source = remember { MutableInteractionSource() }
+    val anchor = rememberCouiMenuAnchor()
+    val tint = if (expanded) colors.accentOnSurface else colors.onSurfaceVariant
+    val rotation by animateFloatAsState(if (expanded) 180f else 0f, label = "Sender account arrow")
+    val items = remember(accounts, current.slot) {
+        accounts.map { account ->
+            CouiMenuItem(
+                account.slot,
+                composeSenderName(account),
+                selected = account.slot == current.slot
+            )
+        }
+    }
+    Box(Modifier.couiMenuAnchor(anchor)) {
+        Box(
+            Modifier.heightIn(min = 40.dp)
+                .semantics {
+                    contentDescription = "切换发件账户，当前$label"
+                    stateDescription = if (expanded) "已展开" else "已收起"
+                }
+                .clickable(
+                    enabled = enabled,
+                    interactionSource = source,
+                    indication = null,
+                    role = Role.Button
+                ) { if (enabled) anchor.open { expanded = true } },
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                Modifier.clip(RoundedCornerShape(11.dp))
+                    .couiButtonFeedback(CouiTheme.isDark, source, true, hoverLocked = expanded)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                T(label, 15, true, tint, m = Modifier.widthIn(max = 150.dp), lines = 1)
+                Spacer(Modifier.width(3.dp))
+                Icon(
+                    Modifier.size(14.dp).graphicsLayer { rotationZ = rotation },
+                    senderArrow,
+                    contentDescription = null,
+                    tint = tint
+                )
+            }
+        }
+        Menu(
+            expanded = enabled && expanded,
+            anchor = anchor,
+            onDismissRequest = { expanded = false },
+            items = items,
+            offset = DpOffset(0.dp, 4.dp),
+            showSelectionCheckmark = true,
+            onItemClick = { item ->
+                expanded = false
+                val chosen = accounts.firstOrNull { it.slot == item.value }
+                if (chosen != null) onChoose(chosen)
+            }
+        )
+    }
+}
+
+private val composeCloseIcon: ImageVector by lazy {
+    ImageVector.Builder("ComposeClose", 24.dp, 24.dp, 24f, 24f).addPath(
+        pathData = PathParser().parsePathString("M6.5 6.5L17.5 17.5 M17.5 6.5L6.5 17.5").toNodes(),
+        stroke = SolidColor(Color.Black),
+        strokeLineWidth = 2f,
+        strokeLineCap = StrokeCap.Round,
+        strokeLineJoin = StrokeJoin.Round
+    ).build()
+}
+
+@Composable
+private fun ComposeCloseButton(enabled: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Box(
+        Modifier.size(40.dp).clip(CircleShape).background(colors.card)
+            .couiButtonFeedback(CouiTheme.isDark, source, enabled)
+            .semantics { contentDescription = "关闭" }
+            .clickable(
+                enabled = enabled,
+                interactionSource = source,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            ),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(
+            Modifier.size(20.dp),
+            imageVector = composeCloseIcon,
+            contentDescription = null,
+            tint = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = .38f)
+        )
+    }
+}
+
+// Flat send pill: lower height and a small corner radius so it does not read as a circle.
+@Composable
+private fun ComposeSendButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val shape = RoundedCornerShape(11.dp)
+    val bg = if (enabled) colors.accentOnSurface else colors.onSurface.copy(alpha = .10f)
+    val fg = if (enabled) colors.onAccent else colors.onSurface.copy(alpha = .38f)
+    Box(
+        Modifier.height(34.dp).widthIn(min = 58.dp).clip(shape).background(bg)
+            .semantics { contentDescription = label }
+            .clickable(
+                enabled = enabled,
+                interactionSource = source,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        T(label, 14, true, fg, lines = 1)
+    }
+}
+
+@Composable
+private fun SaveDraftDialog(
+    onDismiss: () -> Unit,
+    onDiscard: () -> Unit,
+    onSave: () -> Unit
+) {
+    val dark = CouiTheme.isDark
+    val danger = CouiButtonDefaults.secondaryColors(dark).copy(content = ContactErrorColor)
+    Dialog(
+        onDismissRequest = onDismiss,
+        title = "要保存草稿吗？",
+        dark = dark,
+        material = CouiDialogDefaults.material(dark),
+        actionRows = listOf(
+            listOf(CouiDialogAction(text = "不保存", onClick = onDiscard, colors = danger)),
+            listOf(CouiDialogAction(text = "保存", onClick = onSave)),
+            listOf(CouiDialogAction(text = "取消", onClick = onDismiss))
+        )
+    )
+}
+
+@Composable internal fun MailEditor(
+    activity: Activity,
+    start: EditDraft,
+    stores: Accounts,
+    vault: LocalVault,
+    book: ContactBook,
+    accounts: List<Account>,
+    exit: (String) -> Unit
+) {
+    var sender by remember { mutableStateOf(start.account) }
+    val current = accounts.composeAccount(sender)
+    val acc = current ?: sender
+    val latestAccounts = remember { AtomicReference<List<Account>>(accounts) }
+    SideEffect { latestAccounts.set(accounts) }
+    val attempt = remember { AtomicInteger(0) }
+    val exited = remember { AtomicBoolean(false) }
+    val exitState = rememberUpdatedState(exit)
+    fun finish(warning: String) {
+        if (exited.compareAndSet(false, true)) exitState.value(warning)
+    }
+    fun accountStillValid(account: Account): Boolean =
+        latestAccounts.get().composeAccount(account) != null
+
     var d by remember { mutableStateOf(start.draft) }
     var sending by remember { mutableStateOf(false) }
+    var switching by remember { mutableStateOf(false) }
     var review by remember { mutableStateOf<Draft?>(null) }
-    var awaiting by remember { mutableStateOf<Draft?>(null) }
+    var awaiting by remember { mutableStateOf<PendingAuthorization?>(null) }
     var message by remember { mutableStateOf("") }
     var translating by remember { mutableStateOf(false) }
+    var askSaveDraft by remember { mutableStateOf(false) }
     var storedFiles by remember { mutableStateOf(start.draft.files) }
     var pendingFiles by remember { mutableStateOf(emptyList<MailFile>()) }
     var stored by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit){ stored=withContext(Dispatchers.IO){runCatching{vault.read(acc.owner,LocalVault.DRAFT,d.id)!=null}.getOrDefault(false)} }
-    val scope=rememberCoroutineScope()
-    val lock=remember{ Mutex() }
-    val auth=remember { Identity.getAuthorizationClient(activity) }
+
+    LaunchedEffect(start.account.owner) {
+        val exists = withContext(Dispatchers.IO) {
+            try {
+                vault.read(start.account.owner, LocalVault.DRAFT, start.draft.id) != null
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                null
+            }
+        }
+        if (sender.owner == start.account.owner && attempt.get() == 0) {
+            if (exists != null) stored = exists
+            else if (message.isEmpty()) message = "本地草稿状态暂时无法读取，切换账户前请重试"
+        }
+    }
+
+    // A removed or re-authorized account can never keep editing/sending with the
+    // stale owner: cancel in-flight work and return to the previous page with an error.
+    LaunchedEffect(current == null) {
+        if (current == null) {
+            attempt.incrementAndGet()
+            sending = false
+            translating = false
+            switching = false
+            review = null
+            awaiting = null
+            finish("发件账号已变化或已移除，请返回后重试")
+        }
+    }
+
+    val scope = rememberCoroutineScope()
+    val lock = remember { Mutex() }
+    val auth = remember { Identity.getAuthorizationClient(activity) }
+
     fun changeFiles(uris: List<android.net.Uri> = emptyList(), remove: FileSpec? = null) {
-        if (sending || translating || review != null || (remove == null && uris.isEmpty())) return
+        if (sending || switching || translating || review != null || current == null ||
+            (remove == null && uris.isEmpty())
+        ) return
         val before = d
+        val account = acc
+        val attemptId = attempt.get()
         sending = true
         message = ""
         scope.launch {
             try {
-                val imported = withContext(Dispatchers.IO) { importFiles(activity.contentResolver, before.files, uris) }
-                val next = before.copy(files = before.files.filterNot { it.id == remove?.id } + imported.map { it.spec })
+                val imported = withContext(Dispatchers.IO) {
+                    importFiles(activity.contentResolver, before.files, uris)
+                }
+                if (attempt.get() != attemptId || !accountStillValid(account)) return@launch
+                val next = before.copy(
+                    files = before.files.filterNot { it.id == remove?.id } + imported.map { it.spec }
+                )
                 pendingFiles = pendingFiles + imported
                 d = next
-            } catch (e: CancellationException) { throw e }
-              catch (e: FileLimit) { message = "每封信最多 10 个附件，合计不超过 8 MiB。本次未添加。" }
-              catch (e: Exception) { message = "附件未更新，请检查文件是否可读、存储空间是否充足。" }
-            finally { sending = false }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: FileLimit) {
+                if (attempt.get() == attemptId) {
+                    message = "每封信最多 10 个附件，合计不超过 8 MiB。本次未添加。"
+                }
+            } catch (e: Exception) {
+                if (attempt.get() == attemptId) {
+                    message = "附件未更新，请检查文件是否可读、存储空间是否充足。"
+                }
+            } finally {
+                if (attempt.get() == attemptId) sending = false
+            }
         }
     }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
         changeFiles(uris.distinct())
     }
-    suspend fun persist(snapshot:Draft) {
+
+    suspend fun persist(attemptId: Int, account: Account, snapshot: Draft) {
         lock.withLock {
-            withContext(Dispatchers.IO){ vault.commitDraft(acc,storedFiles,snapshot,pendingFiles) }
-            storedFiles=snapshot.files
-            pendingFiles=emptyList()
-            stored=!snapshot.blank
+            if (attempt.get() != attemptId || !accountStillValid(account)) throw SenderChangedException()
+            val beforeFiles = storedFiles
+            val beforePending = pendingFiles
+            withContext(Dispatchers.IO) {
+                if (attempt.get() != attemptId || !accountStillValid(account)) throw SenderChangedException()
+                vault.commitDraft(account, beforeFiles, snapshot, beforePending)
+            }
+            if (attempt.get() != attemptId || !accountStillValid(account)) throw SenderChangedException()
+            storedFiles = snapshot.files
+            pendingFiles = emptyList()
+            stored = !snapshot.blank
         }
     }
-    fun saveAndLeave(){
-        if(sending)return
-        if(d.blank){exit("");return}
-        sending=true;val snapshot=d
+
+    fun saveAndLeave() {
+        if (sending || switching) return
+        if (current == null) {
+            finish("发件账号已变化或已移除，未保存草稿")
+            return
+        }
+        if (d.blank) {
+            finish("")
+            return
+        }
+        val account = acc
+        val attemptId = attempt.get()
+        val snapshot = d
+        sending = true
         scope.launch {
             try {
-                persist(snapshot)
-                exit("")
-            }catch(e:Exception){message="草稿保存失败，内容仍在编辑器内";sending=false}
+                persist(attemptId, account, snapshot)
+                if (attempt.get() == attemptId) finish("")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SenderChangedException) {
+                if (attempt.get() == attemptId) {
+                    sending = false
+                    finish("发件账号已变化或已移除，未保存草稿")
+                }
+            } catch (e: Exception) {
+                if (attempt.get() == attemptId) {
+                    message = "草稿保存失败，内容仍在编辑器内"
+                    sending = false
+                }
+            }
         }
     }
-    fun leaveWithoutSaving(){
-        if(sending)return
-        exit("")
+
+    fun leaveWithoutSaving() {
+        if (sending || switching) return
+        finish("")
     }
-    fun cancelAuth(){awaiting=null;sending=false;message="没有取得 Gmail 发送权限，未发送，草稿已保留"}
-    fun deliver(snapshot:Draft, token:String?){
-        if(!sending || (acc.oauth && token.isNullOrBlank())){cancelAuth();return}
-        awaiting=null
+
+    fun requestClose() {
+        if (sending || switching) return
+        if (current == null) {
+            finish("发件账号已变化或已移除，未保存草稿")
+            return
+        }
+        if (d.blank) {
+            finish("")
+            return
+        }
+        askSaveDraft = true
+    }
+
+    fun cancelAuth(attemptId: Int) {
+        if (attempt.get() != attemptId) return
+        awaiting = null
+        sending = false
+        message = "没有取得 Gmail 发送权限，未发送，草稿已保留"
+    }
+
+    fun deliver(attemptId: Int, account: Account, snapshot: Draft, token: String?) {
+        if (attempt.get() != attemptId) return
+        if (!sending || (account.oauth && token.isNullOrBlank())) {
+            cancelAuth(attemptId)
+            return
+        }
+        awaiting = null
         scope.launch {
-            var accepted=false
-            try{
+            var accepted = false
+            try {
+                if (attempt.get() != attemptId || !accountStillValid(account)) throw SenderChangedException()
                 lock.withLock {
                     withContext(Dispatchers.IO) {
-                        val info=stores.db(acc.slot).info()
-                        check(info.getString("user")==acc.address && info.optBoolean("oauth")==acc.oauth)
-                        val attachments = try { vault.loadDraftFiles(acc,snapshot) }
-                            catch (e:CancellationException) { throw e }
-                            catch (e:Exception) { throw FileUnavailable() }
+                        if (attempt.get() != attemptId || !accountStillValid(account)) throw SenderChangedException()
+                        val info = stores.db(account.slot).info()
+                        check(info.getString("user") == account.address && info.optBoolean("oauth") == account.oauth)
+                        val attachments = try {
+                            vault.loadDraftFiles(account, snapshot)
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            throw FileUnavailable()
+                        }
                         ensureActive()
-                        vault.storeDraft(acc,snapshot.copy(uncertain=true))
+                        if (attempt.get() != attemptId || !accountStillValid(account)) throw SenderChangedException()
+                        vault.storeDraft(account, snapshot.copy(uncertain = true))
                         ensureActive()
-                        if(acc.oauth) sendGoogle(acc,requireNotNull(token),snapshot,attachments)
-                        else smtpSend(acc.address,info.getString("key"),snapshot,attachments)
-                        accepted=true
-                        vault.dropDraft(acc,snapshot)
+                        if (attempt.get() != attemptId || !accountStillValid(account)) throw SenderChangedException()
+                        if (account.oauth) sendGoogle(account, requireNotNull(token), snapshot, attachments)
+                        else smtpSend(account.address, info.getString("key"), snapshot, attachments)
+                        accepted = true
+                        vault.dropDraft(account, snapshot)
                     }
                 }
-                exit("")
-            } catch(e:CancellationException){throw e}
-            catch(e:Exception){
-                if(accepted){exit("服务器已接受邮件，本地草稿未清除，请勿重发");return@launch}
-                d=if (e is FileUnavailable) snapshot else snapshot.copy(uncertain=true)
-                message=when(e){
+                if (attempt.get() == attemptId) finish("")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SenderChangedException) {
+                if (attempt.get() == attemptId) {
+                    sending = false
+                    finish("发件账号已变化或已移除，未发送")
+                }
+            } catch (e: Exception) {
+                if (attempt.get() != attemptId) return@launch
+                if (accepted) {
+                    finish("服务器已接受邮件，本地草稿未清除，请勿重发")
+                    return@launch
+                }
+                d = if (e is FileUnavailable) snapshot else snapshot.copy(uncertain = true)
+                message = when (e) {
                     is FileUnavailable -> "草稿附件读取失败，未发送。请移除后重新添加附件。"
-                    is javax.mail.AuthenticationFailedException->"SMTP 登录失败，请核对 SMTP 服务及授权码"
-                    is NeedsConsent, is SendRejected->"Gmail 未确认发送，请检查发送权限及已发送邮件"
-                    else->"未确认发送结果。草稿已保留，重发前请先核对已发送邮件。"
-                };sending=false
+                    is javax.mail.AuthenticationFailedException -> "SMTP 登录失败，请核对 SMTP 服务及授权码"
+                    is NeedsConsent, is SendRejected -> "Gmail 未确认发送，请检查发送权限及已发送邮件"
+                    else -> "未确认发送结果。草稿已保留，重发前请先核对已发送邮件。"
+                }
+                sending = false
             }
         }
     }
-    val grant=rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()){ result ->
-        val snapshot=awaiting
-        if(snapshot!=null && sending){
-            val token=if(result.resultCode==Activity.RESULT_OK)runCatching{
+
+    val grant = rememberLauncherForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) { result ->
+        val pending = awaiting
+        if (pending != null && sending && pending.attemptId == attempt.get()) {
+            val token = if (result.resultCode == Activity.RESULT_OK) runCatching {
                 auth.getAuthorizationResultFromIntent(requireNotNull(result.data)).accessToken
             }.getOrNull() else null
-            if(token.isNullOrBlank())cancelAuth() else deliver(snapshot,token)
+            if (token.isNullOrBlank()) cancelAuth(pending.attemptId)
+            else deliver(pending.attemptId, pending.account, pending.draft, token)
         }
     }
-    fun send(snapshot:Draft){
-        if(sending)return
-        review=null;sending=true;message=""
+
+    fun send(snapshot: Draft) {
+        if (sending || switching) return
+        if (current == null) {
+            finish("发件账号已变化或已移除，未发送")
+            return
+        }
+        val account = acc
+        val attemptId = attempt.get()
+        review = null
+        sending = true
+        message = ""
         scope.launch {
-            try { persist(snapshot) }
-            catch(e:Exception){message="草稿无法保存，未发送";sending=false;return@launch}
-            if(!acc.oauth){deliver(snapshot,null);return@launch}
-            try{
-                val task=auth.authorize(googleRequest(acc.address,send=true))
-                val result=withContext(Dispatchers.IO){Tasks.await(task,30,TimeUnit.SECONDS)}
-                if(result.hasResolution()){
-                    awaiting=snapshot
+            try {
+                if (attempt.get() != attemptId || !accountStillValid(account)) throw SenderChangedException()
+                persist(attemptId, account, snapshot)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: SenderChangedException) {
+                if (attempt.get() == attemptId) {
+                    sending = false
+                    finish("发件账号已变化或已移除，未发送")
+                }
+                return@launch
+            } catch (e: Exception) {
+                if (attempt.get() == attemptId) {
+                    message = "草稿无法保存，未发送"
+                    sending = false
+                }
+                return@launch
+            }
+            if (attempt.get() != attemptId || !accountStillValid(account)) {
+                if (attempt.get() == attemptId) {
+                    sending = false
+                    finish("发件账号已变化或已移除，未发送")
+                }
+                return@launch
+            }
+            if (!account.oauth) {
+                deliver(attemptId, account, snapshot, null)
+                return@launch
+            }
+            try {
+                val task = auth.authorize(googleRequest(account.address, send = true))
+                val result = withContext(Dispatchers.IO) { Tasks.await(task, 30, TimeUnit.SECONDS) }
+                if (attempt.get() != attemptId || !accountStillValid(account)) {
+                    if (attempt.get() == attemptId) {
+                        sending = false
+                        finish("发件账号已变化或已移除，未发送")
+                    }
+                    return@launch
+                }
+                if (result.hasResolution()) {
+                    awaiting = PendingAuthorization(attemptId, account, snapshot)
                     grant.launch(IntentSenderRequest.Builder(requireNotNull(result.pendingIntent)).build())
-                }else deliver(snapshot,result.accessToken)
-            }catch(e:Exception){cancelAuth()}
+                } else deliver(attemptId, account, snapshot, result.accessToken)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (attempt.get() == attemptId) cancelAuth(attemptId)
+            }
         }
     }
-    BackHandler { if(!sending) { if(translating) translating=false else leaveWithoutSaving() } }
-    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(vertical=8.dp)) {
-        Row(Modifier.fillMaxWidth().padding(horizontal=12.dp),horizontalArrangement=Arrangement.SpaceBetween){
-            Action("存稿",!sending){saveAndLeave()}
-            Action(if(sending)"处理中…" else "发送", !sending && !translating, primary=true){
-                message="";review=runCatching { d.checked() }.getOrElse {
-                    message="请填写有效且不重复的收件地址，并填写正文或添加附件。多人用逗号分隔。";null
+
+    fun chooseAccount(target: Account) {
+        if (sending || switching || translating || review != null || awaiting != null) return
+        if (current == null) return
+        val live = accounts.composeAccount(target) ?: run {
+            message = "该发件账户已变化，请重试"
+            return
+        }
+        val from = acc
+        if (from.slot == live.slot && from.address == live.address &&
+            from.oauth == live.oauth && from.generation == live.generation
+        ) return
+        // Freeze the draft, accounts and stored flag before any suspension so a
+        // rollback never uses later state.
+        val originalDraft = d
+        val originalPendingFiles = pendingFiles
+        val hadStoredState = stored
+        val oldAttempt = attempt.get()
+        switching = true
+        message = ""
+        suspend fun restoreOriginal(backup: StoredDraftBackup): Boolean =
+            withContext(NonCancellable + Dispatchers.IO) {
+                try {
+                    vault.commitDraft(from, emptyList(), backup.draft, backup.files)
+                    try {
+                        vault.dropDraft(live, originalDraft)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (_: Exception) {
+                    }
+                    true
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    false
+                }
+            }
+        scope.launch {
+            val moved = AtomicBoolean(false)
+            var backup: StoredDraftBackup? = null
+            var failure: String? = null
+            try {
+                if (attempt.get() != oldAttempt ||
+                    !accountStillValid(from) || !accountStillValid(live)
+                ) {
+                    failure = "该发件账户已变化，未切换"
+                    return@launch
+                }
+                // Read the stored draft and attachment blocks before moving. Any
+                // read failure aborts the switch instead of being treated as no draft.
+                backup = withContext(Dispatchers.IO) {
+                    try {
+                        val data = vault.read(from.owner, LocalVault.DRAFT, originalDraft.id)
+                        if (data == null) {
+                            if (hadStoredState) throw DraftReadException()
+                            null
+                        } else {
+                            val storedDraft = parseDraft(originalDraft.id, data)
+                            val storedFiles = vault.loadDraftFiles(from, storedDraft)
+                            StoredDraftBackup(storedDraft, storedFiles)
+                        }
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: DraftReadException) {
+                        throw e
+                    } catch (e: Exception) {
+                        throw DraftReadException()
+                    }
+                }
+                if (attempt.get() != oldAttempt ||
+                    !accountStillValid(from) || !accountStillValid(live)
+                ) {
+                    failure = "该发件账户已变化，未切换"
+                    return@launch
+                }
+                val storedBackup = backup
+                if (storedBackup != null && from.owner != live.owner) {
+                    withContext(NonCancellable + Dispatchers.IO) {
+                        vault.moveDraft(from, live, originalDraft, originalPendingFiles)
+                        moved.set(true)
+                    }
+                }
+                if (attempt.get() != oldAttempt ||
+                    !accountStillValid(from) || !accountStillValid(live)
+                ) {
+                    val restored = if (moved.get() && storedBackup != null) {
+                        restoreOriginal(storedBackup)
+                    } else true
+                    failure = if (restored) "该发件账户已变化，未切换"
+                    else "该发件账户已变化，原草稿回滚失败，请勿关闭页面"
+                    return@launch
+                }
+                sender = live
+                if (moved.get()) {
+                    storedFiles = originalDraft.files
+                    pendingFiles = emptyList()
+                    stored = !originalDraft.blank
+                }
+                translating = false
+                review = null
+                awaiting = null
+                attempt.incrementAndGet()
+            } catch (e: CancellationException) {
+                val storedBackup = backup
+                if (moved.get() && storedBackup != null) restoreOriginal(storedBackup)
+                throw e
+            } catch (e: DraftReadException) {
+                failure = "无法读取原草稿，未切换发件账户"
+            } catch (e: Exception) {
+                failure = "切换发件账户失败，原草稿已保留"
+            } finally {
+                switching = false
+                if (failure != null && attempt.get() == oldAttempt) message = failure
+            }
+        }
+    }
+
+    BackHandler {
+        if (askSaveDraft) {
+            askSaveDraft = false
+        } else if (!sending && !switching) {
+            if (current == null) finish("发件账号已变化或已移除，未保存草稿")
+            else if (translating) translating = false
+            else requestClose()
+        }
+    }
+
+    val inputsEnabled = !sending && !switching && current != null
+    val bodyEnabled = inputsEnabled && !translating
+    val canSwitch = accounts.size > 1 && !sending && !translating && !switching &&
+        review == null && awaiting == null && current != null
+
+    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(vertical = 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                ComposeCloseButton(!sending && !switching && current != null) { requestClose() }
+            }
+            Box(Modifier.weight(2f), contentAlignment = Alignment.Center) {
+                SenderAccountMenu(
+                    accounts = accounts,
+                    current = acc,
+                    enabled = canSwitch,
+                    onChoose = { chooseAccount(it) }
+                )
+            }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                ComposeSendButton(
+                    if (sending || switching) "处理中…" else "发送",
+                    inputsEnabled && !translating
+                ) {
+                    message = ""
+                    review = runCatching { d.checked() }.getOrElse {
+                        message = "请填写有效且不重复的收件地址，并填写正文或添加附件。多人用逗号分隔。"
+                        null
+                    }
                 }
             }
         }
-        if(message.isNotBlank())T(message,14,m=Modifier.padding(horizontal=16.dp),lines=4)
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom=16.dp)){
+        if (message.isNotBlank()) T(message, 14, m = Modifier.padding(horizontal = 16.dp), lines = 4)
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
             MailForm(footer = if (d.uncertain) "此前尝试过发送，请先核对邮箱，避免重复发送。" else null) {
-                Item(summary = { Text(text = acc.address, kind = CouiTextKind.ItemSummary,
-                    color = colors.onSurfaceVariant, maxLines = 3) }) {
-                    Text(text = "发件人", kind = CouiTextKind.ItemTitle)
+                RecipientEditor(
+                    "收件人", d.to, inputsEnabled, book,
+                    RecipientField.TO, vault
+                ) { d = d.copy(to = it) }
+                RecipientEditor("抄送", d.cc, inputsEnabled, book, RecipientField.CC, vault) {
+                    d = d.copy(cc = it)
                 }
-                com.itos.coui.layout.Divider()
-                Field("收件人 · 多人用逗号分隔",d.to,!sending,keyboard=KeyboardType.Email){d=d.copy(to=it)}
-                Field("抄送",d.cc,!sending,keyboard=KeyboardType.Email){d=d.copy(cc=it)}
-                Field("密送",d.bcc,!sending,keyboard=KeyboardType.Email){d=d.copy(bcc=it)}
+                RecipientEditor("密送", d.bcc, inputsEnabled, book, RecipientField.BCC, vault) {
+                    d = d.copy(bcc = it)
+                }
             }
             MailForm {
-                Field("主题",d.subject,!sending,limit=300){d=d.copy(subject=it)}
-                Field("正文 · 纯文本",d.body,!sending && !translating,multiline=true,limit=140000){d=d.copy(body=it)}
+                ComposeFieldRow("主题", d.subject, inputsEnabled, limit = 300) { d = d.copy(subject = it) }
+                ComposeFieldRow(
+                    "正文", d.body, bodyEnabled, multiline = true, limit = 140000
+                ) { d = d.copy(body = it) }
             }
             MailGroup {
-            DraftFileRows(
-                files = d.files, enabled = !sending && !translating,
-                add = {
-                    runCatching { picker.launch(arrayOf("*/*")) }
-                        .onFailure { message = "无法打开系统文件选择器" }
-                },
-                remove = { changeFiles(remove = it) }
-            )
-            if(d.body.isNotBlank())Action(if(translating)"关闭翻译" else "翻译正文",!sending){translating=!translating}
-            if(translating)TranslationPanel(vault,acc,d.body,null,17,"英语",applyDraft={ value->
-                if(value.length<=140000){d=d.copy(body=value);translating=false}else message="译文过长，未替换正文"
-            })
+                DraftFileRows(
+                    files = d.files, enabled = bodyEnabled,
+                    add = {
+                        runCatching { picker.launch(arrayOf("*/*")) }
+                            .onFailure { message = "无法打开系统文件选择器" }
+                    },
+                    remove = { changeFiles(remove = it) }
+                )
+                if (d.body.isNotBlank()) {
+                    Action(
+                        if (translating) "关闭翻译" else "翻译正文",
+                        !sending && !switching && current != null
+                    ) { translating = !translating }
+                }
+                if (translating) TranslationPanel(vault, acc, d.body, null, 17, "英语", applyDraft = { value ->
+                    if (value.length <= 140000) {
+                        d = d.copy(body = value)
+                        translating = false
+                    } else message = "译文过长，未替换正文"
+                })
             }
         }
     }
-    review?.let{ snap->
-        val summary=buildString {
+    if (askSaveDraft) {
+        SaveDraftDialog(
+            onDismiss = { askSaveDraft = false },
+            onDiscard = { askSaveDraft = false; leaveWithoutSaving() },
+            onSave = { askSaveDraft = false; saveAndLeave() }
+        )
+    }
+    review?.let { snap ->
+        val summary = buildString {
             appendLine("发件人：${acc.address}"); appendLine("收件人：${snap.to}")
-            if(snap.cc.isNotBlank())appendLine("抄送：${snap.cc}")
-            if(snap.bcc.isNotBlank())appendLine("密送：${snap.bcc}")
+            if (snap.cc.isNotBlank()) appendLine("抄送：${snap.cc}")
+            if (snap.bcc.isNotBlank()) appendLine("密送：${snap.bcc}")
             appendLine("主题：${snap.subject.ifBlank { "（无主题）" }}")
             appendLine("将发送编辑框中的全部文字，包括引用内容。")
             if (snap.files.isEmpty()) appendLine("不带附件。") else {
                 appendLine("附件 ${snap.files.size} 个 · ${byteLabel(snap.files.sumOf { it.size.toLong() })}")
-                snap.files.forEachIndexed { index, f -> appendLine("${index+1}. ${f.name}（${byteLabel(f.size.toLong())}）") }
+                snap.files.forEachIndexed { index, f ->
+                    appendLine("${index + 1}. ${f.name}（${byteLabel(f.size.toLong())}）")
+                }
             }
-            if(acc.oauth)appendLine("如需授权，允许 Gmail 发送权限后将直接发送。")
-            if(snap.uncertain)appendLine("此前的发送结果不确定，再次发送可能重复。")
+            if (acc.oauth) appendLine("如需授权，允许 Gmail 发送权限后将直接发送。")
+            if (snap.uncertain) appendLine("此前的发送结果不确定，再次发送可能重复。")
         }
-        Confirm("核对后发送",summary,"确认发送",{review=null}){send(snap)}
+        Confirm("核对后发送", summary, "确认发送", { review = null }) { send(snap) }
     }
 }

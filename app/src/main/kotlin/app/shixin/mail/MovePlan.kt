@@ -59,9 +59,10 @@ internal fun googleMoveConfirmed(target: MoveTarget, labels: Set<String>): Boole
     }
 }
 
-internal fun checkMoveOwner(account: Account, mail: Letter, slot: Int, user: String, oauth: Boolean) {
+internal fun checkMoveOwner(account: Account, mail: Letter, slot: Int, user: String, oauth: Boolean, generation: String? = null) {
     if (slot != account.slot || mail.slot != slot || mail.uid !in 1L..0xffffffffL ||
         !account.address.equals(user, true) || user.isBlank() || account.oauth != oauth ||
+        (generation != null && generation != account.generation) ||
         account.messages.none { it == mail }) throw MoveProblem("账户或邮件已变化，请返回收件箱刷新")
 }
 

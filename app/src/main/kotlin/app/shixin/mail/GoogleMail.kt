@@ -22,6 +22,14 @@ internal fun googleRequest(address:String?=null,send:Boolean=false,selectAccount
  return builder.build()
 }
 internal class NeedsConsent:Exception()
+internal class GmailNotFound:IllegalStateException()
+internal class GmailRateLimited:java.io.IOException("Gmail rate limited")
+internal data class GmailDiscovery(
+ val messageIds:List<String>,
+ val historyId:String,
+ val baseline:Boolean=false,
+ val expired:Boolean=false
+)
 internal class GoogleMail(private val bearer:String){
  companion object{
   fun authorized(ctx:Context,addr:String):GoogleMail{
@@ -29,8 +37,19 @@ internal class GoogleMail(private val bearer:String){
    if(result.hasResolution())throw NeedsConsent()
    return GoogleMail(result.accessToken?:throw NeedsConsent())
   }
+  // Background watcher: try the interactive consent client first, then the silent GMS token helper.
+  fun authorizedBackground(ctx:Context,addr:String):GoogleMail?{
+   val app=ctx.applicationContext
+   try{return authorized(app,addr)}catch(e:Exception){}
+   return runCatching{
+    val token=com.google.android.gms.auth.GoogleAuthUtil.getToken(app,android.accounts.Account(addr,"com.google"),
+      "oauth2:https://www.googleapis.com/auth/gmail.modify")
+    if(token.isBlank())null else GoogleMail(token)
+   }.getOrNull()
+  }
  }
  private fun get(path:String, maxBytes:Int = 4 * 1024 * 1024) = request(path,maxBytes,null)
+ private fun errorBody(c:HttpsURLConnection):String = runCatching { c.errorStream?.use { String(it.readCapped(64 * 1024), Charsets.UTF_8) } ?: "" }.getOrDefault("")
  private fun request(path:String,maxBytes:Int,postBody:ByteArray?):JSONObject{
   val c=URL("https://gmail.googleapis.com/gmail/v1/users/me/$path").openConnection() as HttpsURLConnection
   try{
@@ -43,8 +62,16 @@ internal class GoogleMail(private val bearer:String){
     c.outputStream.use{it.write(postBody)}
    }
    val status=c.responseCode
-   if(status==401 || status==403)throw NeedsConsent()
-   check(status==200)
+   val body=if(status==403 || status==429)errorBody(c) else ""
+   when(gmailHttpOutcome(status,body)){
+    GmailHttpOutcome.OK -> Unit
+    GmailHttpOutcome.CONSENT -> throw NeedsConsent()
+    GmailHttpOutcome.RATE_LIMITED -> throw GmailRateLimited()
+    GmailHttpOutcome.NOT_FOUND -> throw GmailNotFound()
+    GmailHttpOutcome.HISTORY_EXPIRED,
+    GmailHttpOutcome.HISTORY_PAGE_FAILED,
+    GmailHttpOutcome.OTHER -> check(status==200)
+   }
    if (c.contentLengthLong > maxBytes) throw FileLimit()
    val json=c.inputStream.use { it.readCapped(maxBytes) }
    return JSONObject(String(json, Charsets.UTF_8)).also{check(!it.has("error"))}
@@ -196,8 +223,15 @@ internal class GoogleMail(private val bearer:String){
    c.instanceFollowRedirects=false;c.useCaches=false;c.connectTimeout=12000;c.readTimeout=20000
    c.requestMethod="DELETE";c.setRequestProperty("Authorization","Bearer $bearer")
    val status=c.responseCode
-   if(status==401 || status==403)throw NeedsConsent()
-   check(status==204 || status==200)
+   val body=if(status==403 || status==429)errorBody(c) else ""
+   when(gmailHttpOutcome(status,body)){
+    GmailHttpOutcome.OK, GmailHttpOutcome.OTHER -> check(status==204 || status==200)
+    GmailHttpOutcome.CONSENT -> throw NeedsConsent()
+    GmailHttpOutcome.RATE_LIMITED -> throw GmailRateLimited()
+    GmailHttpOutcome.NOT_FOUND -> throw GmailNotFound()
+    GmailHttpOutcome.HISTORY_EXPIRED,
+    GmailHttpOutcome.HISTORY_PAGE_FAILED -> check(status==204 || status==200)
+   }
   }finally{c.disconnect()}
  }
  fun setFlags(gid:String,unread:Boolean?,star:Boolean?) {
@@ -208,9 +242,12 @@ internal class GoogleMail(private val bearer:String){
   val labels=changeLabels(gid,GoogleChange(false,add,remove))
   check(labels.containsAll(add) && remove.none{it in labels})
  }
- fun sync(cache:Cache,addr:String,limit:Int,older:Boolean,eager:Boolean,one:Long,mark:Boolean):Int{
+ fun sync(cache:Cache,addr:String,limit:Int,older:Boolean,eager:Boolean,one:Long,mark:Boolean,expected:AccountIdentity?=null):Int{
+  val meta=cache.info()
+  val ident=accountIdentity(meta) ?: throw AccountChanged()
+  if(!ident.user.equals(addr,true) || !ident.oauth || meta.has("key")) throw AccountChanged()
+  if(expected!=null && ident!=expected) throw AccountChanged()
   if(!address().equals(addr,true))throw NeedsConsent()
-  val meta=cache.info();require(meta.optString("user",addr)==addr && !meta.has("key"))
   val ids=meta.optJSONObject("ids")?:JSONObject();val old=cache.list().associateBy{it.uid}
   if(one>0){
    // A cache reset may have dropped the row or uid mapping; without envelope metadata
@@ -218,7 +255,7 @@ internal class GoogleMail(private val bearer:String){
    val x=old[one]?:return 1;val gid=ids.optString(one.toString()).takeIf{it.isNotBlank()}?:return 1
    val s=read(gid)?:return 1
    if(mark)setFlags(gid,unread=false,star=null)
-   cache.save(x.copy(body=s.plain,html=s.html,unread=x.unread&&!mark))
+   cache.saveFor(ident,x.copy(body=s.plain,html=s.html,unread=x.unread&&!mark))
    return 0
   }
   val next=if(older)"&pageToken="+Uri.encode(meta.getString("next")) else ""
@@ -236,10 +273,11 @@ internal class GoogleMail(private val bearer:String){
    val text=prior?.cached()?:if(eager)read(gid).also{if(it==null)skipped++} else null
    Letter(uid,h["from"]?:"未知发件人",h["subject"]?:"无主题",msg.optLong("internalDate"),"UNREAD" in flags,"STARRED" in flags,text?.plain,html=text?.html,replyTo=h["reply-to"].orEmpty(),messageId=h["message-id"].orEmpty())
   }
-  if(!older)meta.put("last",System.currentTimeMillis())
-  if(older||!meta.has("next")||!meta.optBoolean("paged"))meta.put("next",page.optString("nextPageToken")).put("more",page.has("nextPageToken"))
-  if(older)meta.put("paged",true)
-  cache.commit(meta.put("user",addr).put("oauth",true).put("seq",counter).put("ids",ids),rows,false);return skipped
+  val synced=JSONObject().put("seq",counter).put("ids",ids)
+  if(!older)synced.put("last",System.currentTimeMillis())
+  if(older||!meta.has("next")||!meta.optBoolean("paged"))synced.put("next",page.optString("nextPageToken")).put("more",page.has("nextPageToken"))
+  if(older)synced.put("paged",true)
+  cache.commit(ident,synced,rows,false);return skipped
  }
  private fun inlinePart(p:JSONObject,cid:String,gid:String,depth:Int=0):String?{
   if(depth>8||cid.isBlank())return null
@@ -251,5 +289,79 @@ internal class GoogleMail(private val bearer:String){
   val b=p.getJSONObject("body");val size=b.optLong("size",-1);if(size !in 1L..380000L)return null
   val data=if(b.has("attachmentId"))get("messages/${Uri.encode(gid)}/attachments/${Uri.encode(b.getString("attachmentId"))}",540000) else b
   return raster(decodeGoogleFile(data,size,380000))
+ }
+ fun discoverNew(prevHistoryId:String?):GmailDiscovery{
+  val current=get("profile?fields=historyId").optString("historyId")
+  if(prevHistoryId.isNullOrBlank())return GmailDiscovery(emptyList(),current,baseline=true)
+  val ids=LinkedHashSet<String>()
+  var pageToken:String?=null
+  var lastEntryId:String?=null
+  var responseHistoryId:String?=null
+  var pages=0
+  while(true){
+   val tokenPart=pageToken?.let{"&pageToken=${Uri.encode(it)}"}.orEmpty()
+   val history=historyRequest("history?startHistoryId=${Uri.encode(prevHistoryId)}&historyTypes=messageAdded&labelId=INBOX&maxResults=100$tokenPart", historyFirstPage = pageToken == null)
+    ?:return GmailDiscovery(emptyList(),current,expired=true)
+   pages++
+   history.optString("historyId").takeIf{it.isNotBlank()}?.let{responseHistoryId=it}
+   val entries=history.optJSONArray("history")
+   if(entries!=null)for(i in 0 until entries.length()){
+    val entry=entries.optJSONObject(i)?:continue
+    val rawId=entry.optString("id")
+    val num=rawId.toLongOrNull()?:continue
+    val best=lastEntryId?.toLongOrNull()
+    if(best==null||num>best)lastEntryId=rawId
+   }
+   for(id in gmailNewMessageIds(history))ids.add(id)
+   val next=history.optString("nextPageToken").takeIf{it.isNotBlank()}
+   if(next==null){
+    val advance=responseHistoryId?:lastEntryId?:current
+    return GmailDiscovery(ids.toList(),advance)
+   }
+   if(pages>=10){
+    // Do not swallow the unprocessed range: advance only to the last processed history entry.
+    val advance=lastEntryId?:prevHistoryId
+    return GmailDiscovery(ids.toList(),advance)
+   }
+   pageToken=next
+  }
+ }
+ fun alertMessage(gmailId:String):AlertMail?{
+  val path="${messagePath(gmailId)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&fields=id,labelIds,internalDate,snippet,payload(headers)"
+  return gmailAlertMail(get(path,256*1024))
+ }
+ fun recentInboxAlerts(sinceMillis:Long,max:Int=20):List<AlertMail>{
+  if(sinceMillis<=0L||max<=0)return emptyList()
+  val page=get("messages?labelIds=INBOX&maxResults=${minOf(max,50)}",256*1024)
+  val refs=page.optJSONArray("messages")?:return emptyList()
+  val out=ArrayList<AlertMail>()
+  for(i in 0 until refs.length()){
+   if(out.size>=max)break
+   val gid=refs.getJSONObject(i).optString("id")
+   if(gid.isBlank())continue
+   val mail=(try{ alertMessage(gid) }catch(e:GmailNotFound){ continue }) ?: continue
+   if(mail.time>sinceMillis)out.add(mail)
+  }
+  return out
+ }
+ private fun historyRequest(path:String, historyFirstPage:Boolean):JSONObject?{
+  val c=URL("https://gmail.googleapis.com/gmail/v1/users/me/$path").openConnection() as HttpsURLConnection
+  try{
+   c.instanceFollowRedirects=false;c.useCaches=false;c.connectTimeout=12000;c.readTimeout=20000
+   c.setRequestProperty("Authorization","Bearer $bearer")
+   val status=c.responseCode
+   val body=if(status==403 || status==429)errorBody(c) else ""
+   when(gmailHttpOutcome(status,body,isHistory=true,historyFirstPage=historyFirstPage)){
+    GmailHttpOutcome.OK -> Unit
+    GmailHttpOutcome.HISTORY_EXPIRED -> return null
+    GmailHttpOutcome.HISTORY_PAGE_FAILED -> throw java.io.IOException("Gmail history page failed")
+    GmailHttpOutcome.RATE_LIMITED -> throw GmailRateLimited()
+    GmailHttpOutcome.CONSENT -> throw NeedsConsent()
+    GmailHttpOutcome.NOT_FOUND -> throw GmailNotFound()
+    GmailHttpOutcome.OTHER -> check(status==200)
+   }
+   val json=c.inputStream.use{it.readCapped(4*1024*1024)}
+   return JSONObject(String(json,Charsets.UTF_8)).also{check(!it.has("error"))}
+  }finally{c.disconnect()}
  }
 }

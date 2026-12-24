@@ -126,18 +126,32 @@ internal val detailChevron = outline("details", "M5 9L12 16L19 9", stroke = 2.4f
     }
 }
 
-@Composable internal fun ReaderAddresses(from: String, account: String) {
-    val sender = remember(from) {
-        runCatching { javax.mail.internet.InternetAddress.parse(from, true).single().address }
-            .getOrNull()?.takeIf { it.contains('@') } ?: from
-    }
+@Composable internal fun ReaderAddresses(
+    from: String,
+    account: String,
+    senderContact: MailContact? = null,
+    accountContact: MailContact? = null,
+    onContact: ((MailContact) -> Unit)? = null
+) {
+    // Keep the original From header here; aliases belong to the mail list and reader title.
+    val sender = remember(from) { oneLine(from).ifBlank { "未知发件人" } }
+    val rows = listOf(
+        Triple("发件人", sender, senderContact),
+        Triple("收件账户", account, accountContact)
+    )
     Column(Modifier.fillMaxWidth().background(colors.card, androidx.compose.foundation.shape.RoundedCornerShape(16.dp))
         .padding(horizontal = 14.dp, vertical = 10.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        for ((label, value) in listOf("发件人" to sender, "收件账户" to account)) {
-            Row(Modifier.fillMaxWidth()) {
+        for ((label, value, contact) in rows) {
+            val open = contact != null && onContact != null
+            Row(
+                Modifier.fillMaxWidth().then(
+                    if (open) Modifier.clickable(role = Role.Button) { onContact?.invoke(contact!!) } else Modifier
+                ),
+                verticalAlignment = Alignment.Top
+            ) {
                 T(label, 13, c = colors.onSurfaceVariant, m = Modifier.widthIn(min = 72.dp), lines = 2)
                 androidx.compose.foundation.text.selection.SelectionContainer(Modifier.weight(1f)) {
-                    T(value, 13, lines = Int.MAX_VALUE)
+                    T(value, 13, c = if (open) colors.accentOnSurface else colors.onSurface, lines = Int.MAX_VALUE)
                 }
             }
         }
@@ -188,16 +202,22 @@ private val popupIcon = outline("options", "M3 10L7.5 5.5L12 10 M3 14L7.5 18.5L1
     }
 }
 
+// Dialogs and other standalone surfaces have no COUI top bar backdrop source, so
+// they reuse the original Box branch instead of TopAppBarButton on API 34+.
+@Composable internal fun StandaloneRoundBack(back: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Box(Modifier.size(48.dp).couiButtonFeedback(CouiTheme.isDark, source, true)
+        .clickable(source, null, role = Role.Button, onClick = back), contentAlignment = Alignment.Center) {
+        Icon(Modifier.size(24.dp), imageVector = backIcon, contentDescription = "返回")
+    }
+}
+
 @Composable internal fun RoundBack(back: () -> Unit) {
     if (android.os.Build.VERSION.SDK_INT >= 34) {
         TopAppBarButton(onClick = back) {
             Icon(Modifier.size(24.dp), imageVector = backIcon, contentDescription = "返回")
         }
     } else {
-        val source = remember { MutableInteractionSource() }
-        Box(Modifier.size(48.dp).couiButtonFeedback(CouiTheme.isDark, source, true)
-            .clickable(source, null, role = Role.Button, onClick = back), contentAlignment = Alignment.Center) {
-            Icon(Modifier.size(24.dp), imageVector = backIcon, contentDescription = "返回")
-        }
+        StandaloneRoundBack(back)
     }
 }

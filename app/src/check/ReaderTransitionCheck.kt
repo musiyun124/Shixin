@@ -99,6 +99,12 @@ fun main() {
     check(readerHeightWaitExpired(1400, 1400))
     check(readerHeightWaitExpired(1500, 1400))
 
+    // Cached handling never shows "正在排版…"; fresh renders still show it after the delay.
+    check(!readerPendingHintActive(true, true))
+    check(!readerPendingHintActive(false, true))
+    check(readerPendingHintActive(true, false))
+    check(!readerPendingHintActive(false, false))
+
     // Delayed loading hint: hidden during the first 300ms so fast/cached loads never flash it.
     check(!readerLoadingVisible(-1))
     check(!readerLoadingVisible(0))
@@ -129,5 +135,21 @@ fun main() {
     check(needsMailLayout(blankBody.html))
     val renderedBlank = runBlocking { pictures(blankBody.html!!, false) }
     check(!hasRenderableMailHtml(renderedBlank.content))
+    // Reader base style: transparent html/body (no white sheet over the page background),
+    // fixed base ink/link before dark inversion, and the configured font size.
+    val lightStyle = readerMobileStyle(17, false)
+    val darkStyle = readerMobileStyle(17, true)
+    check(lightStyle.contains("html{font-size:17px"))
+    check(lightStyle.contains("background:transparent!important"))
+    check(!lightStyle.contains("background:white"))
+    check(lightStyle.contains("color:#202124") && lightStyle.contains("a{color:#0868cb}"))
+    check(!lightStyle.contains("filter:invert(1)"))
+    // Dark mode inverts the sender-styled body so white panels become dark and dark inline
+    // text becomes readable; images/media are counter-inverted to keep their original colors.
+    check(darkStyle.contains("background:transparent!important"))
+    check(darkStyle.contains("color:#202124") && darkStyle.contains("a{color:#0868cb}"))
+    check(darkStyle.contains("body{filter:$READER_DARK_FILTER}"))
+    check(darkStyle.contains("img,picture,video,canvas,svg{filter:$READER_DARK_FILTER}"))
+    check(READER_DARK_FILTER == "invert(1) hue-rotate(180deg)")
     println("Reader transition: incremental partial commits, terminal fallback, short-page height fallback and stale-result guards OK")
 }

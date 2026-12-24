@@ -2,6 +2,8 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 d=app/src/main/kotlin/app/shixin/mail
+bash app/src/check/ContactDialogCheck.sh
+bash app/src/check/ContactPolishCheck.sh
 libs=.tools/gradle-9.6.0/lib
 root="$HOME/.gradle/caches/modules-2/files-2.1"
 cp=$(find "$libs" -name 'kotlin-stdlib-[0-9]*.jar' | head -1):$(find "$root/com.sun.mail" "$root/org.jsoup/jsoup" -name '*.jar' | paste -sd :)
@@ -26,25 +28,32 @@ cp="$cp:$libs/gson-2.13.1.jar:$(find "$root/org.jetbrains.kotlinx/kotlinx-corout
 sed '/^internal fun respond(/,$d' "$d/Delivery.kt" > "$tmp/LocalDraft.kt"
 rustc --crate-type lib -C panic=abort -O --emit=obj core/src/lib.rs -o "$tmp/core.o"
 ld.lld -shared -z defs -z max-page-size=16384 -soname libshixin.so "$tmp/core.o" -o "$tmp/libshixin.so"
-sources=("$d/MailContacts.kt" app/src/check/ContactsCheck.kt "$d/MailTabs.kt" app/src/check/MailTabsCheck.kt "$d/InboxSelection.kt" app/src/check/SelectionCheck.kt "$d/MovePlan.kt" app/src/check/MoveCheck.kt "$d/MailLayout.kt" "$d/MailImages.kt" "$d/MailBody.kt" "$d/Pictures.kt" app/src/check/MailLayoutCheck.kt
+sources=("$d/MailSync.kt" "$d/MailServiceGeneration.kt" "$d/MailJobWorkers.kt" "$d/MailDataBus.kt" "$d/MailReloadGate.kt" app/src/check/MailSyncCheck.kt app/src/check/MailReloadGateCheck.kt "$d/MailMeta.kt" app/src/check/MailMetaCheck.kt "$d/MailContacts.kt" "$d/ContactHomeRules.kt" app/src/check/ContactHomeCheck.kt "$d/NotificationRules.kt" app/src/check/NotificationCheck.kt "$d/ContactEditRules.kt" app/src/check/ContactsCheck.kt "$d/MailTabs.kt" app/src/check/MailTabsCheck.kt "$d/InboxSelection.kt" app/src/check/SelectionCheck.kt "$d/MovePlan.kt" app/src/check/MoveCheck.kt "$d/MailLayout.kt" "$d/MailImages.kt" "$d/MailBody.kt" "$d/Pictures.kt" app/src/check/MailLayoutCheck.kt
          "$d/RenderCache.kt" app/src/check/RenderCacheCheck.kt
-         "$d/InboxText.kt" "$d/InboxRows.kt" app/src/check/InboxRowsCheck.kt
+         "$d/InboxText.kt" "$d/InboxRows.kt" app/src/check/InboxRowsCheck.kt "$d/MailAlerts.kt" "$d/PermissionState.kt" "$d/GmailErrors.kt" app/src/check/MailAlertsCheck.kt
          "$d/VerifyCode.kt" app/src/check/VerifyCodeCheck.kt
-         "$d/MailConfig.kt" "$d/AccountFlow.kt" app/src/check/AccountFlowCheck.kt "$d/Outbox.kt" "$d/AttachmentData.kt" "$d/GoogleFileData.kt"
+         "$d/MailConfig.kt" "$d/AccountFlow.kt" app/src/check/AccountFlowCheck.kt "$d/AccountSettingsOptimism.kt" app/src/check/AccountSettingsOptimismCheck.kt "$d/Outbox.kt" "$d/AttachmentData.kt" "$d/GoogleFileData.kt"
          "$tmp/Models.kt" "$tmp/DraftParts.kt" "$tmp/LocalDraft.kt"
          app/src/check/{TestVault,JsonAdapter,FileFlowCheck,OutboxCheck,AttachmentCheck}.kt)
 if [[ -e app/src/check/TranslationCheck.kt ]]; then sources+=("$d/TextPlan.kt" app/src/check/TranslationCheck.kt); fi
-sources+=("$d/GoogleTextPlan.kt" "$d/GoogleTranslate.kt" "$d/GoogleCacheKey.kt" "$d/GoogleHtmlTranslation.kt" "$d/GoogleIncremental.kt" "$d/GoogleReaderGate.kt" "$d/GoogleStatusBar.kt" "$d/ReaderTransition.kt" app/src/check/GoogleTextPlanCheck.kt app/src/check/GoogleTranslateCheck.kt app/src/check/GoogleCacheKeyCheck.kt app/src/check/GoogleHtmlTranslationCheck.kt app/src/check/GoogleIncrementalCheck.kt app/src/check/GoogleReaderGateCheck.kt app/src/check/GoogleStatusBarCheck.kt app/src/check/ReaderTransitionCheck.kt)
+sources+=("$d/GoogleTextPlan.kt" "$d/GoogleTranslate.kt" "$d/GoogleCacheKey.kt" "$d/GoogleHtmlTranslation.kt" "$d/GoogleIncremental.kt" "$d/GoogleReaderGate.kt" "$d/GoogleStatusBar.kt" "$d/ReaderTransition.kt" "$d/ReaderStyle.kt" app/src/check/GoogleTextPlanCheck.kt app/src/check/GoogleTranslateCheck.kt app/src/check/GoogleCacheKeyCheck.kt app/src/check/GoogleHtmlTranslationCheck.kt app/src/check/GoogleIncrementalCheck.kt app/src/check/GoogleReaderGateCheck.kt app/src/check/GoogleStatusBarCheck.kt app/src/check/ReaderTransitionCheck.kt)
 sources+=("$d/AiStream.kt" "$d/AiIncremental.kt" app/src/check/AiStreamCheck.kt app/src/check/AiIncrementalCheck.kt)
 java -Xmx420m -cp "$libs/*" org.jetbrains.kotlin.cli.jvm.K2JVMCompiler -no-stdlib -no-reflect -classpath "$cp" -d "$tmp/test.jar" "${sources[@]}"
 java -cp "$tmp/test.jar:$cp" app.shixin.mail.ContactsCheckKt
+java -cp "$tmp/test.jar:$cp" app.shixin.mail.ContactHomeCheckKt
+java -cp "$tmp/test.jar:$cp" app.shixin.mail.NotificationCheckKt
+java -cp "$tmp/test.jar:$cp" app.shixin.mail.MailSyncCheckKt
+java -cp "$tmp/test.jar:$cp" app.shixin.mail.MailReloadGateCheckKt
+java -cp "$tmp/test.jar:$cp" app.shixin.mail.MailMetaCheckKt
 java -cp "$tmp/test.jar:$cp" app.shixin.mail.MailTabsCheckKt
 java -cp "$tmp/test.jar:$cp" app.shixin.mail.SelectionCheckKt
 java -cp "$tmp/test.jar:$cp" app.shixin.mail.MoveCheckKt
 java -cp "$tmp/test.jar:$cp" app.shixin.mail.MailLayoutCheckKt
 java -cp "$tmp/test.jar:$cp" app.shixin.mail.InboxRowsCheckKt
+java -cp "$tmp/test.jar:$cp" app.shixin.mail.MailAlertsCheckKt
 java -cp "$tmp/test.jar:$cp" app.shixin.mail.VerifyCodeCheckKt
 java -cp "$tmp/test.jar:$cp" app.shixin.mail.AccountFlowCheckKt
+java -cp "$tmp/test.jar:$cp" app.shixin.mail.AccountSettingsOptimismCheckKt
 java -cp "$tmp/test.jar:$cp" app.shixin.mail.OutboxCheckKt
 java -Djava.library.path="$tmp" -cp "$tmp/test.jar:$cp" app.shixin.mail.AttachmentCheckKt
 java -Djava.library.path="$tmp" -cp "$tmp/test.jar:$cp" app.shixin.mail.FileFlowCheckKt

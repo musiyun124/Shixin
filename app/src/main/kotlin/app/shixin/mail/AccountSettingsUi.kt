@@ -38,6 +38,12 @@ import com.itos.coui.theme.CouiTheme
     }){ Text(text=title,kind=CouiTextKind.ItemTitle) }
 }
 
+@Composable private fun StatusTextRow(title:String,value:String){
+    Item(summary={
+        if(value.isNotBlank()) Text(text=value,kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant,maxLines=3)
+    }){ Text(text=title,kind=CouiTextKind.ItemTitle) }
+}
+
 @Composable private fun EditTextDialog(visible:Boolean,title:String,limit:Int,initial:String,enabled:Boolean,
                                        onDismiss:()->Unit,onSave:(String)->Unit){
     var text by remember(visible,initial){ mutableStateOf(initial) }
@@ -88,7 +94,8 @@ import com.itos.coui.theme.CouiTheme
 
 @Composable internal fun AccountSettingsPage(
     acc:Account, busy:Boolean, note:String,
-    onUpdate:(AccountSettings)->Unit, onOpenManual:()->Unit, onDelete:()->Unit
+    onUpdate:(SettingsPatch)->Unit, onOpenManual:()->Unit, onDelete:()->Unit,
+    syncStatus:MailSyncStatus? = null
 ){
     val cfg=acc.settings
     var editName by remember{mutableStateOf(false)}
@@ -101,10 +108,34 @@ import com.itos.coui.theme.CouiTheme
             Divider()
             SettingTextRow("发件昵称",cfg.senderNick.ifBlank{"未设置"},!busy){ editNick=true }
             Divider()
-            Setting("发件密送自己",cfg.bccSelf,"发送邮件时自动密送一份到本邮箱"){ if(!busy) onUpdate(cfg.copy(bccSelf=it)) }
+            Setting("发件密送自己",cfg.bccSelf,"发送邮件时自动密送一份到本邮箱"){ if(!busy) onUpdate(SettingsPatch.BccSelf(it)) }
         }
         Group(title="数据使用"){
-            Setting("自动缓存邮件正文",cfg.autoCache,"开启后收信时自动下载正文，关闭后点开再下载"){ if(!busy) onUpdate(cfg.copy(autoCache=it)) }
+            AnchorMenuRow("同步频率",SyncMode.entries.map{it.label},SyncMode.of(cfg.syncMode).ordinal,!busy){ idx->
+                if(!busy) onUpdate(SettingsPatch.SyncModeValue(SyncMode.entries[idx].key))
+            }
+            Divider()
+            Setting("自动缓存邮件正文",cfg.autoCache,"开启后收信时自动下载正文，关闭后点开再下载"){ if(!busy) onUpdate(SettingsPatch.AutoCache(it)) }
+        }
+        Group(title="通知"){
+            Setting("新邮件通知",cfg.notifyNewMail,"后台收信发现新邮件时提醒；关闭不影响邮件同步"){ if(!busy) onUpdate(SettingsPatch.NotifyNewMail(it)) }
+        }
+        val status=syncStatus ?: MailSyncStatus()
+        val watchFresh=watchingFresh(status,System.currentTimeMillis())
+        val baseSummary=syncStatusSummary(cfg.syncMode,status.syncing,watchFresh)
+        val statusSummary=if(status.cachePending) "$baseSummary · 缓存待重试" else baseSummary
+        Group(title="同步状态"){
+            StatusTextRow("当前状态",statusSummary)
+            Divider()
+            StatusTextRow("最近成功",if(status.lastSuccessAt>0) stamp(status.lastSuccessAt) else "尚未同步")
+            if(status.lastFailureReason.isNotBlank() && status.lastFailureAt>0){
+                Divider()
+                StatusTextRow("最近失败","${stamp(status.lastFailureAt)} · ${status.lastFailureReason}")
+            }
+            if(status.pendingCount>0){
+                Divider()
+                StatusTextRow("待处理通知","${status.pendingCount} 封")
+            }
         }
         Group(title="手动配置"){
             Item(enabled=!busy,onClick={ if(!busy)onOpenManual() },summary={
@@ -116,10 +147,10 @@ import com.itos.coui.theme.CouiTheme
         }
     }
     EditTextDialog(editName,"账号名称",50,cfg.accountName,!busy,{editName=false}){ value->
-        editName=false;onUpdate(cfg.copy(accountName=value))
+        editName=false;onUpdate(SettingsPatch.AccountName(value))
     }
     EditTextDialog(editNick,"发件昵称",50,cfg.senderNick,!busy,{editNick=false}){ value->
-        editNick=false;onUpdate(cfg.copy(senderNick=value))
+        editNick=false;onUpdate(SettingsPatch.SenderNick(value))
     }
     if(confirmDelete)Confirm("删除账号？","${acc.address}\n仅清除此账户在本机的邮件、登录信息、草稿和译文。服务器上的邮件不受影响。",
         "删除账号",{confirmDelete=false}){ confirmDelete=false;onDelete() }

@@ -14,14 +14,19 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusDirection
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpOffset
@@ -178,6 +183,37 @@ private enum class MailboxAction { Update, Remove }
     }
 }
 
+// The group title already says "输入邮箱地址"; keep the input borderless and compact.
+@Composable private fun AccountEmailInput(
+    value: String, enabled: Boolean, change: (String) -> Unit
+) {
+    val focusManager = LocalFocusManager.current
+    val textColor = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = .6f)
+    BasicTextField(
+        value = value,
+        onValueChange = { next ->
+            if (next.length <= 254 || next.length < value.length) change(next)
+        },
+        enabled = enabled,
+        singleLine = true,
+        textStyle = TextStyle(fontSize = 17.sp, color = textColor),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Email,
+            imeAction = ImeAction.Next,
+            autoCorrectEnabled = false
+        ),
+        keyboardActions = KeyboardActions(onNext = { focusManager.moveFocus(FocusDirection.Down) }),
+        cursorBrush = SolidColor(colors.accentOnSurface),
+        modifier = Modifier.fillMaxWidth().semantics { contentDescription = "输入邮箱地址" },
+        decorationBox = { innerTextField ->
+            Box(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).padding(horizontal = 16.dp),
+                contentAlignment = Alignment.CenterStart
+            ) { innerTextField() }
+        }
+    )
+}
+
 @Composable internal fun AccountSetup(
     target: AccountFormTarget, busy: Boolean, status: String,
     google: () -> Unit, submit: (String, String, AccountSettings) -> Unit
@@ -226,7 +262,7 @@ private enum class MailboxAction { Update, Remove }
     }
     MailForm(title = if (target.isNew) "输入邮箱地址" else null) {
         if (target.isNew) {
-            Field("邮箱地址", address, !busy, keyboard = KeyboardType.Email) { address = it; code = "" }
+            AccountEmailInput(address, !busy) { address = it; code = "" }
             if (suggestions.isNotEmpty()) {
                 MailForm {
                     suggestions.take(48).forEachIndexed { index, suffix ->

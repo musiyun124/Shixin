@@ -4,7 +4,7 @@ import javax.mail.Flags
 
 internal fun setServerFlags(ctx: android.content.Context, cache: Cache, account: Account, mail: Letter, unread: Boolean, star: Boolean) {
     val meta = cache.info()
-    checkMoveOwner(account, mail, cache.slot, meta.optString("user"), meta.optBoolean("oauth"))
+    checkMoveOwner(account, mail, cache.slot, meta.optString("user"), meta.optBoolean("oauth"), meta.optString("gen"))
     check(cache.matches(mail))
     val readChange = unread.takeIf { it != mail.unread }
     val starChange = star.takeIf { it != mail.star }

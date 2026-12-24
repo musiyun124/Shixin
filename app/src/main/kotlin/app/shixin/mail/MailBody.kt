@@ -53,7 +53,10 @@ internal fun parseBody(raw:String,isHtml:Boolean,inline:(String)->String?={null}
  val headStyles=doc.select("head style").toList()
  for(sheet in headStyles.asReversed())doc.body().prependChild(sheet)
  retainPictures(doc,inline)
- val plain=doc.body().clone().also{b->b.select("img[alt]").forEach{it.before(org.jsoup.nodes.TextNode(it.attr("alt").take(150)))}}
+ val plain=doc.body().clone().also{b->b.select("img[alt]").forEach{alt->
+   val text=alt.attr("alt").take(150)
+   if(!isImageAltBoilerplate(text))alt.before(org.jsoup.nodes.TextNode(text))
+ }}
    .wholeText().trim()
  var html=doc.body().html()
  if(html.toByteArray().size>780000){

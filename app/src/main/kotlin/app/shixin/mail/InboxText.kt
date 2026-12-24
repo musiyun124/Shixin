@@ -27,11 +27,65 @@ internal fun senderLabel(raw: String): String {
     return if (local.length > 14) local.take(9) + "…" + local.takeLast(3) else local
 }
 
-internal fun inboxSnippet(body: String, subject: String): String {
-    val line = oneLine(body.take(600))
+// Image alt text such as "Cloudflare logo" is decoration, not readable content.
+internal fun isImageAltBoilerplate(alt: String): Boolean {
+    val text = oneLine(alt)
+    if (text.isEmpty()) return true
+    val lower = text.lowercase()
+    if (text.length <= 60 && lower.endsWith(" logo") && text.count { it.isWhitespace() } <= 3) return true
+    if (text.length <= 60 && lower == "logo") return true
+    return false
+}
+
+private fun isBoilerplateLine(line: String): Boolean {
+    val text = oneLine(line)
+    if (text.isEmpty()) return true
+    if (text.length > 80) return false
+    if (isImageAltBoilerplate(text)) return true
+    val lower = text.lowercase()
+    return lower.startsWith("view this email in your browser") ||
+        lower.startsWith("view in browser") ||
+        lower.startsWith("view online") ||
+        lower.startsWith("email not displaying correctly") ||
+        lower.startsWith("having trouble viewing this email") ||
+        lower.startsWith("if you can't see this email") ||
+        lower.startsWith("if you cannot see this email") ||
+        lower.startsWith("if you can't view this email") ||
+        lower.startsWith("if you cannot view this email")
+}
+
+// Some senders' plain text starts with logo alt text; keep the real paragraph.
+private val leadingLogo = Regex("(?i)^(?:[\\p{L}\\p{N}.&'’-]+\\s+){0,2}logo\\s*")
+
+private fun previewText(body: String, subject: String): String {
+    val kept = body.replace("\r\n", "\n").replace('\r', '\n').take(6000).split('\n')
+        .map { it.trim() }.filterNot { isBoilerplateLine(it) }
+    var line = oneLine(kept.joinToString(" ")).take(600)
+    val stripped = leadingLogo.replace(line, "").trimStart(' ', ':', '：', '-', '｜', '|')
+    if (stripped.isNotEmpty()) line = stripped
     if (line == subject) return ""
-    if (subject.isNotBlank() && line.startsWith(subject) && line.getOrNull(subject.length) in listOf(' ', '：', ':', '｜', '|')) {
+    if (subject.isNotBlank() && line.startsWith(subject) &&
+        line.getOrNull(subject.length) in listOf(' ', '：', ':', '｜', '|')) {
         return line.drop(subject.length).trimStart(' ', ':', '：', '｜', '|')
     }
     return line
+}
+
+private fun htmlPreview(html: String?): String {
+    if (html.isNullOrBlank()) return ""
+    val body = html.substringAfter("-->", html).take(20000)
+    return runCatching {
+        val doc = org.jsoup.Jsoup.parse(body)
+        doc.select("script,style,noscript,template,svg,head").remove()
+        oneLine(doc.body().text())
+    }.getOrDefault("")
+}
+
+internal fun inboxSnippet(body: String, subject: String, html: String? = null): String {
+    var line = previewText(body, subject)
+    if (line.isEmpty()) {
+        val fromHtml = htmlPreview(html).take(600)
+        if (fromHtml.isNotEmpty()) line = previewText(fromHtml, subject)
+    }
+    return line.take(600)
 }

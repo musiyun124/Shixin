@@ -62,6 +62,7 @@ internal val Account.updateLabel: String get() = when {
 internal class AccountFormTarget(edit: Account? = null) {
     val slot = edit?.slot
     val fixedAddress = edit?.address
+    val generation = edit?.generation
     val title = edit?.updateLabel ?: "添加邮箱"
     val isNew get() = slot == null
 
@@ -69,7 +70,7 @@ internal class AccountFormTarget(edit: Account? = null) {
 
     fun resolve(accounts: List<Account>, entered: String): Account? {
         if (!isNew) return accounts.singleOrNull {
-            it.slot == slot && it.address == fixedAddress && !it.oauth
+            it.slot == slot && it.address == fixedAddress && !it.oauth && it.generation == generation
         }
         val address = entered.trim()
         if (address.isEmpty() || accounts.any { it.address.equals(address, true) }) return null
@@ -79,5 +80,15 @@ internal class AccountFormTarget(edit: Account? = null) {
 }
 
 internal fun List<Account>.matchingAccount(target: Account): Account? = singleOrNull {
-    it.slot == target.slot && it.address == target.address && it.oauth == target.oauth
+    it.slot == target.slot && it.address == target.address && it.oauth == target.oauth &&
+        it.generation == target.generation
 }
+
+// Compose keeps a stable sender identity while using the latest matching account
+// revision for settings, display name and server configuration.
+internal fun List<Account>.composeAccount(sender: Account): Account? = matchingAccount(sender)
+
+// Only the user-defined account name is shown when present; the address is the
+// fallback so unnamed accounts remain identifiable.
+internal fun composeSenderName(account: Account): String =
+    account.settings.accountName.trim().ifBlank { account.address }

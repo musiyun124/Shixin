@@ -10,7 +10,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.itos.coui.layout.Item
@@ -27,22 +26,26 @@ internal fun Exception.folderHint() = when(this) {
 internal class FolderFeed {
     var pages by mutableStateOf<Map<Int,FolderPage>>(emptyMap())
         private set
-    var loading by mutableStateOf(false)
-        private set
+    private var loadState by mutableStateOf(FolderLoadState())
+    val loading get() = loadState.loading
+    val older get() = loadState.older
+    val olderLoading get() = loadState.olderLoading
     var warning by mutableStateOf("")
         private set
+    var olderResult by mutableStateOf<OlderLoadResult?>(null)
+        private set
     var current by mutableStateOf<FolderMessage?>(null)
-    var request by mutableIntStateOf(0)
-        private set
-    var older by mutableStateOf(false)
-        private set
+    val request get() = loadState.request
     var cacheLoaded by mutableStateOf(false)
         private set
+    var initialized by mutableStateOf(false)
+        private set
     val more get() = pages.values.any { it.next != null }
+    fun clearOlderResult(result: OlderLoadResult) {
+        if (olderResult == result) olderResult = null
+    }
     fun reload(append:Boolean=false) {
-        if(loading)return
-        older=append
-        request++
+        loadState = loadState.acceptReload(append) ?: return
     }
     fun loadCache(vault:LocalVault, accounts:List<Account>, tab:MailTab, limit:Int) {
         if(cacheLoaded)return
@@ -68,18 +71,22 @@ internal class FolderFeed {
             page.copy(items=next)
         }
     }
-    suspend fun fetch(ctx:Context, stores:Accounts, accounts:List<Account>, tab:MailTab, limit:Int, vault:LocalVault) {
-        if(accounts.isEmpty())return
-        loading=true
+    suspend fun fetch(ctx:Context, stores:Accounts, accounts:List<Account>, tab:MailTab, limit:Int, vault:LocalVault, expectedRequest:Int) {
+        if(expectedRequest!=loadState.request)return
+        val append=older
+        if(!append) initialized=false
+        if(accounts.isEmpty()){ loadState=loadState.finish(expectedRequest); return }
+        if(!loading) loadState=loadState.copy(loading=true)
         warning=""
         val errors=mutableListOf<String>()
+        var cancelled=false
         try {
-            val targets=accounts.filter { !older || pages[it.slot]?.next!=null }
+            val targets=accounts.filter { !append || pages[it.slot]?.next!=null }
             coroutineScope {
                 for(batch in targets.chunked(3)) batch.map { account -> launch {
                     val slot=account.slot
                     val previous=pages[slot]
-                    val cursor=if(older) previous?.next else null
+                    val cursor=if(append) previous?.next else null
                     try {
                         val page=withContext(Dispatchers.IO) {
                             loadFolderPage(ctx, stores.db(slot), account, tab, limit, cursor)
@@ -87,14 +94,26 @@ internal class FolderFeed {
                         val result=if(cursor!=null && previous!=null)previous.appendPage(page) else page
                         pages=pages+(slot to result)
                         withContext(Dispatchers.IO){saveFolderCache(vault,account,tab,limit,result)}
-                    } catch(e:CancellationException){throw e}
+                    } catch(e:CancellationException){cancelled=true;throw e}
                     catch(e:Exception){
                         errors.add("${account.address} · ${e.folderHint()}")
                         warning=errors.joinToString("\n")
                     }
                 } }.joinAll()
             }
-        } finally { loading=false }
+        } catch(e:CancellationException) {
+            cancelled=true
+            throw e
+        } finally {
+            val moreAfter=pages.values.any { it.next!=null }
+            if(expectedRequest==loadState.request) {
+                if(!append && !cancelled && errors.isEmpty()) initialized=true
+                if(append) olderResult=OlderLoadResult(expectedRequest, remoteOlderOutcome(
+                    failed=errors.isNotEmpty(), cancelled=cancelled, more=moreAfter, complete=initialized
+                ))
+            }
+            loadState=loadState.finish(expectedRequest)
+        }
     }
 }
 
@@ -102,7 +121,8 @@ internal class FolderFeed {
     val context=LocalContext.current.applicationContext
     val feed=remember(tab,accounts,limit){FolderFeed()}
     if(enabled && tab.remote) LaunchedEffect(feed) { feed.loadCache(vault,accounts,tab,limit);feed.reload() }
-    if(enabled && tab.remote) LaunchedEffect(feed,feed.request) { feed.fetch(context,stores,accounts,tab,limit,vault) }
+    val request=feed.request
+    if(enabled && tab.remote) LaunchedEffect(feed,request) { feed.fetch(context,stores,accounts,tab,limit,vault,request) }
     return feed
 }
 
@@ -187,12 +207,16 @@ internal fun localDraftKey(edit:EditDraft):String = "local:${edit.account.owner}
 internal fun LazyListScope.folderItems(feed:FolderFeed, results:List<FolderMessage>, tab:MailTab, query:String,
                                       accounts:List<Account>, vault:LocalVault, enabled:Boolean,
                                       selected:Set<String>?, preview:Boolean, tray:RevealedMail?,
-                                      localDrafts:List<EditDraft>,
+                                      localDrafts:List<EditDraft>, footerVisible:Boolean,
                                       reveal:(RevealedMail?)->Unit, onToggle:(FolderMessage)->Unit,
                                       onLocalToggle:(EditDraft)->Unit, onLocalDelete:(EditDraft)->Unit,
                                       onAction:(FolderMessage,FolderAction)->Unit,
-                                      openItem:(FolderMessage)->Unit, edit:(EditDraft)->Unit) {
+                                      openItem:(FolderMessage)->Unit,
+                                      book:ContactBook, own:Set<String>,
+                                      edit:(EditDraft)->Unit) {
     val groups=folderGroups(results)
+    // Local drafts are a separate card; only a server group joins the paging hint.
+    val footerDay=if(footerVisible) groups.keys.lastOrNull() else null
     item(key="remote-header") {
         if(feed.warning.isNotEmpty()) {
             T(feed.warning,14,m=Modifier.padding(10.dp),lines=6)
@@ -217,17 +241,12 @@ internal fun LazyListScope.folderItems(feed:FolderFeed, results:List<FolderMessa
             val row=remember(entry){InboxRow(letter,"")}
             val selecting=selected!=null
             val key=localDraftKey(entry)
-            val surface=when {
-                localDrafts.size==1->Modifier.clip(InboxSingle)
-                index==0->Modifier.clip(InboxFirst)
-                index==localDrafts.lastIndex->Modifier.clip(InboxLast)
-                else->Modifier
-            }
+            val surface=mailRowSurface(index,localDrafts.size,footerFollows=false)
             if(index>0) Divider(modifier=Modifier.background(colors.card),startIndent=16.dp,endIndent=16.dp)
             SwipeMailRow(surface,letter,enabled,selecting,key in selected.orEmpty(),tray,
                 reveal=reveal,toggle={onLocalToggle(entry)},star={},trash={onLocalDelete(entry)},
                 toggleRead={},open={edit(entry)},readEnabled=false,starEnabled=false,trashLabel="删除",
-                rowKey=key){ InboxSummary(row,false,preview) }
+                rowKey=key){ InboxSummary(row,false,preview,book,own) }
         }
     }
     if(tab==MailTab.DRAFTS){
@@ -237,17 +256,12 @@ internal fun LazyListScope.folderItems(feed:FolderFeed, results:List<FolderMessa
                 val item=itemsInDay[i]
                 val row=remember(item){InboxRow(item.mail,stamp(item.mail.time))}
                 val selecting=selected!=null
-                val surface=when {
-                    itemsInDay.size==1->Modifier.clip(InboxSingle)
-                    i==0->Modifier.clip(InboxFirst)
-                    i==itemsInDay.lastIndex->Modifier.clip(InboxLast)
-                    else->Modifier
-                }
+                val surface=mailRowSurface(i,itemsInDay.size,title==footerDay)
                 if(i>0) Divider(modifier=Modifier.background(colors.card),startIndent=16.dp,endIndent=16.dp)
                 SwipeMailRow(surface,item.mail,enabled,selecting,item.key in selected.orEmpty(),tray,
                     reveal=reveal,toggle={onToggle(item)},star={},trash={onAction(item,FolderAction.DELETE)},
                     toggleRead={},open={openItem(item)},readEnabled=false,starEnabled=false,swipeEnabled=false,
-                    trashLabel="删除",rowKey=item.key){ InboxSummary(row,title=="更早",preview) }
+                    trashLabel="删除",rowKey=item.key){ InboxSummary(row,title=="更早",preview,book,own) }
             }
         }
     }else groups.forEach { (title, itemsInDay) ->
@@ -258,12 +272,7 @@ internal fun LazyListScope.folderItems(feed:FolderFeed, results:List<FolderMessa
             val item=itemsInDay[i]
             val row=remember(item){InboxRow(item.mail,stamp(item.mail.time))}
             val selecting=selected!=null
-            val surface=when {
-                itemsInDay.size==1->Modifier.clip(InboxSingle)
-                i==0->Modifier.clip(InboxFirst)
-                i==itemsInDay.lastIndex->Modifier.clip(InboxLast)
-                else->Modifier
-            }
+            val surface=mailRowSurface(i,itemsInDay.size,title==footerDay)
             if(i>0) Divider(modifier=Modifier.background(colors.card),startIndent=16.dp,endIndent=16.dp)
             val starEnabled=tab==MailTab.SENT || tab==MailTab.SPAM
             val trashLabel=if(tab==MailTab.TRASH)"彻底删除" else "移入回收站"
@@ -279,16 +288,16 @@ internal fun LazyListScope.folderItems(feed:FolderFeed, results:List<FolderMessa
                 rightLabel=if(tab==MailTab.SPAM)"移回收件箱" else null,
                 rightIcon=if(tab==MailTab.SPAM)folderInboxIcon else null,
                 rightAction=if(tab==MailTab.SPAM)({onAction(item,FolderAction.UNSPAM)}) else null){
-                InboxSummary(row,title=="更早",preview)
+                InboxSummary(row,title=="更早",preview,book,own)
             }
         }
     }
-    if(feed.more || (feed.loading && results.isNotEmpty()))item(key="remote-more") {
-        Action(if(feed.loading)"正在读取…" else "加载更早邮件",enabled && !feed.loading){feed.reload(true)}
-    }
 }
 
-@Composable internal fun FolderDetail(stores:Accounts,account:Account,tab:MailTab,item:FolderMessage,size:Int,pad:PaddingValues) {
+@Composable internal fun FolderDetail(
+    stores:Accounts, account:Account, tab:MailTab, item:FolderMessage, size:Int, pad:PaddingValues,
+    own:Set<String>, onContact:(MailContact)->Unit
+) {
     val ctx=LocalContext.current.applicationContext
     val toast=LocalShixinToast.current
     var body by remember(item){mutableStateOf<MailBody?>(null)}
@@ -304,12 +313,16 @@ internal fun LazyListScope.folderItems(feed:FolderFeed, results:List<FolderMessa
         } catch(e:CancellationException){throw e}
         catch(e:Exception){error=e.folderHint()}
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(pad).padding(14.dp),
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState(), overscrollEffect = null).padding(pad).padding(14.dp),
         verticalArrangement=Arrangement.spacedBy(10.dp)) {
         val outgoing=tab==MailTab.SENT || tab==MailTab.DRAFTS
+        val counterpart=contactFor(item.mail.from,own)
         T(item.mail.title,22,true,lines=10)
         T(stamp(item.mail.time),13,c=colors.onSurfaceVariant)
-        ReaderAddresses(if(outgoing)account.address else item.mail.from,if(outgoing)item.mail.from else account.address)
+        if(outgoing) ReaderAddresses(account.address,item.mail.from,
+            senderContact=null,accountContact=counterpart,onContact=onContact)
+        else ReaderAddresses(item.mail.from,account.address,
+            senderContact=counterpart,accountContact=null,onContact=onContact)
         val content=body
         val code=remember(item,content){if(outgoing)null else verificationCode(item.mail.title,content?.plain)}
         if(code!=null)VerifyCodeCard(code,true){

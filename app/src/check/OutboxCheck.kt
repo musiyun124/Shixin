@@ -26,5 +26,191 @@ fun main(){
     check(decoded.subject==draft.subject)
     check(decoded.getRecipients(RecipientType.BCC).single().toString()==draft.bcc)
     check((decoded.content as String).replace("\r\n","\n").trim()==draft.body)
-    println("Outbox 15 checks OK (local only)")
+
+    // Recipient parsing keeps quoted display names (including commas inside quotes) intact.
+    val quoted="\"Doe, John\" <john@example.com>；jane@example.org, \"李, 明\" <li.ming@example.com>"
+    val parsed=recipientTokens(quoted)
+    check(parsed.size==3)
+    check(parsed[0].raw=="\"Doe, John\" <john@example.com>" && parsed[0].address=="john@example.com")
+    check(parsed[1].address=="jane@example.org")
+    check(parsed[2].address=="li.ming@example.com" && parsed[2].raw.contains("李, 明"))
+    check(recipientInputAddresses(quoted)==listOf("john@example.com","jane@example.org","li.ming@example.com"))
+    check(recipientTokens("a@example.com，b@example.com；c@example.com;d@example.com").map { it.address }
+        ==listOf("a@example.com","b@example.com","c@example.com","d@example.com"))
+    check(recipientTail("a@example.com, \"王明\" <wang@example.com>, wm")=="wm")
+    check(recipientTail("a@example.com, \"Doe, John\" <joh")=="joh")
+    check(recipientTail("a@example.com, ") == "")
+
+    // Recipient chips show only a compact display name, never the full address.
+    val chipPlain = recipientTokens("a1921073494@example.com").single()
+    check(recipientChipLabel(chipPlain) == "a1921073494")
+    check(!recipientChipLabel(chipPlain).contains("@"))
+    check(recipientChipLabel(chipPlain, alias = " 王明 ") == "王明")
+    val chipNamed = recipientTokens("\"Cloudflare\" <cloudflare@example.com>").single()
+    check(recipientChipLabel(chipNamed) == "Cloudflare")
+    check(recipientChipLabel(recipientTokens("longlocalname123456789@example.com").single()) == "longlocalname12…")
+    check(recipientChipLabel(chipPlain, alias = "member@example.org") == "a1921073494")
+    val displayRaw = "成员甲 <alpha@example.com>, beta@example.org, 草稿"
+    val displayTokens = recipientTokens(displayRaw)
+    val displayLabels = displayTokens.map { if (it.address.isEmpty()) "" else recipientChipLabel(it) }
+    val displayMap = RecipientDisplayMap(displayRaw, displayLabels)
+    check(displayMap.display == "成员甲, beta, 草稿")
+    check(displayMap.displayOffset(0) == 0)
+    check(displayMap.displayOffset(displayRaw.length) == displayMap.display.length)
+    check(displayMap.rawOffset(displayMap.display.length) == displayRaw.length)
+    check((0..displayRaw.length).map { displayMap.displayOffset(it) }.zipWithNext().all { it.first <= it.second })
+    check((0..displayMap.display.length).map { displayMap.rawOffset(it) }.zipWithNext().all { it.first <= it.second })
+    val mismatchMap = RecipientDisplayMap("a@example.com, b", listOf("a"))
+    check(mismatchMap.display == "a@example.com, b" && mismatchMap.displayOffset(3) == 3)
+
+    // Picking replaces an incomplete last item, appends after a complete one, and never drops earlier addresses.
+    val replaced=pickRecipients("a@example.com, \"Doe, John\" <john@example.com>, rob",listOf("rob@example.com"))
+    check(replaced=="a@example.com, \"Doe, John\" <john@example.com>, rob@example.com")
+    check(pickRecipients("a@example.com",listOf("b@example.com"))=="a@example.com, b@example.com")
+    check(pickRecipients("A@example.com",listOf("a@EXAMPLE.com","b@example.com"))=="A@example.com, b@example.com")
+    check(pickRecipients("a@example.com, b",listOf("a@example.com"))=="a@example.com, b")
+    check(pickRecipients("a@example.com;",listOf("b@example.com"))=="a@example.com; b@example.com")
+    check(pickRecipients("a@example.com，",listOf("b@example.com"))=="a@example.com， b@example.com")
+    check(pickRecipients("",listOf("b@example.com","c@example.com"))=="b@example.com, c@example.com")
+    check(pickRecipients("a@example.com, bo",listOf("b@example.com","c@example.com"))
+        =="a@example.com, b@example.com, c@example.com")
+    // Local names/notes must never be inserted into the message recipients.
+    check(pickRecipients("a@example.com, bo",listOf("王明","备注","b@example.com"))
+        =="a@example.com, b@example.com")
+    check(removeRecipient("a@example.com, \"Doe, John\" <john@example.com>, c@example.com",1)
+        =="a@example.com, c@example.com")
+    check(removeRecipient("a@example.com, b@example.com",0)=="b@example.com")
+    check(removeRecipient("a@example.com, b@example.com",1)=="a@example.com")
+    check(removeRecipient("a@example.com",0)=="")
+
+    // Suggestions: VIP > saved > recent, lowercase dedupe, hidden recent filtered, multi-email contacts kept apart.
+    val saved=listOf(
+        RecipientCandidate("normal@example.com","普通","pu tong",saved=true),
+        RecipientCandidate("vip@example.com","重要","zhong yao",vip=true,saved=true,primary=true),
+        RecipientCandidate("vip2@example.com","重要别名","zhong yao",vip=true,saved=true)
+    )
+    val recent=listOf(
+        RecipientCandidate("VIP@example.com","旧名","jiu ming"),
+        RecipientCandidate("hidden@example.com","隐藏","yin cang"),
+        RecipientCandidate("recent@example.com","近期","jin qi"),
+        RecipientCandidate("RECENT@example.com","重复近期","chong fu")
+    )
+    val merged=buildRecipientCandidates(saved,recent,setOf("HIDDEN@example.com"))
+    check(merged.map { it.address }==listOf("vip@example.com","vip2@example.com","normal@example.com","recent@example.com"))
+    check(merged[0].vip && merged[0].saved && merged[0].name=="重要")
+    check(merged[2].saved && !merged[2].vip)
+    check(!merged[3].saved && !merged[3].vip)
+    check(filterRecipientCandidates(merged,"重要").map { it.address }==listOf("vip@example.com","vip2@example.com"))
+    check(filterRecipientCandidates(merged,"zy").map { it.address }==listOf("vip@example.com","vip2@example.com"))
+    check(filterRecipientCandidates(merged,"PT").single().address=="normal@example.com")
+    check(filterRecipientCandidates(merged,"RECENT@").single().address=="recent@example.com")
+    check(filterRecipientCandidates(merged,"jq").single().address=="recent@example.com")
+    check(filterRecipientCandidates(merged,"不存在").isEmpty())
+    val multi=buildRecipientCandidates(listOf(
+        RecipientCandidate("work@example.com","王明","wang ming",saved=true,primary=true),
+        RecipientCandidate("home@example.com","王明","wang ming",saved=true)
+    ),emptyList())
+    check(multi.map { it.address }==listOf("work@example.com","home@example.com"))
+    check(multi[0].primary && !multi[1].primary)
+    check(filterRecipientCandidates(multi,"wm").size==2)
+
+    // Multi-selection preserves quoted display names, appends every alias and dedupes.
+    check(pickRecipients("\"Doe, John\" <john@example.com>, rob",
+        listOf("work@example.com","home@example.org","WORK@example.com"))
+        =="\"Doe, John\" <john@example.com>, work@example.com, home@example.org")
+    check(pickRecipients("",listOf("work@example.com","home@example.org"))
+        =="work@example.com, home@example.org")
+    check(pickRecipients("a@example.com",listOf("A@EXAMPLE.COM","a@example.com","b@example.com"))
+        =="a@example.com, b@example.com")
+    check(pickRecipients("a@example.com, 王",listOf("b@example.com","b@example.com"))
+        =="a@example.com, b@example.com")
+
+    // Contact picker rules: pinyin letter grouping, stable order, alias rows, search, existing and selection.
+    fun pickerPinyin(name: String): ContactPinyinFields = when (name) {
+        "王明" -> ContactPinyinFields("wang ming", "wm", "W")
+        "李华" -> ContactPinyinFields("li hua", "lh", "L")
+        "Alice" -> ContactPinyinFields("alice", "a", "A")
+        "1号" -> ContactPinyinFields("1hao", "1", "#")
+        else -> contactPinyinFields(name)
+    }
+    val pickerPeople = listOf(
+        SavedContact(id="p-wang", name="王明", emails=listOf("work@example.com","home@example.org"),
+            company="Acme", note="重要客户", vip=true),
+        SavedContact(id="p-li", name="李华", emails=listOf("li@example.com")),
+        SavedContact(id="p-alice", name="Alice", emails=listOf("alice@example.com"), company="Beta"),
+        SavedContact(id="p-num", name="1号", emails=listOf("noreply@example.com"))
+    )
+    val allPicker = buildRecipientPickerModel(pickerPeople, fieldsOf = ::pickerPinyin)
+    check(allPicker.totalContacts == 4 && allPicker.totalEntries == 5)
+    check(allPicker.groups.map { it.letter } == listOf("A", "L", "W", "#"))
+    check(allPicker.anchors == listOf("A" to 0, "L" to 2, "W" to 4, "#" to 7))
+    val wangGroup = allPicker.groups.first { it.letter == "W" }
+    check(wangGroup.entries.map { it.address } == listOf("work@example.com", "home@example.org"))
+    check(wangGroup.entries[0].primary && !wangGroup.entries[1].primary)
+    check(wangGroup.entries.all { it.name == "王明" && it.vip && !it.added })
+    val numEntry = allPicker.groups.first { it.letter == "#" }.entries.single()
+    check(numEntry.notification && numEntry.address == "noreply@example.com")
+    check(buildRecipientPickerModel(pickerPeople, "acme", fieldsOf = ::pickerPinyin).totalEntries == 2)
+    check(buildRecipientPickerModel(pickerPeople, "重要", fieldsOf = ::pickerPinyin)
+        .groups.single().letter == "W")
+    check(buildRecipientPickerModel(pickerPeople, "wm", fieldsOf = ::pickerPinyin).totalEntries == 2)
+    check(buildRecipientPickerModel(pickerPeople, "home@", fieldsOf = ::pickerPinyin).totalEntries == 2)
+    check(buildRecipientPickerModel(pickerPeople, "不存在", fieldsOf = ::pickerPinyin).isEmpty)
+    check(buildRecipientPickerModel(emptyList()).isEmpty)
+    check(normalizePickerAddresses(listOf(" A@Example.COM ", "", "  ")) == setOf("a@example.com"))
+    val onlyWork = buildRecipientPickerModel(
+        pickerPeople, existing = setOf("WORK@example.com"), fieldsOf = ::pickerPinyin
+    )
+    val onlyWorkEntries = onlyWork.groups.first { it.letter == "W" }.entries
+    check(onlyWorkEntries[0].added && !onlyWorkEntries[1].added)
+    var selection = emptySet<String>()
+    selection = toggleRecipientPickerSelection(selection, "work@example.com", selectable = true)
+    check(selection == setOf("work@example.com"))
+    val beforeSelection = selection
+    check(toggleRecipientPickerSelection(selection, "work@example.com", selectable = false) == selection)
+    selection = toggleRecipientPickerSelection(selection, "home@example.org", selectable = true)
+    check(selection == setOf("work@example.com", "home@example.org"))
+    check(beforeSelection == setOf("work@example.com"))
+    check(chosenPickerAddresses(setOf("work@example.com", "home@example.org"), onlyWork)
+        == listOf("home@example.org"))
+    check(chosenPickerAddresses(setOf("home@example.org", "alice@example.com"), allPicker)
+        == listOf("alice@example.com", "home@example.org"))
+    selection = toggleRecipientPickerSelection(selection, "work@example.com", selectable = true)
+    check(selection == setOf("home@example.org"))
+
+    // Pinyin readiness: uncached placeholders must not drive grouping or search;
+    // once every label is cached off the main thread, letters and pinyin search work.
+    var pickerPinyinCalls = 0
+    val pickerCache = ContactPinyinCache { name ->
+        pickerPinyinCalls++
+        when (name) {
+            "王明" -> "wang ming"
+            "李华" -> "li hua"
+            "Alice" -> "alice"
+            else -> name
+        }
+    }
+    val readyPeople = listOf(
+        SavedContact(id="r-wang", name="王明", emails=listOf("wang@example.com")),
+        SavedContact(id="r-li", name="李华", emails=listOf("li@example.com")),
+        SavedContact(id="r-alice", name="Alice", emails=listOf("alice@example.com"))
+    )
+    val placeholderModel = buildRecipientPickerModel(readyPeople) { name ->
+        pickerCache.cachedOrPlaceholder(name)
+    }
+    check(placeholderModel.groups.map { it.letter } == listOf("#"))
+    check(pickerPinyinCalls == 0) { "placeholder model must not run transliteration" }
+    check(buildRecipientPickerModel(readyPeople, "wm") { name ->
+        pickerCache.cachedOrPlaceholder(name)
+    }.isEmpty)
+    for (person in readyPeople) pickerCache.fields(person.label)
+    check(pickerPinyinCalls == 3)
+    val readyModel = buildRecipientPickerModel(readyPeople) { name ->
+        pickerCache.cachedOrPlaceholder(name)
+    }
+    check(readyModel.groups.map { it.letter } == listOf("A", "L", "W"))
+    check(buildRecipientPickerModel(readyPeople, "wm") { name ->
+        pickerCache.cachedOrPlaceholder(name)
+    }.groups.single().entries.single().address == "wang@example.com")
+    println("Outbox checks OK (local only)")
 }

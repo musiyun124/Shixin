@@ -81,3 +81,41 @@ internal fun LocalVault.loadDraftFiles(acc: Account, draft: Draft): List<MailFil
         MailFile(spec,bytes)
     }
 }
+
+// Move a stored draft and every attachment block to another account owner in a
+// single transaction. Pending in-memory files are written directly to the target
+// while stored blocks are copied from the source owner. Any failure rolls back
+// the whole transaction, leaving the original draft intact and the target clean.
+internal fun LocalVault.moveDraft(
+    from: Account,
+    to: Account,
+    draft: Draft,
+    pending: List<MailFile> = emptyList()
+) {
+    if (from.owner == to.owner) return
+    validateFiles(draft.files)
+    val pendingById = pending.associateBy { it.spec.id }
+    atomic {
+        removeKind(to.owner, draft.fileKind)
+        delete(to.owner, LocalVault.DRAFT, draft.id)
+        for (spec in draft.files) {
+            val pendingFile = pendingById[spec.id]?.takeIf { it.spec == spec }
+            if (pendingFile != null) {
+                for (i in 0 until spec.blocks) {
+                    val data = pendingFile.bytes.copyOfRange(i * BLOCK, minOf((i + 1) * BLOCK, spec.size))
+                    write(to.owner, draft.fileKind, spec.ref(i), Base64.getEncoder().encodeToString(data))
+                }
+            } else {
+                for (i in 0 until spec.blocks) {
+                    val encoded = read(from.owner, draft.fileKind, spec.ref(i)) ?: throw FileUnavailable()
+                    val part = Base64.getDecoder().decode(encoded)
+                    if (part.size != minOf(BLOCK, spec.size - i * BLOCK)) throw FileUnavailable()
+                    write(to.owner, draft.fileKind, spec.ref(i), encoded)
+                }
+            }
+        }
+        if (!draft.blank) storeDraft(to, draft)
+        removeKind(from.owner, draft.fileKind)
+        delete(from.owner, LocalVault.DRAFT, draft.id)
+    }
+}

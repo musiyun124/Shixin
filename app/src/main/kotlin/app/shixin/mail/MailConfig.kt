@@ -67,6 +67,8 @@ internal data class AccountSettings(
     val senderNick: String = "",
     val bccSelf: Boolean = false,
     val autoCache: Boolean = true,
+    val notifyNewMail: Boolean = true,
+    val syncMode: String = SyncMode.MANUAL.key,
     val imapHost: String = "",
     val imapPort: Int = 0,
     val imapSecurity: MailSecurity = MailSecurity.SSL,
@@ -83,6 +85,8 @@ internal data class AccountSettings(
             .put("senderNick", senderNick.trim())
             .put("bccSelf", bccSelf)
             .put("autoCache", autoCache)
+            .put("notifyNewMail", notifyNewMail)
+            .put("syncMode", SyncMode.of(syncMode).key)
             .put("imapHost", imapHost.ifBlank { d.imapHost })
             .put("imapPort", imapPort.takeIf { it in 1..65535 } ?: defaultImapPort(imapSecurity))
             .put("imapSecurity", imapSecurity.id)
@@ -110,6 +114,8 @@ internal data class AccountSettings(
                 senderNick = meta.optString("senderNick"),
                 bccSelf = meta.optBoolean("bccSelf"),
                 autoCache = if(meta.has("autoCache")) meta.optBoolean("autoCache") else true,
+                notifyNewMail = if(meta.has("notifyNewMail")) meta.optBoolean("notifyNewMail") else true,
+                syncMode = SyncMode.of(meta.optString("syncMode")).key,
                 imapHost = meta.optString("imapHost").ifBlank { d.imapHost },
                 imapPort = meta.optString("imapPort").toIntOrNull()?.takeIf { it in 1..65535 } ?: d.imapPort,
                 imapSecurity = MailSecurity.from(meta.optString("imapSecurity")),

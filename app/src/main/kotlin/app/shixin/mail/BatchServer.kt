@@ -15,7 +15,7 @@ private fun JSONObject.googleId(uid: Long): String =
 
 private fun JSONObject.checkAccount(account: Account) {
     if (account.address.isBlank() || !account.address.equals(optString("user"), true) ||
-        account.oauth != optBoolean("oauth")) throw MoveProblem("账户已变化，请刷新收件箱")
+        account.oauth != optBoolean("oauth") || account.generation != optString("gen")) throw MoveProblem("账户已变化，请刷新收件箱")
 }
 
 private fun Cache.verifySource(account: Account, source: JSONObject, mail: Letter) {
@@ -80,49 +80,55 @@ internal fun runMailBatch(
         try {
             val account = accounts.singleOrNull { it.slot == slot }
                 ?: throw MoveProblem("账户已变化，请刷新收件箱")
-            val cache = stores.db(slot)
-            val source = cache.info()
-            source.checkAccount(account)
-            val originals = account.messages.associateBy { it.uid }
-            // Resolve no-ops before connecting so they also succeed if the session fails.
-            for (copies in pending.values.toList()) {
-                val mail = copies.first()
-                if (cache.slot != slot || mail.uid !in 1L..0xffffffffL || originals[mail.uid] != mail ||
-                    copies.any { it != mail }) {
-                    finish(mail, "账户或邮件已变化，请返回收件箱刷新")
-                } else if (mail.afterBatch(action) == mail) {
-                    finish(mail, if (cache.matches(mail)) "" else "邮件缓存已变化，请刷新收件箱")
-                }
-            }
-            if (pending.isEmpty()) continue
-            withBatchWriter(ctx, account, source, action) { write ->
-                var consecutiveErrors = 0
+            val run = MailSyncCoordinator.run(account.owner, SyncPolicy.WAIT) {
+                val cache = stores.db(slot)
+                val source = cache.info()
+                source.checkAccount(account)
+                val originals = account.messages.associateBy { it.uid }
+                // Resolve no-ops before connecting so they also succeed if the session fails.
                 for (copies in pending.values.toList()) {
                     val mail = copies.first()
-                    var confirmed = false
-                    try {
-                        cache.verifySource(account, source, mail)
-                        write(mail.uid)
-                        confirmed = true
-                        if (action == BatchAction.TRASH) cache.removeMoved(mail, source)
-                        else {
-                            cache.verifySource(account, source, mail)
-                            cache.save(checkNotNull(mail.afterBatch(action)))
-                        }
-                        consecutiveErrors = 0
-                    } catch (e: CancellationException) {
-                        throw e
-                    } catch (e: Exception) {
-                        if (confirmed) throw MoveProblem("服务器已更新，本地缓存写入失败，请刷新核对")
-                        if (e is NeedsConsent || e is AuthenticationFailedException || e is IOException ||
-                            e is FolderClosedException || e is StoreClosedException) throw e
-                        // Gmail's HTTP helper reports other status codes through a generic exception.
-                        if (e !is MoveProblem && ++consecutiveErrors >= 3) throw e
-                        finish(mail, e.batchHint())
-                        continue
+                    if (cache.slot != slot || mail.uid !in 1L..0xffffffffL || originals[mail.uid] != mail ||
+                        copies.any { it != mail }) {
+                        finish(mail, "账户或邮件已变化，请返回收件箱刷新")
+                    } else if (mail.afterBatch(action) == mail) {
+                        finish(mail, if (cache.matches(mail)) "" else "邮件缓存已变化，请刷新收件箱")
                     }
-                    finish(mail)
                 }
+                if (pending.isNotEmpty()) withBatchWriter(ctx, account, source, action) { write ->
+                    var consecutiveErrors = 0
+                    for (copies in pending.values.toList()) {
+                        val mail = copies.first()
+                        var confirmed = false
+                        try {
+                            cache.verifySource(account, source, mail)
+                            write(mail.uid)
+                            confirmed = true
+                            if (action == BatchAction.TRASH) cache.removeMoved(mail, source)
+                            else {
+                                cache.verifySource(account, source, mail)
+                                cache.save(checkNotNull(mail.afterBatch(action)))
+                            }
+                            consecutiveErrors = 0
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            if (confirmed) throw MoveProblem("服务器已更新，本地缓存写入失败，请刷新核对")
+                            if (e is NeedsConsent || e is AuthenticationFailedException || e is IOException ||
+                                e is FolderClosedException || e is StoreClosedException) throw e
+                            // Gmail's HTTP helper reports other status codes through a generic exception.
+                            if (e !is MoveProblem && ++consecutiveErrors >= 3) throw e
+                            finish(mail, e.batchHint())
+                            continue
+                        }
+                        finish(mail)
+                    }
+                }
+            }
+            if (run is SyncRun.Skipped) {
+                val error = "账户正在同步，请稍后重试"
+                if (pending.isNotEmpty()) reason = error
+                for (copies in pending.values.toList()) finish(copies.first(), error)
             }
         } catch (e: CancellationException) {
             throw e

@@ -36,14 +36,17 @@ import kotlin.coroutines.resume
     fallback:()->Unit
 ){
  val height=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+ val dark=androidx.compose.foundation.isSystemInDarkTheme()
  val app=LocalContext.current.applicationContext
  val policy=remember(html){app.getSharedPreferences("sample",0).getInt("remoteImages",2)}
  var remote by remember(html){mutableStateOf(policy==2 || (policy==1 && runCatching{val cm=requireNotNull(app.getSystemService(android.net.ConnectivityManager::class.java));cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true}.getOrDefault(false)))}
  val renderKey=remember(html,remote){renderCacheKey(html,remote)}
  val memoryHit=remember(owner,renderKey){RenderMemoryCache.shared.get(owner,renderKey)}
+ var fromCache by remember(owner,renderKey){mutableStateOf(memoryHit!=null)}
  var loading by remember(html,owner){mutableStateOf(memoryHit==null)}
  val result by key(html){produceState<RenderedMail?>(memoryHit,html,remote,owner,vault,renderKey){
   if(memoryHit!=null){
+   fromCache=true
    value=memoryHit
    loading=false
    return@produceState
@@ -55,7 +58,7 @@ import kotlin.coroutines.resume
     val hit=if(cached==null)null else runCatching{decodeRender(cached)}.getOrNull()
     if(hit!=null){
      RenderMemoryCache.shared.put(owner,renderKey,hit)
-     hit
+     hit to true
     }else{
      val fresh=pictures(html,remote)
      RenderMemoryCache.shared.put(owner,renderKey,fresh)
@@ -65,14 +68,15 @@ import kotlin.coroutines.resume
        vault.write(owner,LocalVault.RENDER,renderKey,encoded,4_000_000)
       }
      }
-     fresh
+     fresh to false
     }
    }
-   value=loaded
+   fromCache=loaded.second
+   value=loaded.first
   }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){if(value==null)fallback()}finally{loading=false}
  }}
  if(policy!=3 && html.contains("data-sx=\"https",true) && !remote)Action("加载本封图片"){remote=true}
- val showLoadingHint=rememberDelayedLoadingHint(loading && result==null,renderKey,owner)
+ val showLoadingHint=rememberDelayedLoadingHint(readerPendingHintActive(loading && result==null,fromCache),renderKey,owner,fromCache)
  if(showLoadingHint)T("正在排版…",13)
  val rendered=result
  val emptyRendered=remember(rendered?.content){rendered!=null && !hasRenderableMailHtml(rendered.content)}
@@ -96,10 +100,10 @@ import kotlin.coroutines.resume
  BoxWithConstraints(Modifier.fillMaxWidth()) {
  val designWidth=rendered.designWidth
  val viewport=if(designWidth!=null && designWidth>maxWidth.value) "width=$designWidth" else "width=device-width,initial-scale=1"
- key(baseContent,size,viewport){
+ key(baseContent,size,viewport,dark){
   val content=shownContent
   var reloadTick by remember{mutableIntStateOf(0)}
-  val page=remember(content,size,viewport,reloadTick){WebPage(mailHtml(content,size,viewport,googleIncrementalNonce()))}
+  val page=remember(content,size,viewport,reloadTick,dark){WebPage(mailHtml(content,size,viewport,dark,googleIncrementalNonce()))}
   val isBase=content==baseContent
   val context = LocalContext.current
   var pendingLink by remember { mutableStateOf<Uri?>(null) }
@@ -347,7 +351,7 @@ import kotlin.coroutines.resume
    }
   }
   val awaitingReveal=layers.items.firstOrNull{it.visible && !it.revealed}
-  val showRevealHint=rememberDelayedLoadingHint(awaitingReveal!=null,awaitingReveal?.id)
+  val showRevealHint=rememberDelayedLoadingHint(readerPendingHintActive(awaitingReveal!=null,fromCache),awaitingReveal?.id,fromCache)
   if(showRevealHint){
    T("正在排版…",13,c=colors.onSurfaceVariant,m=Modifier.padding(vertical=4.dp))
   }
@@ -483,13 +487,13 @@ private suspend fun applyIncrementalScript(view:WebView,script:String,waitMs:Lon
  }
 }
 
-private fun mailHtml(content:String,size:Int,viewport:String,nonce:String)="""<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="${googleIncrementalCsp(nonce)}"><meta name="viewport" content="$viewport"><style>${mobileStyle(size)}</style>${googleIncrementalHelperTag(nonce)}<body>$content</body>"""
+private fun mailHtml(content:String,size:Int,viewport:String,dark:Boolean,nonce:String)="""<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="${googleIncrementalCsp(nonce)}"><meta name="viewport" content="$viewport"><style>${readerMobileStyle(size,dark)}</style>${googleIncrementalHelperTag(nonce)}<body>$content</body>"""
 
 private fun mailWebView(
  ctx:Context,layer:ReaderLayer,onReady:()->Unit,onError:()->Unit,onLink:(Uri)->Unit
 ):WebView=WebView(ctx).apply{
  layoutParams=ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT)
- setBackgroundColor(android.graphics.Color.WHITE)
+ setBackgroundColor(android.graphics.Color.TRANSPARENT)
  settings.apply{
   // JavaScript stays limited to our nonce helper script by the page CSP; mail markup is sanitized.
   javaScriptEnabled=true;allowFileAccess=false;allowContentAccess=false;domStorageEnabled=false
@@ -531,13 +535,3 @@ private fun decodeRender(raw:String):RenderedMail{
  val w=if(o.isNull("w"))null else o.getInt("w")
  return RenderedMail(o.getString("c"),o.optInt("m"),w)
 }
-
-private fun mobileStyle(size:Int)="""
-html{font-size:${size}px;-webkit-text-size-adjust:100%}
-body{margin:0;color:#202124;background:white;overflow-wrap:anywhere;font:1rem/1.55 sans-serif}
-img{max-width:100%;height:auto;vertical-align:middle}img:not([src]){display:none}
-table{max-width:100%!important}
-td,th{overflow-wrap:anywhere}
-pre{white-space:pre-wrap}
-a{color:#0868cb}
-"""

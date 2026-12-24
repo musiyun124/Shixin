@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 117
-  versionName = "0.6.97-cache-pager-verify-ui"
+  versionCode = 144
+  versionName = "0.6.124-compose-refine"
  }
  buildFeatures { compose = true }
  packaging {

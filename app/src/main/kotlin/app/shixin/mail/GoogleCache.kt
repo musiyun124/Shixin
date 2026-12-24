@@ -22,21 +22,23 @@ internal fun LocalVault.writeGoogleTranslation(
     language: String = "zh-CN"
 ): Boolean = synchronized(GoogleCacheLock) {
     if (generation != GoogleCacheLock.generation) return@synchronized false
-    val info = cache.info()
-    if (cache.slot != account.slot || mail.slot != account.slot ||
-        !info.optString("user").equals(account.address, true) ||
-        info.optBoolean("oauth") != account.oauth || !cache.matchesGoogleSource(mail) ||
-        ref != googleCacheRef(account.owner, mail, language)) return@synchronized false
-    atomic {
-        // Bound retention to the current source revision of this language, including legacy v1 keys.
-        val languagePrefix = googleCacheLanguagePrefix(mail, language)
-        val legacyPrefix = googleLegacyCachePrefix(mail)
-        refs(account.owner, LocalVault.TRANSLATION).filter { old ->
-            old != ref && (old.startsWith(languagePrefix) || old.startsWith(legacyPrefix))
-        }.forEach {
-            delete(account.owner, LocalVault.TRANSLATION, it)
+    cache.withLock {
+        val info = cache.info()
+        if (cache.slot != account.slot || mail.slot != account.slot ||
+            !info.optString("user").equals(account.address, true) ||
+            info.optBoolean("oauth") != account.oauth || !cache.matchesGoogleSource(mail) ||
+            ref != googleCacheRef(account.owner, mail, language)) return@withLock false
+        atomic {
+            // Bound retention to the current source revision of this language, including legacy v1 keys.
+            val languagePrefix = googleCacheLanguagePrefix(mail, language)
+            val legacyPrefix = googleLegacyCachePrefix(mail)
+            refs(account.owner, LocalVault.TRANSLATION).filter { old ->
+                old != ref && (old.startsWith(languagePrefix) || old.startsWith(legacyPrefix))
+            }.forEach {
+                delete(account.owner, LocalVault.TRANSLATION, it)
+            }
+            write(account.owner, LocalVault.TRANSLATION, ref, payload, max = 16000000)
         }
-        write(account.owner, LocalVault.TRANSLATION, ref, payload, max = 16000000)
+        true
     }
-    true
 }

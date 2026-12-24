@@ -38,10 +38,32 @@ internal fun testAccountSettings(address:String,password:String,cfg:AccountSetti
 }
 
 // Persist account preferences into the account's encrypted metadata.
-internal fun Cache.saveAccountSettings(address:String,cfg:AccountSettings,oauth:Boolean){
-    val meta=info()
+internal fun Cache.saveAccountSettings(address:String,cfg:AccountSettings,oauth:Boolean,expectedGeneration:String?=null){
     val encoded=cfg.encode(oauth,address)
-    for(key in encoded.keys()){ meta.put(key,encoded.get(key)) }
-    putMeta(meta)
-    MailRouting.put(address,AccountSettings.from(meta,address,oauth))
+    updateMeta{ meta ->
+        // A deleted (or replaced) account must not be resurrected as a settings-only row.
+        val ident=accountIdentity(meta)
+        if(!settingsIdentityMatches(ident,address,oauth,expectedGeneration)) throw AccountChanged()
+        for(key in encoded.keys()){ meta.put(key,encoded.opt(key)) }
+    }
+    MailRouting.put(address,AccountSettings.from(info(),address,oauth))
+}
+
+// Apply one typed UI field patch to the latest metadata so a delayed save can
+// never overwrite credentials, sync cursors, or concurrent manual server edits.
+// previous/current are captured inside the same slot lock as the write; the
+// caller publishes the result to MailRouting as a post-save side effect.
+internal fun Cache.saveAccountSettingsPatch(address:String,patch:SettingsPatch,oauth:Boolean,expectedGeneration:String?=null):SettingsPersisted{
+    var previous:AccountSettings?=null
+    var current:AccountSettings?=null
+    updateMeta{ meta ->
+        val ident=accountIdentity(meta)
+        if(!settingsIdentityMatches(ident,address,oauth,expectedGeneration)) throw AccountChanged()
+        val before=AccountSettings.from(meta,address,oauth)
+        previous=before
+        patch.writeTo(meta)
+        current=AccountSettings.from(meta,address,oauth)
+    }
+    val latest=current ?: throw AccountChanged()
+    return SettingsPersisted(previous ?: latest,latest,MailDataBus.version.value)
 }

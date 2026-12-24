@@ -20,19 +20,49 @@ private fun JsonElement.optValue():Any? = when {
     }
 }
 
+class JSONException(message:String?=null): Exception(message)
+private fun parseJsonObject(raw:String): JsonObject = try {
+    JsonParser.parseString(raw).asJsonObject
+} catch (e:Exception) {
+    throw JSONException(e.message)
+}
+private fun parseJsonArray(raw:String): JsonArray = try {
+    JsonParser.parseString(raw).asJsonArray
+} catch (e:Exception) {
+    throw JSONException(e.message)
+}
 class JSONObject(private val j:JsonObject) {
-    constructor(raw:String="{}") : this(JsonParser.parseString(raw).asJsonObject)
+    constructor(raw:String="{}") : this(parseJsonObject(raw))
     companion object {
         @JvmField val NULL: Any = Any()
     }
     fun put(k:String,v:String) = apply { j.addProperty(k,v) }
     fun put(k:String,v:Boolean) = apply { j.addProperty(k,v) }
     fun put(k:String,v:Int) = apply { j.addProperty(k,v) }
+    fun put(k:String,v:Long) = apply { j.addProperty(k,v) }
+    fun put(k:String,v:Any?) = apply {
+        when (v) {
+            null -> j.remove(k)
+            JSONObject.NULL -> j.add(k, JsonNull.INSTANCE)
+            is String -> j.addProperty(k, v)
+            is Boolean -> j.addProperty(k, v)
+            is Int -> j.addProperty(k, v)
+            is Long -> j.addProperty(k, v)
+            is Float -> j.addProperty(k, v)
+            is Double -> j.addProperty(k, v)
+            is Number -> j.addProperty(k, v)
+            is JSONObject -> j.add(k, v.j)
+            is JSONArray -> j.add(k, v.j)
+            else -> j.addProperty(k, v.toString())
+        }
+    }
     fun put(k:String,v:JSONObject) = apply { j.add(k,v.j) }
     fun put(k:String,v:JSONArray) = apply { j.add(k,v.j) }
     fun remove(k:String) = apply { j.remove(k) }
     fun has(k:String)=j.has(k)
+    fun keys(): Iterator<String> = j.keySet().iterator()
     fun isNull(k:String)=!j.has(k) || j.get(k).isJsonNull
+    fun get(k:String): Any? = j.get(k)?.optValue()
     fun getString(k:String)=j.get(k).asString
     fun getInt(k:String)=j.get(k).asInt
     fun getBoolean(k:String)=j.get(k).asBoolean
@@ -44,11 +74,13 @@ class JSONObject(private val j:JsonObject) {
     fun optString(k:String)=j.get(k)?.asString.orEmpty()
     fun optString(k:String, fallback:String)=j.get(k)?.takeIf { !it.isJsonNull }?.asString ?: fallback
     fun optLong(k:String, fallback:Long)=j.get(k)?.asLong ?: fallback
+    fun optInt(k:String, fallback:Int)=j.get(k)?.asInt ?: fallback
     fun optBoolean(k:String)=j.get(k)?.asBoolean ?: false
+    fun optBoolean(k:String, fallback:Boolean)=j.get(k)?.takeIf { !it.isJsonNull }?.asBoolean ?: fallback
     override fun toString()=j.toString()
 }
 class JSONArray(val j:JsonArray=JsonArray()) {
-    constructor(raw:String) : this(JsonParser.parseString(raw).asJsonArray)
+    constructor(raw:String) : this(parseJsonArray(raw))
     fun length()=j.size()
     fun put(value:JSONObject)=apply { j.add(JsonParser.parseString(value.toString())) }
     fun put(value:String)=apply { j.add(value) }

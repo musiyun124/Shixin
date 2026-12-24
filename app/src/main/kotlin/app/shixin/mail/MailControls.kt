@@ -1,9 +1,17 @@
 package app.shixin.mail
 
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
@@ -19,12 +27,15 @@ import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.dialog.CouiSingleChoiceItem
 import com.itos.coui.dialog.Dialog
 import com.itos.coui.dialog.SingleChoiceDialog
+import com.itos.coui.icon.Icon
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.layout.Item
 import com.itos.coui.segmentbutton.SegmentedControl
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
+import com.itos.coui.textfield.CouiTextFieldDefaults
 import com.itos.coui.textfield.UnderlinedTextField
+import kotlin.math.roundToInt
 
 // Keep business state and side effects with the caller. New screens share COUI controls.
 @Composable internal fun Action(
@@ -68,6 +79,75 @@ import com.itos.coui.textfield.UnderlinedTextField
         ),
         visualTransformation = if (password) PasswordVisualTransformation() else VisualTransformation.None
     )
+}
+
+// Compose rows: compact grey label sharing the input line, like the reference compose layout.
+// The underline is drawn across the whole row (label + input + trailing slot) instead of
+// only under the text column, and the built-in indicator is hidden to avoid a double line.
+@Composable
+internal fun ComposeFieldRow(
+    label: String,
+    value: String,
+    enabled: Boolean = true,
+    fieldModifier: Modifier = Modifier,
+    multiline: Boolean = false,
+    limit: Int = 4096,
+    keyboard: KeyboardType = KeyboardType.Text,
+    visualTransformation: VisualTransformation = VisualTransformation.None,
+    trailing: (@Composable () -> Unit)? = null,
+    change: (String) -> Unit
+) {
+    var focused by remember { mutableStateOf(false) }
+    val focusFraction by animateFloatAsState(
+        targetValue = if (focused && enabled) 1f else 0f,
+        animationSpec = tween(durationMillis = 250),
+        label = "composeFieldFocus"
+    )
+    val base = CouiTextFieldDefaults.underlinedColors()
+    val hiddenIndicator = base.copy(
+        indicator = Color.Transparent,
+        focusedIndicator = Color.Transparent
+    )
+    val idleLine = colors.outlineVariant
+    val activeLine = colors.accent
+    val labelText: (@Composable () -> Unit)? = if (multiline) null else {
+        { T(label, 16, false, colors.onSurfaceVariant, lines = 1) }
+    }
+    val lineModifier = if (multiline) Modifier else Modifier.drawBehind {
+        val normal = 0.33.dp.toPx().roundToInt().coerceAtLeast(1).toFloat()
+        val active = 1.dp.toPx().roundToInt().coerceAtLeast(1).toFloat()
+        val thickness = normal + (active - normal) * focusFraction
+        val inset = 16.dp.toPx()
+        drawRect(
+            color = lerp(idleLine, activeLine, focusFraction),
+            topLeft = Offset(inset, size.height - thickness),
+            size = Size((size.width - inset * 2f).coerceAtLeast(0f), thickness)
+        )
+    }
+    Box(Modifier.fillMaxWidth().then(lineModifier)) {
+        UnderlinedTextField(
+            value = value,
+            onValueChange = { next ->
+                if (next.length <= limit || next.length < value.length) change(next)
+            },
+            modifier = fieldModifier.fillMaxWidth()
+                .onFocusChanged { focused = it.hasFocus }
+                .semantics { contentDescription = label },
+            enabled = enabled,
+            minLines = if (multiline) 5 else 1,
+            maxLines = if (multiline) 16 else 1,
+            keyboardOptions = KeyboardOptions(
+                keyboardType = keyboard,
+                autoCorrectEnabled = false
+            ),
+            visualTransformation = visualTransformation,
+            title = null,
+            placeholder = if (multiline) label else "",
+            leading = labelText,
+            trailing = trailing,
+            colors = hiddenIndicator
+        )
+    }
 }
 
 @Composable internal fun Confirm(
