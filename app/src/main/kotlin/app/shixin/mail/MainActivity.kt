@@ -1558,6 +1558,9 @@ class MainActivity: ComponentActivity(){
         else {
          val exportVisible=remember(current.identity){mutableStateOf(false)}
          var exportMemory by remember(current.identity){mutableStateOf<ExportTranslationMemory?>(null)}
+         var exportLiveVersion by remember(current.identity){mutableStateOf("")}
+         val readerPrefs=androidx.compose.ui.platform.LocalContext.current.applicationContext.getSharedPreferences("sample",0)
+         var readerBilingualMode by remember{mutableStateOf(readerPrefs.getBoolean("reader_bilingual_mode",false))}
          val translating=current.identity in translatingIds
          val labels=listOf("转发",if(current.star)"取消收藏" else "收藏","删除",if(translating)"原文" else "翻译")
          val icons=remember(current.star,translating){listOf(readerForwardIcon,readerIcon(1,current.star),readerTrashIcon,readerIcon(2,false))}
@@ -1584,7 +1587,7 @@ class MainActivity: ComponentActivity(){
            colors=com.itos.coui.topappbar.CouiTopAppBarDefaults.colors(backgroundColor=Color.Transparent),
            navigationIcon={RoundBack{backFrom("reader")}},
            actions={
-            TopIconAction(readerDownloadIcon,"导出长图",current.body!=null){exportVisible.value=true}
+            TopIconAction(readerDownloadIcon,"导出邮件",true,colors.accentOnSurface){exportVisible.value=true}
             TopIconAction(readerPencilIcon,"回复",!busy && current.body!=null){editor=EditDraft(acc,respond(current,false));push("editor")}
            })},
           bottomBar={
@@ -1610,7 +1613,11 @@ class MainActivity: ComponentActivity(){
             val aiState=remember(pageAcc.owner,mail.identity,mail.messageId,mail.title,mail.body,mail.html,translationLanguage){AiReaderState()}
             SideEffect {
              if(page==pagerState.settledPage && mail.identity==current.identity){
-              exportMemory=ExportTranslationMemory(engine = readerTranslationEngine ?: "google", aiPlan = aiState.plan, aiValues = aiState.values, aiComplete = aiState.complete)
+              exportMemory=ExportTranslationMemory(engine = readerTranslationEngine ?: "google", aiPlan = aiState.plan, aiValues = aiState.values, aiComplete = aiState.complete, language = translationLanguage)
+              val gr=googleState.result
+              exportLiveVersion=(readerTranslationEngine?:"google")+"|"+translationLanguage+
+                  "|g:"+(gr?.signature?:"")+":"+(gr?.completed?:-1)+"/"+(gr?.total?:-1)+":"+googleState.running+
+                  "|a:"+aiState.signature+":"+aiState.complete+":"+aiState.completed+":"+System.identityHashCode(aiState.values)
              }
             }
             Column(Modifier.fillMaxSize().verticalScroll(readerScroll).padding(start=12.dp,end=12.dp,top=pad.calculateTopPadding()+8.dp,bottom=pad.calculateBottomPadding()+16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
@@ -1664,8 +1671,68 @@ class MainActivity: ComponentActivity(){
                      }
                  }
              }
+             // Reader-only local bilingual toggle: independent of panel settings and translation jobs.
+             // Only shown while translation remains active (查看原文 removes it from translatingIds).
+             val snapGPlan=if(googleActive)googleState.plan else null
+             val snapGResult=if(googleActive)googleState.result else null
+             val snapAiPlan=if(aiActive)aiState.plan else null
+             val snapAiValues=if(aiActive)aiState.values else null
+             val biSwitchAvailable=remember(
+                 googlePageActive,mail.body!=null,googleActive,aiActive,
+                 System.identityHashCode(snapGPlan),System.identityHashCode(snapGResult),
+                 System.identityHashCode(snapAiPlan),System.identityHashCode(snapAiValues),
+                 aiState.complete,aiState.skipped,googleState.localError,aiState.localError,
+             ){
+                 readerBilingualSwitchAvailable(
+                     pageActive=googlePageActive,
+                     bodyLoaded=mail.body!=null,
+                     googleActive=googleActive,
+                     aiActive=aiActive,
+                     googlePlan=snapGPlan,
+                     googleResult=snapGResult,
+                     aiPlan=snapAiPlan,
+                     aiValues=snapAiValues,
+                     aiComplete=aiActive && aiState.complete,
+                     aiSkipped=aiState.skipped,
+                     googleError=googleState.localError,
+                     aiError=aiState.localError,
+                 )
+             }
+             val biSelected=readerBilingualMode && biSwitchAvailable
+             if(biSwitchAvailable){
+              Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
+               MailSegments(listOf("仅译文","双语对照"),if(biSelected)1 else 0){ idx->
+                val next=idx==1
+                readerBilingualMode=next
+                readerPrefs.edit().putBoolean("reader_bilingual_mode",next).apply()
+               }
+              }
+             }
              val markup=mail.html
              val downloading=busy && note=="下载正文…"
+             val aiPlainMode=aiActive && aiState.plan!=null && !aiState.plan!!.rich
+             val plainRenderBranch=markup.isNullOrBlank() || aiPlainMode
+             // Snapshot Compose states on main thread; coroutine only touches immutable local snapshots.
+             val plainBodySnap=mail.body.orEmpty()
+             val plainLangSnap=translationLanguage
+             val plainGPlanSnap=if(plainRenderBranch) snapGPlan else null
+             val plainGResultSnap=if(plainRenderBranch) snapGResult else null
+             val plainAiPlanSnap=if(plainRenderBranch && aiPlainMode) snapAiPlan else null
+             val plainAiValuesSnap=if(plainRenderBranch && aiPlainMode) snapAiValues else null
+             val plainBiToken="${mail.identity}|$plainLangSnap|${System.identityHashCode(plainGPlanSnap)}|${System.identityHashCode(plainGResultSnap)}|${System.identityHashCode(plainAiPlanSnap)}|${System.identityHashCode(plainAiValuesSnap)}"
+             val plainBiState by produceState<Triple<String,Boolean,String?>>(Triple("",false,null),biSelected,plainBiToken){
+                 if(!biSelected || !plainRenderBranch){
+                     value=Triple(plainBiToken,true,null)
+                     return@produceState
+                 }
+                 val text=withContext(Dispatchers.Default){
+                     readerBilingualPlainSafely(
+                         plainBodySnap,plainGPlanSnap,plainGResultSnap,plainAiPlanSnap,plainAiValuesSnap,
+                     )
+                 }
+                 value=Triple(plainBiToken,true,text)
+             }
+             val plainBiReady=plainBiState.first==plainBiToken && plainBiState.second
              if(mail.body==null){
               if(downloading)T("正在下载正文…",14,c=muted) else Action("下载正文",!busy){sync(id=mail.uid)}
              }else if(needsMailLayout(markup) && downloading){
@@ -1673,7 +1740,6 @@ class MainActivity: ComponentActivity(){
              }else{
               // Engine loading, Google and AI modes share this HtmlReader call site, so resolving
               // the engine or receiving translation chunks never disposes or recreates the WebView.
-              val aiPlainMode=aiActive && aiState.plan!=null && !aiState.plan!!.rich
               if(!markup.isNullOrBlank() && !aiPlainMode)HtmlReader(markup,size,pageAcc.owner,vault,
                   if(googleActive)googleState.plan else null,
                   if(googleActive)googleState.result else null,
@@ -1682,12 +1748,22 @@ class MainActivity: ComponentActivity(){
                   aiComplete=aiActive && aiState.complete,
                   aiFailed=aiActive && aiState.localError.isNotEmpty(),
                   fallbackContent=mail.body,
-                  onRedownload={sync(id=mail.uid)}){ }
-              else androidx.compose.foundation.text.selection.SelectionContainer{T(when{
-                  googleActive->googleDisplayPlain(mail.body,googleState.plan,googleState.result)
-                  aiActive->aiDisplayPlain(mail.body,aiState.plan,aiState.values)
-                  else->mail.body
-              },size,lines=Int.MAX_VALUE)}
+                  onRedownload={sync(id=mail.uid)},
+                  bilingual=biSelected){ }
+              else {
+               val biText=if(plainBiReady)plainBiState.third else null
+               val showUnpaired=biSelected && plainBiReady && biText==null
+               if(biSelected && biText!=null){
+                androidx.compose.foundation.text.selection.SelectionContainer{T(biText,size,lines=Int.MAX_VALUE)}
+               }else{
+                if(showUnpaired)T("原文与译文暂无法可靠配对，当前仍显示译文",13,c=muted,lines=3)
+                androidx.compose.foundation.text.selection.SelectionContainer{T(when{
+                    googleActive->googleDisplayPlain(mail.body,googleState.plan,googleState.result)
+                    aiActive->aiDisplayPlain(mail.body,aiState.plan,aiState.values)
+                    else->mail.body
+                },size,lines=Int.MAX_VALUE)}
+               }
+              }
               if(googleActive)GoogleReaderTranslation(vault,stores.db(pageAcc.slot),pageAcc,mail,
                   active=googlePageActive,
                   onOriginal={translatingIds.remove(mail.identity)},state=googleState,
@@ -1702,7 +1778,7 @@ class MainActivity: ComponentActivity(){
            }
           }
          }
-         MailExportSheet(exportVisible,current,acc,vault,translationLanguage,readerTranslationEngine ?: "google",exportMemory)
+         MailExportSheet(exportVisible,current,acc,vault,translationLanguage,readerTranslationEngine ?: "google",exportMemory,stores=stores,contentVersion=exportLiveVersion)
          MailChoices(languagePicker && (readerTranslationEngine=="ai" || readerTranslationEngine=="google"),"翻译语言",TRANSLATION_LANGUAGES,TRANSLATION_LANGUAGES.indexOf(translationLanguage),{languagePicker=false}){ idx->
           val picked=TRANSLATION_LANGUAGES[idx]
           translationLanguage=picked;languagePicker=false
@@ -2045,16 +2121,16 @@ private val selectAllIcon by lazy{
   .build()
 }
 
-@Composable private fun TopIconAction(icon:ImageVector,label:String,enabled:Boolean,onClick:()->Unit){
+@Composable private fun TopIconAction(icon:ImageVector,label:String,enabled:Boolean,tint:Color=colors.onSurface,onClick:()->Unit){
  if(android.os.Build.VERSION.SDK_INT>=34){
   com.itos.coui.topappbar.TopAppBarButton(onClick={if(enabled)onClick()}){
    com.itos.coui.icon.Icon(Modifier.size(24.dp),imageVector=icon,contentDescription=label,
-    tint=if(enabled)colors.onSurface else colors.onSurface.copy(alpha=.38f))
+    tint=if(enabled)tint else colors.onSurface.copy(alpha=.38f))
   }
  }else{
   Box(Modifier.size(48.dp).clickable(enabled=enabled,onClick=onClick),contentAlignment=Alignment.Center){
    com.itos.coui.icon.Icon(Modifier.size(24.dp),imageVector=icon,contentDescription=label,
-    tint=if(enabled)colors.onSurface else colors.onSurface.copy(alpha=.38f))
+    tint=if(enabled)tint else colors.onSurface.copy(alpha=.38f))
   }
  }
 }

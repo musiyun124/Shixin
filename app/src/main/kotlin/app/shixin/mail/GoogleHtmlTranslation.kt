@@ -132,58 +132,27 @@ internal fun googleTranslatedHtml(html: String, plan: GooglePlan?, result: Googl
 }
 
 /**
- * Google 版「原文+译文」HTML：与 googleTranslatedHtml 相同的切片校验；每段原文保留，其后追加 <br> 与译文；
- * 结构不匹配/无译文时返回原 html。
+ * Google 版「原文+译文」HTML：共用 BilingualDocument 严格逐段映射并写 data-sx-pair 序号；
+ * 结构/签名/chunks 不匹配或无可靠配对时返回原 html（导出字段判空请用 googleBilingualDocumentHtml）。
  */
-internal fun googleBilingualHtml(html: String, plan: GooglePlan?, result: GoogleResult?): String {
-    if (html.isEmpty() || plan == null || plan.nodeCount == null || result == null) return html
-    if (result.signature != googlePlanSignature(plan)) return html
-    val chunks = result.chunks
-    if (chunks.isEmpty()) return html
+internal fun googleBilingualHtml(html: String, plan: GooglePlan?, result: GoogleResult?): String =
+    googleBilingualDocumentHtml(html, plan, result) ?: html
+
+/** Validates Google plan + result binding and DOM slices without building bilingual output. */
+internal fun googleTranslatedHtmlValid(html: String, plan: GooglePlan?, result: GoogleResult?): Boolean {
+    if (html.isEmpty() || plan == null || plan.nodeCount == null || result == null) return false
+    if (!bilingualGoogleComplete(plan, result)) return false
     val doc = Jsoup.parseBodyFragment(html)
-    doc.outputSettings().prettyPrint(false)
     val nodes = mutableListOf<TextNode>()
     collectGoogleTextNodes(doc.body(), nodes)
-    if (nodes.size != plan.nodeCount) return html
+    if (nodes.size != plan.nodeCount) return false
     for (piece in plan.body) {
         if (piece.slices.isEmpty()) {
-            if (piece.translate) return html
+            if (piece.translate) return false
             continue
         }
-        val source = googlePieceSource(piece, nodes) ?: return html
-        if (source != piece.text) return html
+        val source = googlePieceSource(piece, nodes) ?: return false
+        if (source != piece.text) return false
     }
-    // 同一原文块（如 <p>/<td>/<div>）内的所有译文集中追加到块尾，避免切片（URL/邮箱字面量）截断原文。
-    val byBlock = java.util.IdentityHashMap<Element, MutableList<String>>()
-    val order = ArrayList<Element>()
-    var chunkIndex = plan.subject.count { it.translate }
-    for (piece in plan.body) {
-        if (!piece.translate) continue
-        val text = chunks[chunkIndex++]
-        if (text.isNullOrBlank()) continue
-        if (piece.slices.isEmpty()) return html
-        var anchor: Element? = nodes[piece.slices.last().node].parent() as? Element
-        while (anchor != null && anchor != doc.body() && !anchor.tag().isBlock) {
-            anchor = anchor.parent() as? Element
-        }
-        val target = anchor ?: doc.body()
-        val list = byBlock[target]
-        if (list == null) {
-            byBlock[target] = mutableListOf(text)
-            order += target
-        } else {
-            list += text
-        }
-    }
-    if (order.isEmpty()) return html
-    for (target in order) {
-        val translations = byBlock[target].orEmpty()
-        if (translations.isEmpty()) continue
-        target.appendChild(Element("br"))
-        translations.forEachIndexed { i, text ->
-            if (i > 0) target.appendChild(Element("br"))
-            target.appendChild(TextNode(text))
-        }
-    }
-    return doc.body().html()
+    return true
 }

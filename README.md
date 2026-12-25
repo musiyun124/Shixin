@@ -2,11 +2,11 @@
 
 拾信是一款在 Android 手机上开发和编译的多账户邮箱客户端，界面基于 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)。应用采用本地缓存优先的方式：打开先看已缓存邮件，下拉才手动刷新；不接入 FCM／厂商推送服务，每个邮箱可在「账号设置 → 数据使用 → 同步频率」独立选择手动、实时或每隔 15 分钟／1 小时／4 小时／12 小时（本机后台收信并写入本地缓存，默认手动）。
 
-当前源码版本为 `0.6.136-mail-export`（versionCode 156，**正式稳定版，已构建、签名、校验**；APK 32,387,856 bytes，SHA-256 `bb3490cabe9c8ff30b2e913c3f4a1ebc950df27409a466241141a53c670d8729`，`output/Shixin-release.apk`）· Android 12 及以上 · ARM64。上一已交付稳定版为 `0.6.135-letter-index-fixed`（versionCode 155，SHA-256 `f433d9ba71d97e31f96c17c881338f5aa01c3d029acc80397cb27c8d6f82f78b`），其验证记录保留在 `HANDOFF.md` 历史章节。本版新增「邮件详情页长图导出」：阅读器右上角新增下载按钮（在「回复」左侧），点击弹出 COUI「导出邮件」BottomSheet（可选仅原文／原文+翻译／仅翻译、标准／高清画质、可选显示拾信标志，输出 PNG，点击「生成长图」）；使用离屏 WebView 完整渲染邮件后按分段 Bitmap 合成（白底、1px `#DCE3EB` 圆角边框、按输出宽度等比缩放的圆角与内边距，超长自动拆分为多张 PNG），支持预览、保存到相册、系统分享、重新生成与失败重试；翻译仅复用阅读页已有完整译文（内存快照或本地加密缓存），不重新请求翻译。每次构建交付前递增 versionCode 与 versionName。
+当前源码版本为 `0.6.137-export-range-eml`（versionCode 157，**正式 Release，已构建、签名、校验**；APK 32,944,912 bytes，SHA-256 `b73aa248de77dae1ae7a9822ad6d40354f723734afb3dc54e2724bb022095d96`，`output/Shixin-release.apk`）· Android 12 及以上 · ARM64。上一交付为 `0.6.136-mail-export`（versionCode 156，SHA-256 `bb3490cabe9c8ff30b2e913c3f4a1ebc950df27409a466241141a53c670d8729`）。阅读器的 COUI「导出邮件」面板现在可选「长图导出」或「原始邮件」：长图可导出完整邮件、仅邮件正文或自定义范围；原始邮件从 Gmail 或 IMAP 下载 EML（单封上限 16 MiB）到 `Download/拾信`，支持分享。Google 和 AI 翻译完成后可在阅读页切换「仅译文」与「双语对照」，双语长图按段配对，导出复用已有译文，不重新请求翻译。复杂定位或横向溢出的邮件不支持自定义截取。验证范围与限制见 `HANDOFF.md` 文末 v0.6.137 章节。每次构建交付前递增 versionCode 与 versionName。
 
 ## 功能
 
-以下功能说明对应当前源码版本 v0.6.136（正式稳定版）；上一已交付稳定版为 v0.6.135。
+当前版本为 v0.6.137（正式 Release），上一交付为 v0.6.136。下文保留此前的功能说明；阅读器双语对照与邮件导出以本页顶部的 v0.6.137 说明为准。
 
 ### 收件箱与账户
 

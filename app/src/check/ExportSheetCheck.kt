@@ -1,0 +1,309 @@
+package app.shixin.mail
+
+private var sheetAssertCount = 0
+
+private fun expectSheet(cond: Boolean, msg: () -> Any = { "ExportSheetCheck assertion failed" }) {
+    sheetAssertCount++
+    if (!cond) {
+        val line = Throwable().stackTrace.firstOrNull { it.methodName == "main" }?.lineNumber
+        throw AssertionError("[line $line] ${msg()}")
+    }
+}
+
+fun main() {
+    val ctxOrig = ExportSelectionContext(42L, "简体中文", "google", ExportContent.ORIGINAL, "v1")
+    val sel = ExportSelection(
+        start = 120.0,
+        end = 980.5,
+        fingerprint = "fp1",
+        firstPair = 2,
+        lastPair = 8,
+        language = "简体中文",
+        content = ExportContent.ORIGINAL,
+    )
+
+    // Defaults match reference and requirements.
+    val initial = ExportSheetUiState()
+    expectSheet(initial.method == ExportMethod.IMAGE)
+    expectSheet(initial.config.content == ExportContent.ORIGINAL)
+    expectSheet(initial.config.quality == ExportQuality.HD)
+    expectSheet(!initial.config.showLogo)
+    expectSheet(initial.config.scope == ExportScope.FULL && initial.config.selection == null)
+    expectSheet(
+        exportDynamicSummary(initial.config, true) ==
+            "输出格式：PNG · 导出范围：完整邮件 · 内容：原文"
+    )
+
+    // BODY scope summary and generate block on unloaded body.
+    val bodyState = exportSheetChooseFixedScope(initial, ExportScope.BODY)
+    expectSheet(
+        exportDynamicSummary(bodyState.config, true) ==
+            "输出格式：PNG · 导出范围：仅邮件正文 · 内容：原文"
+    )
+    expectSheet(
+        exportImageStartBlockReason(bodyState, ctxOrig, mailBodyLoaded = false, checkingTranslation = false, contentWarning = null) ==
+            EXPORT_BODY_NOT_LOADED_NOTICE
+    )
+    expectSheet(
+        exportImageStartBlockReason(bodyState, ctxOrig, mailBodyLoaded = true, checkingTranslation = false, contentWarning = null) == null
+    )
+
+    // CUSTOM confirm, summary, and cancel-does-not-write.
+    val customConfirmed = exportSheetConfirmCustomSelection(initial, sel, ctxOrig)
+    expectSheet(customConfirmed.config.scope == ExportScope.CUSTOM)
+    expectSheet(customConfirmed.config.selection == sel && !customConfirmed.selectionInvalid)
+    expectSheet(exportCustomSelectionUsable(customConfirmed, ctxOrig))
+    expectSheet(
+        exportDynamicSummary(customConfirmed.config, true) ==
+            "输出格式：PNG · 导出范围：自定义截取范围 · 内容：原文"
+    )
+    expectSheet(
+        exportDynamicSummary(customConfirmed.config, false).contains("自定义（待选范围）")
+    )
+    val cancelled = exportSheetCancelCustomDraft(initial)
+    expectSheet(cancelled == initial && cancelled.config.selection == null)
+    expectSheet(exportSheetCancelCustomDraft(customConfirmed) == customConfirmed)
+
+    // Quality and Logo changes must NOT clear confirmed selection.
+    val hdChanged = exportSheetChangeQuality(customConfirmed, ExportQuality.STANDARD)
+    expectSheet(hdChanged.config.selection == sel && hdChanged.config.scope == ExportScope.CUSTOM)
+    expectSheet(exportCustomSelectionUsable(hdChanged, ctxOrig))
+    val logoChanged = exportSheetChangeShowLogo(hdChanged, true)
+    expectSheet(logoChanged.config.selection == sel && logoChanged.config.showLogo)
+    expectSheet(exportCustomSelectionUsable(logoChanged, ctxOrig))
+
+    // Content / language / translation version change invalidates selection and NEVER silently reverts scope to FULL.
+    val contentChanged = exportSheetChangeContent(customConfirmed, ExportContent.BILINGUAL)
+    expectSheet(contentChanged.config.scope == ExportScope.CUSTOM)
+    expectSheet(contentChanged.config.selection == null && contentChanged.selectionInvalid)
+    expectSheet(contentChanged.selectionNotice == EXPORT_SELECTION_INVALID_NOTICE)
+    val ctxBi = ctxOrig.copy(content = ExportContent.BILINGUAL)
+    expectSheet(
+        exportImageStartBlockReason(contentChanged, ctxBi, mailBodyLoaded = true, checkingTranslation = false, contentWarning = null)
+            == EXPORT_SELECTION_INVALID_NOTICE
+    )
+    // ORIGINAL selection ignores translation language/version changes; TRANSLATED selection still invalidates.
+    val origLangKept = exportSheetContextChanged(customConfirmed, ctxOrig.copy(language = "英语"))
+    expectSheet(origLangKept.config.scope == ExportScope.CUSTOM && origLangKept.config.selection == sel && !origLangKept.selectionInvalid)
+    val customTransForLang = exportSheetConfirmCustomSelection(
+        initial.copy(config = initial.config.copy(content = ExportContent.TRANSLATED)),
+        sel.copy(content = ExportContent.TRANSLATED, language = "简体中文"),
+        ctxOrig.copy(content = ExportContent.TRANSLATED, translationVersion = "v1"),
+    )
+    val ctxTransForLang = ctxOrig.copy(content = ExportContent.TRANSLATED, translationVersion = "v1")
+    val langChanged = exportSheetContextChanged(customTransForLang, ctxTransForLang.copy(language = "英语"))
+    expectSheet(langChanged.config.scope == ExportScope.CUSTOM && langChanged.config.selection == null && langChanged.selectionInvalid)
+    val verChanged = exportSheetContextChanged(customTransForLang, ctxTransForLang.copy(translationVersion = "v2"))
+    expectSheet(verChanged.config.scope == ExportScope.CUSTOM && verChanged.config.selection == null)
+    // Reconciliation is idempotent (no recomposition loop).
+    expectSheet(exportSheetContextChanged(langChanged, ctxTransForLang.copy(language = "英语")) == langChanged)
+
+    // P0 regression: TRANSLATED / BILINGUAL with available translation (contentWarning = null) MUST NOT be blocked.
+    val transContentState = exportSheetChangeContent(initial, ExportContent.TRANSLATED)
+    expectSheet(
+        exportImageStartBlockReason(transContentState, ctxOrig.copy(content = ExportContent.TRANSLATED), true, false, contentWarning = null) == null,
+        { "TRANSLATED with contentWarning=null must be allowed to generate" },
+    )
+    val biContentState = exportSheetChangeContent(initial, ExportContent.BILINGUAL)
+    expectSheet(
+        exportImageStartBlockReason(biContentState, ctxBi, true, false, contentWarning = null) == null,
+        { "BILINGUAL with contentWarning=null must be allowed to generate" },
+    )
+    // Negative controls: unavailable / checking / blank warning DO block.
+    expectSheet(
+        exportImageStartBlockReason(transContentState, ctxOrig, true, false, contentWarning = EXPORT_NO_TRANSLATION_REASON)
+            == EXPORT_NO_TRANSLATION_REASON
+    )
+    expectSheet(
+        exportImageStartBlockReason(transContentState, ctxOrig, true, true, contentWarning = null) == "正在检查译文…"
+    )
+    expectSheet(
+        exportImageStartBlockReason(biContentState, ctxBi, true, false, contentWarning = "") == EXPORT_NO_TRANSLATION_REASON
+    )
+
+    // Draft / current context mismatch must not allow old selection usage.
+    // (ORIGINAL selection is immune to translation language changes; check on TRANSLATED selection.)
+    val oldCtxState = exportSheetConfirmCustomSelection(
+        initial.copy(config = initial.config.copy(content = ExportContent.TRANSLATED)),
+        sel.copy(content = ExportContent.TRANSLATED),
+        ctxOrig.copy(content = ExportContent.TRANSLATED),
+    )
+    expectSheet(!exportCustomSelectionUsable(oldCtxState, ctxOrig.copy(content = ExportContent.TRANSLATED, language = "日语")))
+
+    // ExportRequestGate de-duplication and stale-callback suppression.
+    val gate = ExportRequestGate()
+    val t1 = gate.next()
+    expectSheet(gate.isCurrent(t1))
+    val t2 = gate.next()
+    expectSheet(!gate.isCurrent(t1) && gate.isCurrent(t2))
+    gate.invalidate()
+    expectSheet(!gate.isCurrent(t2))
+
+    // Formatting helpers.
+    expectSheet(formatExportFileSize(512L) == "512 B")
+    expectSheet(formatExportFileSize(2048L) == "2.0 KB")
+    expectSheet(formatExportFileSize(16L * 1024L * 1024L) == "16.00 MB")
+    expectSheet(exportContentLabel(ExportContent.BILINGUAL) == "双语（原文 + 译文）")
+
+    // Reader bilingual switch eligibility: pure read-only gating.
+    expectSheet(
+        !readerBilingualSwitchAvailable(false, true, true, false, null, null, null, null, false, false, "", "")
+    )
+
+    // ① EML cancel during exit animation: never leave WORKING stuck when sheet reopens within 380ms.
+    expectSheet(
+        exportEmlPhaseAfterCancel(EmlPhase.WORKING, resetToIdle = false, hadActiveJob = true) == EmlPhase.CANCELLED
+    )
+    expectSheet(
+        exportEmlPhaseAfterCancel(EmlPhase.WORKING, resetToIdle = false, hadActiveJob = false) == EmlPhase.CANCELLED
+    )
+    expectSheet(
+        exportEmlPhaseAfterCancel(EmlPhase.WORKING, resetToIdle = true, hadActiveJob = true) == EmlPhase.IDLE
+    )
+    expectSheet(
+        exportEmlPhaseAfterCancel(EmlPhase.DONE, resetToIdle = false, hadActiveJob = false) == EmlPhase.DONE
+    )
+
+    // ② Regenerate / retry must validate via startBlockReason and build fresh request; keep CUSTOM.
+    data class FakeReq(val tag: String, val cfg: ExportConfig)
+    val freshCustomCfg = customConfirmed.config.copy(quality = ExportQuality.STANDARD, showLogo = true)
+    val freshCustom = exportFreshImageStartRequest(
+        config = freshCustomCfg,
+        state = customConfirmed.copy(config = freshCustomCfg),
+        currentContext = ctxOrig,
+        mailBodyLoaded = true,
+        checkingTranslation = false,
+        contentWarning = null,
+    ) { FakeReq("latest-snapshot", it) }
+    expectSheet(freshCustom != null && freshCustom.tag == "latest-snapshot")
+    expectSheet(freshCustom!!.cfg.scope == ExportScope.CUSTOM && freshCustom.cfg.selection == sel)
+    expectSheet(freshCustom.cfg.quality == ExportQuality.STANDARD && freshCustom.cfg.showLogo)
+
+    // Blocked CUSTOM (stale context / invalid selection) must return null so caller never starts old request.
+    val changedSourceCtx = ctxOrig.copy(sourceVersion = "src-v2")
+    expectSheet(
+        exportFreshImageStartRequest(
+            config = customConfirmed.config,
+            state = customConfirmed,
+            currentContext = changedSourceCtx,
+            mailBodyLoaded = true,
+            checkingTranslation = false,
+            contentWarning = null,
+        ) { FakeReq("should-not-run", it) } == null
+    )
+    // Non-CUSTOM must strip any leftover selection so old CUSTOM selection is never reused.
+    val fullWithLeftoverSel = initial.copy(config = initial.config.copy(scope = ExportScope.FULL, selection = sel))
+    val freshFull = exportFreshImageStartRequest(
+        config = fullWithLeftoverSel.config,
+        state = fullWithLeftoverSel,
+        currentContext = ctxOrig,
+        mailBodyLoaded = true,
+        checkingTranslation = false,
+        contentWarning = null,
+    ) { FakeReq("fresh-full", it) }
+    expectSheet(freshFull != null && freshFull.cfg.scope == ExportScope.FULL && freshFull.cfg.selection == null)
+
+    // Retry when translation unavailable or body unloaded returns null (blocked), available returns fresh.
+    val transCfg = ExportConfig(content = ExportContent.TRANSLATED, scope = ExportScope.FULL)
+    expectSheet(
+        exportFreshImageStartRequest(
+            config = transCfg,
+            state = ExportSheetUiState(config = transCfg),
+            currentContext = ctxOrig.copy(content = ExportContent.TRANSLATED),
+            mailBodyLoaded = true,
+            checkingTranslation = false,
+            contentWarning = EXPORT_NO_TRANSLATION_REASON,
+        ) { FakeReq("no-trans", it) } == null
+    )
+    expectSheet(
+        exportFreshImageStartRequest(
+            config = transCfg,
+            state = ExportSheetUiState(config = transCfg),
+            currentContext = ctxOrig.copy(content = ExportContent.TRANSLATED),
+            mailBodyLoaded = true,
+            checkingTranslation = false,
+            contentWarning = null,
+        ) { FakeReq("has-trans", it) }?.tag == "has-trans"
+    )
+
+    // ③ loadKey / selectionContext cover same UID+slot new generation and body/html changes.
+    val baseLetter = Letter(uid = 7L, from = "a@b", title = "t", time = 1L, unread = false, star = false, body = "aaaa", slot = 2, html = "<p>x</p>")
+    val sameLenDiffBody = baseLetter.copy(body = "bbbb")
+    val sameLenDiffHtml = baseLetter.copy(html = "<p>y</p>")
+    val stamp1 = exportSourceStamp(baseLetter, "gen1")
+    expectSheet(stamp1 == exportSourceStamp(baseLetter.copy(unread = true), "gen1")) // flags don't change body/html
+    expectSheet(stamp1 != exportSourceStamp(sameLenDiffBody, "gen1"))
+    expectSheet(stamp1 != exportSourceStamp(sameLenDiffHtml, "gen1"))
+    expectSheet(stamp1 != exportSourceStamp(baseLetter, "gen2"))
+    expectSheet(exportSourceStampChanged(stamp1, exportSourceStamp(sameLenDiffBody, "gen1")))
+    expectSheet(!exportSourceStampChanged(stamp1, stamp1))
+
+    val genCtxChanged = ctxOrig.copy(accountGeneration = "gen2")
+    val genInvalidated = exportSheetContextChanged(customConfirmed, genCtxChanged)
+    expectSheet(genInvalidated.config.scope == ExportScope.CUSTOM && genInvalidated.config.selection == null && genInvalidated.selectionInvalid)
+    expectSheet(!exportCustomSelectionUsable(customConfirmed, changedSourceCtx))
+    val bodyInvalidated = exportSheetContextChanged(customConfirmed, changedSourceCtx)
+    expectSheet(bodyInvalidated.selectionInvalid && bodyInvalidated.config.selection == null)
+
+    // ORIGINAL selection must NOT close or invalidate on translation progress / language / engine refresh.
+    val origProgressCtx = ctxOrig.copy(
+        language = "英语",
+        engine = "ai",
+        translationVersion = "a:progress-99",
+    )
+    expectSheet(exportCustomSelectionMatchesContext(ctxOrig, origProgressCtx))
+    expectSheet(exportDraftContextStillValid(ctxOrig, origProgressCtx))
+    expectSheet(exportCustomSelectionUsable(customConfirmed, origProgressCtx))
+    expectSheet(exportSheetContextChanged(customConfirmed, origProgressCtx) == customConfirmed)
+    // ORIGINAL must also tolerate selection.language differing from currentContext.language.
+    val selOldLang = sel.copy(language = "英语")
+    val customOldLang = exportSheetConfirmCustomSelection(initial, selOldLang, ctxOrig)
+    expectSheet(exportCustomSelectionUsable(customOldLang, origProgressCtx))
+    // ORIGINAL selection still invalidates when body/html or generation changes.
+    expectSheet(!exportDraftContextStillValid(ctxOrig, changedSourceCtx))
+    expectSheet(!exportDraftContextStillValid(ctxOrig, genCtxChanged))
+    // Translated content selection still invalidates on translation version / engine change.
+    val selTrans = sel.copy(content = ExportContent.TRANSLATED)
+    val ctxTransOrig = ctxOrig.copy(content = ExportContent.TRANSLATED, translationVersion = "t1")
+    val customTrans = exportSheetConfirmCustomSelection(
+        initial.copy(config = initial.config.copy(content = ExportContent.TRANSLATED)),
+        selTrans,
+        ctxTransOrig,
+    )
+    expectSheet(exportCustomSelectionUsable(customTrans, ctxTransOrig))
+    expectSheet(!exportCustomSelectionUsable(customTrans, ctxTransOrig.copy(translationVersion = "t2")))
+    expectSheet(!exportCustomSelectionUsable(customTrans, ctxTransOrig.copy(engine = "ai")))
+
+    // ④ Custom scope disabled with reason when non-ORIGINAL has no translation; ORIGINAL contentWarning is null.
+    expectSheet(
+        exportCustomContentBlockReason(true, ExportContent.ORIGINAL, checkingTranslation = true, translationAvailable = false, "") == null
+    )
+    expectSheet(
+        exportCustomContentBlockReason(true, ExportContent.TRANSLATED, false, translationAvailable = false, EXPORT_NO_TRANSLATION_REASON) ==
+            EXPORT_NO_TRANSLATION_REASON
+    )
+    expectSheet(
+        exportCustomContentBlockReason(true, ExportContent.BILINGUAL, false, translationAvailable = false, "") ==
+            EXPORT_CUSTOM_TRANSLATION_UNAVAILABLE_NOTICE
+    )
+    expectSheet(
+        exportCustomContentBlockReason(true, ExportContent.TRANSLATED, checkingTranslation = true, translationAvailable = false, "") ==
+            "正在检查译文…"
+    )
+    expectSheet(
+        exportCustomContentBlockReason(true, ExportContent.TRANSLATED, checkingTranslation = false, translationAvailable = true, "") == null
+    )
+    expectSheet(
+        exportCustomContentBlockReason(false, ExportContent.ORIGINAL, checkingTranslation = false, translationAvailable = false, "") ==
+            EXPORT_BODY_NOT_LOADED_NOTICE
+    )
+    // Defensive: even if caller passes non-null contentWarning while ORIGINAL, original branch is unblocked.
+    expectSheet(
+        exportImageStartBlockReason(initial, ctxOrig, mailBodyLoaded = true, checkingTranslation = false, contentWarning = EXPORT_NO_TRANSLATION_REASON) == null
+    )
+    expectSheet(
+        exportImageStartBlockReason(initial, ctxOrig, mailBodyLoaded = true, checkingTranslation = true, contentWarning = "正在检查译文…") == null
+    )
+
+    println("ExportSheetCheck OK: $sheetAssertCount assertions passed")
+}

@@ -10,11 +10,13 @@ internal suspend fun loadExportTranslation(
 ): ExportTranslationAvailability {
     val unavailable = ExportTranslationAvailability(null, EXPORT_NO_TRANSLATION_REASON)
     return try {
-        // 1) 阅读页内存中的 AI 完整译文快照
+        // 1) 阅读页内存中的 AI 完整译文快照（仅当前引擎为 AI 且语言一致时复用）
         val source = mail.body.orEmpty()
         val html = mail.html
-        runCatching { exportMemoryAiData(memory, source, html) }.getOrNull()?.let {
-            return ExportTranslationAvailability(it, "")
+        if (engine == "ai") {
+            runCatching { exportMemoryAiData(memory, source, html, language) }.getOrNull()?.let {
+                return ExportTranslationAvailability(it, "")
+            }
         }
         when (engine) {
             "google" -> {
@@ -24,6 +26,7 @@ internal suspend fun loadExportTranslation(
                     account.owner, LocalVault.TRANSLATION,
                     googleCacheRef(account.owner, mail, code)
                 )
+                // 缓存 key 已含语言与引擎指纹；再核对 plan 目标语言一致，避免同数量错内容。
                 exportGoogleData(plan, decodeGoogleResult(plan, raw))
             }
             "ai" -> {

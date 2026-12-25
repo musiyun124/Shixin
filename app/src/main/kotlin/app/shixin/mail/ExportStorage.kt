@@ -21,6 +21,18 @@ internal class ExportStorage(private val context: Context) {
         dir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
     }
 
+    /** 只删除 exports 目录直属且路径校验通过的文件，绝不整目录清理，避免误删并发生成的新图。 */
+    suspend fun deleteOwnedFiles(files: Collection<File>) = withContext(Dispatchers.IO) {
+        if (files.isEmpty()) return@withContext
+        val dir = runCatching { exportsDir().canonicalFile }.getOrNull() ?: return@withContext
+        for (file in files.distinctBy { it.absolutePath }) {
+            val canonical = runCatching { file.canonicalFile }.getOrNull() ?: continue
+            if (canonical.parentFile == dir && canonical.isFile && canonical.name.startsWith("shixin-mail-")) {
+                runCatching { canonical.delete() }
+            }
+        }
+    }
+
     /** 写入 Pictures/拾信；单条失败清理对应 pending 记录并抛 IOException。minSdk 31 无需存储权限。 */
     suspend fun saveToGallery(files: List<File>): List<Uri> = withContext(Dispatchers.IO) {
         if (files.isEmpty()) return@withContext emptyList()

@@ -30,8 +30,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 
-internal class ExportRenderException(message: String) : Exception(message)
-
 /**
  * 离屏 WebView 渲染器：挂载到 decorView 下并平移出屏幕（不遮挡阅读器、不拦截触摸），
  * 固定 CSS 宽度 [ExportMetrics.CSS_WIDTH] 按物理像素 [contentWidthPx] 等比放大渲染。
@@ -46,17 +44,26 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
 
     private var pageFinished = false
     private var mainFrameError: String? = null
+    private var fatalError: String? = null
+    private var generation = 0L
     private var pageFinishedCont: CancellableContinuation<Unit>? = null
 
-    suspend fun load(html: String, contentWidthPx: Int): Int = withContext(Dispatchers.Main.immediate) {
+    /**
+     * 装载离屏 HTML。当 [lockInitialHeight] 为 true 时（自定义范围独立窗口文档），WebView 高度锁定为 [initialHeightPx]，
+     * 不随窗口外未选中的尾部 DOM 高度膨胀；后续由排版规划阶段调用 resizeBackingExact 精确扩高到分片底部，drawInto 本身不再改高度。
+     */
+    suspend fun load(html: String, contentWidthPx: Int, initialHeightPx: Int = 1, lockInitialHeight: Boolean = false): Int = withContext(Dispatchers.Main.immediate) {
         try {
             currentCoroutineContext().ensureActive()
             if (contentWidthPx <= 0) throw ExportRenderException("邮件排版失败，请重试")
+            val startHeightPx = initialHeightPx.coerceIn(1, 1_600_000)
             clearViews()
             destroyed = false
             this@ExportWebViewRenderer.contentWidthPx = contentWidthPx
             pageFinished = false
             mainFrameError = null
+            fatalError = null
+            generation++
 
             val root = activity.window?.decorView as? ViewGroup
                 ?: throw ExportRenderException("邮件排版失败，请重试")
@@ -68,51 +75,55 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
                 translationX = -20000f
                 translationY = 0f
             }
+            val docStub = ExportRangeDocument(
+                html = html,
+                content = ExportContent.ORIGINAL,
+                language = "",
+            )
             val wv = WebView(activity).apply {
-                setLayerType(View.LAYER_TYPE_SOFTWARE, null)
+                // 不用 LAYER_TYPE_SOFTWARE：超高离屏 View 会为整个 View 分配全尺寸软件层 Bitmap 导致 OOM。
+                // drawInto 直接在目标分片小 Bitmap 的 Canvas 上软件绘制并按 clipRect 光栅化。
+                setLayerType(View.LAYER_TYPE_NONE, null)
                 setBackgroundColor(Color.TRANSPARENT)
                 isClickable = false
                 isFocusable = false
                 isFocusableInTouchMode = false
-                isVerticalScrollBarEnabled = false
-                isHorizontalScrollBarEnabled = false
-                overScrollMode = View.OVER_SCROLL_NEVER
-                settings.apply {
-                    javaScriptEnabled = true
-                    allowFileAccess = false
-                    allowContentAccess = false
-                    domStorageEnabled = false
-                    databaseEnabled = false
-                    blockNetworkLoads = true
-                    blockNetworkImage = true
-                    loadsImagesAutomatically = true
-                    setSupportZoom(false)
-                    builtInZoomControls = false
-                    displayZoomControls = false
-                    mediaPlaybackRequiresUserGesture = true
-                    cacheMode = WebSettings.LOAD_NO_CACHE
-                    useWideViewPort = true
-                    loadWithOverviewMode = false
-                }
-                setInitialScale(100)
+                configureExportViewport(this, docStub)
             }
             wv.webChromeClient = WebChromeClient()
+            val wvGeneration = generation
             wv.webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView, url: String?) {
-                    if (view !== wv || mainFrameError != null) return
+                    if (view !== wv || webView !== view || generation != wvGeneration || fatalError != null) return
                     notifyPageFinished()
                 }
 
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                    if (view === wv && request.isForMainFrame) {
+                    if (view === wv && webView === view && generation == wvGeneration && request.isForMainFrame) {
                         notifyLoadError("邮件排版失败，请重试")
                     }
                 }
 
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                    if (view === wv) {
-                        notifyLoadError("邮件排版失败，请重试")
-                        view.post { if (webView === view) clearViews() }
+                    if (view === wv && webView === view) {
+                        val message = "邮件渲染进程已退出，请重新生成"
+                        fatalError = message
+                        mainFrameError = mainFrameError ?: message
+                        generation++
+                        val c = pageFinishedCont
+                        pageFinishedCont = null
+                        if (c != null && c.isActive) c.resumeWithException(ExportRenderException(message))
+                        // 立即同步摘除字段与父容器中的 View（触发 onViewDetachedFromWindow 唤醒 awaitFrames），禁止后续绘制截出空白。
+                        val h = host
+                        webView = null
+                        host = null
+                        runCatching { (h?.parent as? ViewGroup)?.removeView(h) }
+                        runCatching { (view.parent as? ViewGroup)?.removeView(view) }
+                        // 渲染进程已死：不再 stopLoading 等 IPC 调用，仅分开 runCatching 销毁并保证宿主清理。
+                        // 用主线程 Handler 而非 view.post，避免 View 已 detach 后 post 永不执行。
+                        Handler(Looper.getMainLooper()).post {
+                            cleanupViews(view, h, allowStopLoading = false)
+                        }
                     }
                     return true
                 }
@@ -125,11 +136,11 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
 
             host = h
             webView = wv
-            h.addView(wv, FrameLayout.LayoutParams(contentWidthPx, 1))
-            root.addView(h, FrameLayout.LayoutParams(contentWidthPx, 1))
-            applySize(h, wv, contentWidthPx, 1)
+            h.addView(wv, FrameLayout.LayoutParams(contentWidthPx, startHeightPx))
+            root.addView(h, FrameLayout.LayoutParams(contentWidthPx, startHeightPx))
+            applySize(h, wv, contentWidthPx, startHeightPx)
 
-            wv.loadDataWithBaseURL("https://mail.invalid/", html, "text/html", "UTF-8", null)
+            wv.loadDataWithBaseURL(EXPORT_BASE_URL, html, "text/html", "UTF-8", null)
 
             // 1. 等待主文档加载完成（最长 20s，超时抛 ExportRenderException 而非取消协程）。
             val finished = withTimeoutOrNull(20_000L) {
@@ -166,6 +177,11 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
             }
 
             // 3. 初次按 CSS 高度换算物理像素高度并扩高 WebView，再等待两帧与高度稳定。
+            if (lockInitialHeight) {
+                applySize(h, wv, contentWidthPx, startHeightPx)
+                awaitFrames(wv, 2)
+                return@withContext startHeightPx
+            }
             val firstCss = readCssHeight(wv) ?: 1.0
             var targetPx = cssToPx(firstCss, contentWidthPx)
             applySize(h, wv, contentWidthPx, targetPx)
@@ -190,7 +206,7 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
                 delay(60L)
             }
 
-            // 最终再读一次高度并同步布局，保证返回值与实际排版高度一致。
+            // 最终读一次基于 DOMRect 的内容底边高度并同步布局（无 clientHeight 回授）。
             ensureActiveWebView(wv)
             val finalCss = readCssHeight(wv)
             val finalPx = (if (finalCss != null && finalCss > 0) cssToPx(finalCss, contentWidthPx) else targetPx)
@@ -199,72 +215,154 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
                 applySize(h, wv, contentWidthPx, finalPx)
                 awaitFrames(wv, 2)
             }
-            maxOf(finalPx, layoutHeightPx, wv.height).coerceAtLeast(1)
+            maxOf(finalPx, layoutHeightPx, wv.height)
         } catch (t: Throwable) {
             clearViews()
             throw t
         }
     }
 
-    /** 主线程绘制 [contentYPx, contentYPx + heightPx) 到 target 的 (left, top)。 */
+    /**
+     * 绘制 [contentYPx, contentYPx + heightPx) 到 target 的 (left, top)。
+     * 绘制严格零滚动、不滚动页面、不做滚动截图；仅 WebView.draw 在主线程执行，前后滚动与存活校验失败一律中止。
+     */
     suspend fun drawInto(target: Bitmap, left: Int, top: Int, contentYPx: Int, heightPx: Int) {
+        if (target.isRecycled) throw ExportRenderException("邮件排版已失效，请重试")
+        drawInto(Canvas(target), left, top, contentYPx, heightPx, target.width, target.height)
+    }
+
+    /**
+     * 将 WebView 绘制到调用方传入的 [canvas]（保留调用方已有的 clipPath/clipRect，例如圆角内容裁剪），
+     * 保证圆角裁剪与 WebView 绘制作用在同一个 Canvas 上。WebView 的读取与 [WebView.draw] 切到主线程执行，
+     * 调用方对 [canvas] 的前后处理可在 IO 线程串行进行。仅在 [left, top, left+contentWidthPx, top+heightPx) 内落笔。
+     * 全程不滚动页面、不做滚动截图，任何滚动或非零偏移都直接报错中止。
+     */
+    suspend fun drawInto(
+        canvas: Canvas,
+        left: Int,
+        top: Int,
+        contentYPx: Int,
+        heightPx: Int,
+        maxRight: Int = left + contentWidthPx,
+        maxBottom: Int = top + heightPx,
+    ) {
         withContext(Dispatchers.Main.immediate) {
             currentCoroutineContext().ensureActive()
             val wv = webView
             val h = host
-            if (destroyed || wv == null || h == null || target.isRecycled || heightPx <= 0) {
+            if (destroyed || wv == null || h == null || heightPx <= 0) {
                 throw ExportRenderException("邮件排版已失效，请重试")
             }
+            fatalError?.let { throw ExportRenderException(it) }
+            val genBefore = generation
+            assertZeroScroll(wv, contextLabel = "绘制前")
             val neededBottom = (contentYPx.toLong() + heightPx.toLong()).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+            val maxWebViewPx = 1_600_000
+            if (neededBottom > maxWebViewPx) {
+                throw ExportRenderException("所选内容超出可排版长度，请缩小范围后重试")
+            }
+            // 布局高度必须在测量/plan 阶段一次性确定；若绘制时仍需改布局（会触发 vh 重排），明确报错而非静默重排。
             if (wv.height < neededBottom) {
-                applySize(h, wv, contentWidthPx, neededBottom)
-                awaitFrames(wv, 2)
+                throw ExportRenderException("渲染视图高度未在排版阶段就绪，请重新生成")
             }
             currentCoroutineContext().ensureActive()
-            if (webView !== wv || destroyed || target.isRecycled) {
-                throw ExportRenderException("邮件排版已失效，请重试")
+            if (webView !== wv || destroyed || generation != genBefore || fatalError != null) {
+                throw ExportRenderException(fatalError ?: "邮件排版已失效，请重试")
             }
-            val clipW = minOf(contentWidthPx, target.width - left).coerceAtLeast(0)
-            val clipH = minOf(heightPx, target.height - top).coerceAtLeast(0)
-            val canvas = Canvas(target)
+            val right = minOf(left + contentWidthPx, maxRight).coerceAtLeast(left)
+            val bottom = minOf(top + heightPx, maxBottom).coerceAtLeast(top)
             val save = canvas.save()
             try {
-                canvas.clipRect(left, top, left + clipW, top + clipH)
+                canvas.clipRect(left, top, right, bottom)
                 canvas.translate(left.toFloat(), (top - contentYPx).toFloat())
                 wv.draw(canvas)
             } finally {
                 canvas.restoreToCount(save)
             }
+            if (webView !== wv || destroyed || generation != genBefore || fatalError != null) {
+                throw ExportRenderException(fatalError ?: "邮件渲染过程中失效，请重试")
+            }
+            assertZeroScroll(wv, contextLabel = "绘制后")
         }
+    }
+
+    private suspend fun assertZeroScroll(wv: WebView, contextLabel: String) {
+        ensureActiveWebView(wv)
+        if (wv.scrollX != 0 || wv.scrollY != 0) {
+            throw ExportRenderException("${contextLabel}检测到页面滚动（scrollX=${wv.scrollX}, scrollY=${wv.scrollY}），导出中止")
+        }
+        val domRaw = evalJs(wv, "window.pageXOffset + ':' + window.pageYOffset", 2_000L)
+        val parts = domRaw?.trim()?.split(':')
+        val dx = parts?.getOrNull(0)?.trim()?.toDoubleOrNull()
+        val dy = parts?.getOrNull(1)?.trim()?.toDoubleOrNull()
+        if (parts?.size != 2 || dx == null || dy == null || !dx.isFinite() || !dy.isFinite()) {
+            ensureActiveWebView(wv)
+            throw ExportRenderException("${contextLabel}无法确认页面零滚动（返回=${domRaw ?: "null"}），导出中止")
+        }
+        if (dx != 0.0 || dy != 0.0) {
+            throw ExportRenderException("${contextLabel}检测到文档滚动偏移（scrollX=$dx, scrollY=$dy），导出中止")
+        }
+        ensureActiveWebView(wv)
+    }
+
+    fun backingHeightPx(): Int = webView?.height ?: 0
+
+    suspend fun resizeBackingExact(neededPx: Int) = withContext(Dispatchers.Main.immediate) {
+        currentCoroutineContext().ensureActive()
+        val wv = webView
+        val h = host
+        if (destroyed || wv == null || h == null) throw ExportRenderException("邮件排版已失效，请重试")
+        assertZeroScroll(wv, "调整视图高度前")
+        val target = neededPx.coerceIn(1, 1_600_000)
+        if (wv.height != target) {
+            applySize(h, wv, contentWidthPx, target)
+            awaitFrames(wv, 2)
+        }
+        if (webView !== wv || destroyed) throw ExportRenderException("邮件排版已失效，请重试")
+        assertZeroScroll(wv, "调整视图高度后")
+    }
+
+    suspend fun awaitLayoutFrames(count: Int) = withContext(Dispatchers.Main.immediate) {
+        val wv = webView ?: throw ExportRenderException("邮件排版已失效，请重试")
+        if (destroyed) throw ExportRenderException("邮件排版已失效，请重试")
+        awaitFrames(wv, count)
+    }
+
+    fun currentContentWidthPx(): Int = contentWidthPx
+
+    /** 离屏视图同样复用 measureExportRange（必须在主线程、load 成功后调用）。 */
+    suspend fun measure(document: ExportRangeDocument): ExportRangeLayout {
+        val wv = webView
+        if (wv == null || destroyed) throw ExportRenderException("邮件排版已失效，请重试")
+        return measureExportRange(wv, document)
+    }
+
+    /** 自定义窗口文档需要让窗口底部像素进入 WebView 可视 backing，防止超视口区域未光栅化。 */
+    suspend fun ensureContentHeightPx(neededPx: Int) = withContext(Dispatchers.Main.immediate) {
+        currentCoroutineContext().ensureActive()
+        val wv = webView
+        val h = host
+        if (destroyed || wv == null || h == null) throw ExportRenderException("邮件排版已失效，请重试")
+        val safeNeeded = neededPx.coerceIn(1, 1_600_000)
+        if (wv.height < safeNeeded) {
+            applySize(h, wv, contentWidthPx, safeNeeded)
+            awaitFrames(wv, 2)
+        }
+        if (webView !== wv || destroyed) throw ExportRenderException("邮件排版已失效，请重试")
     }
 
     fun destroy() {
         destroyed = true
+        generation++
         val wv = webView
         val h = host
         webView = null
         host = null
         pageFinishedCont?.let { if (it.isActive) it.cancel() }
         pageFinishedCont = null
-        val cleanup: () -> Unit = {
-            runCatching {
-                pageFinishedCont = null
-                if (wv != null) {
-                    wv.stopLoading()
-                    wv.webViewClient = WebViewClient()
-                    wv.webChromeClient = WebChromeClient()
-                    (wv.parent as? ViewGroup)?.removeView(wv)
-                    wv.removeAllViews()
-                    wv.destroy()
-                }
-                if (h != null) {
-                    (h.parent as? ViewGroup)?.removeView(h)
-                    h.removeAllViews()
-                }
-            }
-        }
-        if (Looper.myLooper() == Looper.getMainLooper()) cleanup()
-        else Handler(Looper.getMainLooper()).post(cleanup)
+        val runCleanup: () -> Unit = { cleanupViews(wv, h, allowStopLoading = true) }
+        if (Looper.myLooper() == Looper.getMainLooper()) runCleanup()
+        else Handler(Looper.getMainLooper()).post { runCleanup() }
     }
 
     private fun clearViews() {
@@ -274,24 +372,26 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
         host = null
         pageFinishedCont?.let { if (it.isActive) it.cancel() }
         pageFinishedCont = null
-        val cleanup: () -> Unit = {
-            runCatching {
-                if (wv != null) {
-                    wv.stopLoading()
-                    wv.webViewClient = WebViewClient()
-                    wv.webChromeClient = WebChromeClient()
-                    (wv.parent as? ViewGroup)?.removeView(wv)
-                    wv.removeAllViews()
-                    wv.destroy()
-                }
-                if (h != null) {
-                    (h.parent as? ViewGroup)?.removeView(h)
-                    h.removeAllViews()
-                }
-            }
+        val allowStop = fatalError == null
+        val runCleanup: () -> Unit = { cleanupViews(wv, h, allowStopLoading = allowStop) }
+        if (Looper.myLooper() == Looper.getMainLooper()) runCleanup()
+        else Handler(Looper.getMainLooper()).post { runCleanup() }
+    }
+
+    /** 各步骤独立 runCatching：任何一步抛错都不会跳过后续 detach/destroy 或宿主清理。仅在主线程执行。 */
+    private fun cleanupViews(wv: WebView?, h: FrameLayout?, allowStopLoading: Boolean) {
+        if (wv != null) {
+            if (allowStopLoading) runCatching { wv.stopLoading() }
+            runCatching { wv.webViewClient = WebViewClient() }
+            runCatching { wv.webChromeClient = WebChromeClient() }
+            runCatching { (wv.parent as? ViewGroup)?.removeView(wv) }
+            runCatching { wv.removeAllViews() }
+            runCatching { wv.destroy() }
         }
-        if (Looper.myLooper() == Looper.getMainLooper()) cleanup()
-        else Handler(Looper.getMainLooper()).post(cleanup)
+        if (h != null) {
+            runCatching { (h.parent as? ViewGroup)?.removeView(h) }
+            runCatching { h.removeAllViews() }
+        }
     }
 
     private fun applySize(h: FrameLayout, wv: WebView, width: Int, height: Int) {
@@ -325,8 +425,11 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
 
     private suspend fun ensureActiveWebView(wv: WebView) {
         currentCoroutineContext().ensureActive()
-        if (destroyed || webView !== wv) {
-            throw ExportRenderException(mainFrameError ?: "邮件排版已中断，请重试")
+        if (destroyed || webView !== wv || fatalError != null || mainFrameError != null) {
+            throw ExportRenderException(fatalError ?: mainFrameError ?: "邮件排版已中断，请重试")
+        }
+        if (!wv.isAttachedToWindow || host?.parent == null) {
+            throw ExportRenderException("邮件渲染视图未挂载或已移除，导出中止")
         }
     }
 
@@ -363,24 +466,78 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
         return trimmed
     }
 
-    private suspend fun awaitFrames(wv: WebView, count: Int) {
-        var remaining = count.coerceAtLeast(1)
-        val gate = AtomicBoolean(true)
-        suspendCancellableCoroutine<Unit> { cont ->
-            val r = object : Runnable {
-                override fun run() {
-                    if (!cont.isActive) return
-                    remaining--
-                    if (remaining <= 0) {
-                        if (gate.compareAndSet(true, false)) cont.resume(Unit)
-                    } else {
-                        wv.postOnAnimation(this)
+    /**
+     * 等待 [count] 帧动画回调；视图未 attach、进程死亡、脱离窗口或超时都会立即失败而非无限挂起。
+     * 只 postOnAnimation，绝不滚动 WebView 或使用滚动截图。
+     */
+    private suspend fun awaitFrames(wv: WebView, count: Int) = withContext(Dispatchers.Main.immediate) {
+        ensureActiveWebView(wv)
+        val done = withTimeoutOrNull(5_000L) {
+            var remaining = count.coerceAtLeast(1)
+            val gate = AtomicBoolean(true)
+            suspendCancellableCoroutine<Unit> { cont ->
+                lateinit var r: Runnable
+                val listener = object : View.OnAttachStateChangeListener {
+                    override fun onViewAttachedToWindow(v: View) = Unit
+                    override fun onViewDetachedFromWindow(v: View) {
+                        finishFrameOnMain(cont, gate, wv, this, r, ExportRenderException("邮件渲染视图已脱离窗口，导出中止"))
                     }
                 }
+                r = object : Runnable {
+                    override fun run() {
+                        if (!gate.get() || !cont.isActive) return
+                        if (destroyed || webView !== wv || fatalError != null || !wv.isAttachedToWindow) {
+                            finishFrameOnMain(cont, gate, wv, listener, this, ExportRenderException(fatalError ?: "邮件渲染视图已失效或未挂载，导出中止"))
+                            return
+                        }
+                        remaining--
+                        if (remaining <= 0) {
+                            finishFrameOnMain(cont, gate, wv, listener, this, null)
+                        } else {
+                            wv.postOnAnimation(this)
+                        }
+                    }
+                }
+                wv.addOnAttachStateChangeListener(listener)
+                cont.invokeOnCancellation {
+                    gate.set(false)
+                    // invokeOnCancellation 可在任意线程触发；View/listener 清理统一切回 Main。
+                    val cancelCleanup: () -> Unit = {
+                        runCatching { wv.removeOnAttachStateChangeListener(listener) }
+                        runCatching { wv.removeCallbacks(r) }
+                    }
+                    if (Looper.myLooper() == Looper.getMainLooper()) cancelCleanup()
+                    else Handler(Looper.getMainLooper()).post { cancelCleanup() }
+                }
+                if (!wv.isAttachedToWindow || destroyed || webView !== wv || fatalError != null) {
+                    finishFrameOnMain(cont, gate, wv, listener, r, ExportRenderException(fatalError ?: "邮件渲染视图未挂载，导出中止"))
+                } else {
+                    wv.postOnAnimation(r)
+                }
             }
-            cont.invokeOnCancellation { wv.removeCallbacks(r) }
-            wv.postOnAnimation(r)
+            true
         }
+        if (done == null) {
+            ensureActiveWebView(wv)
+            throw ExportRenderException("等待邮件渲染帧超时，请重试")
+        }
+        ensureActiveWebView(wv)
+    }
+
+    /** 必须在主线程调用：先原子关闭 gate 并清理 listener/callbacks，确认 cont 仍 active 再 resume，杜绝双 resume。 */
+    private fun finishFrameOnMain(
+        cont: CancellableContinuation<Unit>,
+        gate: AtomicBoolean,
+        wv: WebView,
+        listener: View.OnAttachStateChangeListener,
+        r: Runnable,
+        cause: Throwable?,
+    ) {
+        if (!gate.compareAndSet(true, false)) return
+        runCatching { wv.removeOnAttachStateChangeListener(listener) }
+        runCatching { wv.removeCallbacks(r) }
+        if (!cont.isActive) return
+        if (cause != null) cont.resumeWithException(cause) else cont.resume(Unit)
     }
 
     private fun notifyPageFinished() {
@@ -392,9 +549,9 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
     }
 
     private fun notifyLoadError(message: String) {
-        if (pageFinished) return
-        pageFinished = true
+        if (pageFinished || mainFrameError != null) return
         mainFrameError = message
+        pageFinished = true
         val c = pageFinishedCont
         pageFinishedCont = null
         if (c != null && c.isActive) c.resumeWithException(ExportRenderException(message))
@@ -405,8 +562,13 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
             "(function(){try{var im=document.images;for(var i=0;i<im.length;i++){if(!im[i].complete)return 'wait';}" +
                 "if(document.fonts&&document.fonts.status!=='loaded')return 'wait';return 'ok';}catch(e){return 'ok';}})()"
         const val HEIGHT_JS =
-            "(function(){try{var b=document.body,e=document.documentElement;" +
-                "return Math.max(b?b.scrollHeight:0,b?b.offsetHeight:0,e?e.scrollHeight:0,e?e.offsetHeight:0,e?e.clientHeight:0,1);}" +
-                "catch(e){return 0;}})()"
+            "(function(){try{var sy=window.pageYOffset||window.scrollY||0;" +
+                "var b=document.body;if(!b)return 1;var h=1;" +
+                "var kids=b.querySelectorAll('*');" +
+                "for(var i=0;i<kids.length&&i<8000;i++){var t=kids[i].tagName;" +
+                "if(t==='SCRIPT'||t==='STYLE'||t==='HEAD')continue;" +
+                "var kr=kids[i].getBoundingClientRect();" +
+                "if(kr.width>0&&kr.height>0&&kr.bottom+sy>h&&kr.bottom+sy<1e8)h=kr.bottom+sy;}" +
+                "return Math.max(1,Math.ceil(h));}catch(e){return 1;}})()"
     }
 }

@@ -1,9 +1,5 @@
 package app.shixin.mail
 
-import org.jsoup.Jsoup
-import org.jsoup.nodes.Element
-import org.jsoup.nodes.TextNode
-
 internal const val EXPORT_NO_TRANSLATION_REASON = "此邮件尚无可用译文，请先在阅读页翻译"
 
 /** 从阅读页内存状态传入的可选快照；没有可传 null。 */
@@ -12,6 +8,7 @@ internal data class ExportTranslationMemory(
     val aiPlan: TextPlan? = null,
     val aiValues: List<String>? = null,
     val aiComplete: Boolean = false,
+    val language: String = "",
 )
 
 internal sealed class ExportTranslationData {
@@ -51,28 +48,40 @@ internal fun exportPlainParagraphs(plainText: String): String {
     }.joinToString("")
 }
 
-/** 纯函数：内存 AI 完整译文快照是否可直接复用。 */
+internal fun bilingualAiValuesValid(plan: TextPlan, values: List<String>): Boolean {
+    if (values.isEmpty() || values.size != plan.originals.size) return false
+    val translatedIndices = runCatching { plan.batches().flatten() }.getOrNull() ?: return false
+    return translatedIndices.all { values[it].isNotBlank() }
+}
+
+/** 纯函数：内存 AI 完整译文快照是否可直接复用（引擎、原文逐条、语言与完成状态一致）。 */
 internal fun exportMemoryAiData(
     memory: ExportTranslationMemory?, source: String, html: String?,
+    language: String = "",
 ): ExportTranslationData.Ai? {
-    if (memory == null || !memory.aiComplete) return null
+    if (memory == null || memory.engine != "ai" || !memory.aiComplete) return null
     val plan = memory.aiPlan ?: return null
     val values = memory.aiValues ?: return null
-    if (values.isEmpty()) return null
-    val expected = runCatching { TextPlan.make(source, html).originals.size }.getOrNull() ?: return null
-    if (plan.originals.size != expected || values.size != expected) return null
+    if (!bilingualAiValuesValid(plan, values)) return null
+    if (language.isNotBlank() &&
+        (memory.language.isBlank() || !bilingualLanguageMatches(memory.language, language))
+    ) return null
+    // Rebuild the exact plan for current (source, html): rejects same-count different source text,
+    // rich/plain downgrades (TextPlan.make fallback) and long-line split differences.
+    val current = runCatching { TextPlan.make(source, html) }.getOrNull() ?: return null
+    if (current.originals != plan.originals || current.rich != plan.rich) return null
     return ExportTranslationData.Ai(plan, values)
 }
 
 /** 纯函数：Google 缓存译文仅完整且非空时可用。 */
 internal fun exportGoogleData(plan: GooglePlan, result: GoogleResult?): ExportTranslationAvailability =
-    if (result != null && result.complete && result.chunks.isNotEmpty()) {
+    if (result != null && bilingualGoogleComplete(plan, result)) {
         ExportTranslationAvailability(ExportTranslationData.Google(plan, result), "")
     } else {
         ExportTranslationAvailability(null, EXPORT_NO_TRANSLATION_REASON)
     }
 
-/** 纯函数：解析 AI 缓存 JSON 数组并校验数量；解析失败/数量不符返回 null。 */
+/** 纯函数：解析 AI 缓存 JSON 数组并校验数量与已译原文非空；解析失败/数量不符返回 null。 */
 internal fun decodeAiExportValues(plan: TextPlan, raw: String?): List<String>? {
     if (raw == null) return null
     return runCatching {
@@ -82,7 +91,7 @@ internal fun decodeAiExportValues(plan: TextPlan, raw: String?): List<String>? {
             if (item !is String) throw IllegalArgumentException("非字符串译文")
             item
         }
-        values.takeIf { values.isNotEmpty() && values.size == plan.originals.size }
+        values.takeIf { bilingualAiValuesValid(plan, values) }
     }.getOrNull()
 }
 
@@ -97,43 +106,59 @@ internal fun buildExportTranslation(
         is ExportTranslationData.Google -> {
             val plan = data.plan
             val result = data.result
+            if (!bilingualGoogleComplete(plan, result)) {
+                return ExportTranslationContent(null, null, null)
+            }
             val displaySubject = googleDisplaySubject(title, plan, result)
             val subject = displaySubject.takeIf { it.isNotBlank() && it != title }
-            val translatedPlain = runCatching { googleDisplayPlain(plain, plan, result) }.getOrDefault(plain)
+            // Validate target language consistency when language label/code is supplied.
+            val langOk = language.isBlank() || bilingualLanguageMatches(
+                googleLanguageCode(language), plan.targetLanguage
+            ) || googleLanguageCode(language) == plan.targetLanguage ||
+                language.trim() == plan.targetLanguage.trim()
+            val translatedPlain = runCatching { googleDisplayPlain(plain, plan, result) }.getOrNull()
             val translatedBody: String? = when {
                 sourceHtml.isBlank() -> null
-                plan.nodeCount == null -> exportPlainParagraphs(translatedPlain).ifBlank { null }
-                else -> {
-                    val out = googleTranslatedHtml(sourceHtml, plan, result)
-                    // 切片结构对不上时回退到纯文本译文段落，避免「仅译文」静默退回原文。
-                    if (out == sourceHtml && translatedPlain != plain) exportPlainParagraphs(translatedPlain) else out
+                plan.nodeCount != null && googleTranslatedHtmlValid(sourceHtml, plan, result) -> {
+                    googleTranslatedHtml(sourceHtml, plan, result)
                 }
+                plan.nodeCount == null && translatedPlain != null -> {
+                    val rebuilt = runCatching { googleTextPlan(title, plain, null, plan.targetLanguage).body }.getOrNull()
+                    if (rebuilt != null && rebuilt.map { it.text } == plan.body.map { it.text }) {
+                        exportPlainParagraphs(translatedPlain).ifBlank { null }
+                    } else null
+                }
+                else -> null
             }
             val bilingualBody: String? = when {
-                sourceHtml.isBlank() -> null
-                plan.nodeCount != null -> googleBilingualHtml(sourceHtml, plan, result).ifBlank { null }
-                else -> exportBilingualPlainHtml(plain, translatedPlain)
+                !langOk || sourceHtml.isBlank() -> null
+                plan.nodeCount != null -> googleBilingualDocumentHtml(sourceHtml, plan, result)
+                else -> googleBilingualPlainHtml(plain, plan, result)
             }
             ExportTranslationContent(subject, translatedBody, bilingualBody)
         }
         is ExportTranslationData.Ai -> {
             val plan = data.plan
             val values = data.values
-            if (values.isEmpty() || values.size != plan.originals.size) {
+            if (!bilingualAiValuesValid(plan, values)) {
                 return ExportTranslationContent(null, null, null)
             }
-            val translatedPlain = runCatching { aiDisplayPlain(plain, plan, values) }.getOrDefault(plain)
+            val plainPlanMatches = !plan.rich && runCatching { TextPlan.make(plain, null).originals }.getOrNull() == plan.originals
+            val translatedPlain = if (plainPlanMatches) runCatching { plan.plain(values, false) }.getOrNull() else null
             val translatedBody: String? = when {
                 sourceHtml.isBlank() -> null
-                plan.rich -> aiTranslatedHtml(sourceHtml, plan, values).ifBlank { null }
-                else -> exportPlainParagraphs(translatedPlain).ifBlank { null }
+                plan.rich -> {
+                    // aiTranslatedHtml returns baseContent unchanged on structural mismatch.
+                    val out = aiTranslatedHtml(sourceHtml, plan, values)
+                    if (out == sourceHtml && hasChangedAiNode(plan, values)) null else out.ifBlank { null }
+                }
+                translatedPlain != null -> exportPlainParagraphs(translatedPlain).ifBlank { null }
+                else -> null
             }
             val bilingualBody: String? = when {
                 sourceHtml.isBlank() -> null
-                plan.rich -> aiBilingualHtml(sourceHtml, plan, values).ifBlank { null }
-                else -> runCatching {
-                    exportPlainParagraphs(plan.plain(values, true)).ifBlank { null }
-                }.getOrNull()
+                plan.rich -> aiBilingualDocumentHtml(sourceHtml, plan, values)
+                else -> aiBilingualPlainHtml(plain, plan, values, complete = true)
             }
             // AI 只翻译正文（TextPlan 不含标题），译文标题保持原标题。
             ExportTranslationContent(null, translatedBody, bilingualBody)
@@ -141,45 +166,12 @@ internal fun buildExportTranslation(
     }
 }
 
-private fun exportBilingualPlainHtml(original: String, translated: String): String? {
-    if (original.isBlank() && translated.isBlank()) return null
-    val origHtml = exportPlainParagraphs(original)
-    val transHtml = exportPlainParagraphs(translated)
-    if (origHtml.isEmpty() || transHtml.isEmpty()) return origHtml.ifEmpty { transHtml }.ifBlank { null }
-    return origHtml + transHtml
-}
+private fun hasChangedAiNode(plan: TextPlan, values: List<String>): Boolean =
+    values.indices.any { plan.originals[it].trim() != values[it].trim() }
 
 /**
- * AI 版「原文+译文」HTML：基于 baseContent 的映射文本节点，译文与原文字间插入 <br> 再写译文
- * （对齐 TextPlan.styled(values, dual=true) 的语义）；结构不匹配时返回 baseContent。
+ * AI 版「原文+译文」HTML（保留旧返回类型供纯映射测试）：严格配对成功返回带 data-sx-pair 的 HTML，
+ * 否则原样返回 baseContent。导出双语字段请使用 aiBilingualDocumentHtml（失败为 null）。
  */
-internal fun aiBilingualHtml(baseContent: String, plan: TextPlan?, values: List<String>?): String {
-    if (baseContent.isEmpty() || plan == null || values == null) return baseContent
-    if (values.size != plan.originals.size) return baseContent
-    val mapping = plan.incrementalNodeIndices ?: return baseContent
-    val nodeCount = plan.domNodeCount ?: return baseContent
-    if (mapping.size != plan.originals.size) return baseContent
-    val doc = Jsoup.parseBodyFragment(baseContent)
-    doc.outputSettings().prettyPrint(false)
-    val nodes = domTextNodes(doc.body())
-    if (nodes.size != nodeCount) return baseContent
-    // 严格校验节点数与源文本一致，任何偏差都不改动原文。
-    for (i in plan.originals.indices) {
-        val nodeIndex = mapping[i]
-        if (nodeIndex !in nodes.indices) return baseContent
-        if (nodes[nodeIndex].wholeText != plan.originals[i]) return baseContent
-    }
-    var changed = false
-    for (i in plan.originals.indices) {
-        val old = plan.originals[i]
-        val value = values[i]
-        if (value.isBlank() || value.trim() == old.trim()) continue
-        val node = nodes[mapping[i]]
-        val text = old.takeWhile { it.isWhitespace() } + value.trim() + old.takeLastWhile { it.isWhitespace() }
-        val br = Element("br")
-        node.after(br)
-        br.after(TextNode(text))
-        changed = true
-    }
-    return if (changed) doc.body().html() else baseContent
-}
+internal fun aiBilingualHtml(baseContent: String, plan: TextPlan?, values: List<String>?): String =
+    aiBilingualDocumentHtml(baseContent, plan, values) ?: baseContent

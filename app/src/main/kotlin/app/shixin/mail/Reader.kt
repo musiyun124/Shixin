@@ -7,6 +7,7 @@ import android.view.ViewGroup
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.Alignment
 import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
@@ -33,6 +34,7 @@ import kotlin.coroutines.resume
     aiPlan:TextPlan?=null,aiValues:List<String>?=null,aiComplete:Boolean=false,aiFailed:Boolean=false,
     fallbackContent:String?=null,
     onRedownload:(()->Unit)?=null,
+    bilingual:Boolean=false,
     fallback:()->Unit
 ){
  val height=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
@@ -96,16 +98,33 @@ import kotlin.coroutines.resume
   return
  }
  val baseContent=rendered.content
+ // Rich bilingual projection: builds its own HTML snapshot without touching incremental node indices.
+ // When closed or invalid, shownContent stays/restores translated-only.
+ val biInputToken=remember(baseContent,googlePlan,googleResult,aiPlan,aiValues,aiComplete,bilingual){Any()}
+ val biGateState by produceState(biInputToken to ReaderBilingualGate(null,false,computing=bilingual),biInputToken){
+  val token=biInputToken
+  if(!bilingual){value=token to ReaderBilingualGate(null,false,false);return@produceState}
+  value=token to ReaderBilingualGate(null,false,computing=true)
+  val gate=withContext(Dispatchers.Default){
+   resolveReaderBilingualHtml(baseContent,googlePlan,googleResult,aiPlan,aiValues,aiComplete,true)
+  }
+  if(biInputToken===token)value=token to gate
+ }
+ val bilingualGate=currentBilingualGate(biGateState,biInputToken,bilingual)
+ val bilingualResultUsableNow=remember(googlePlan,googleResult,aiPlan,aiValues,aiComplete,bilingual){
+  readerBilingualResultUsable(googlePlan,googleResult,aiPlan,aiValues,aiComplete,bilingual)
+ }
  var shownContent by remember(baseContent){mutableStateOf(baseContent)}
  val renderGeneration=remember(baseContent){GoogleRequestGeneration()}
  BoxWithConstraints(Modifier.fillMaxWidth()) {
  val designWidth=rendered.designWidth
  val viewport=if(designWidth!=null && designWidth>maxWidth.value) "width=$designWidth" else "width=device-width,initial-scale=1"
  key(baseContent,size,viewport,dark){
-  val content=shownContent
+  val content:String=(if(bilingual)bilingualGate.html else null)?:shownContent
   var reloadTick by remember{mutableIntStateOf(0)}
   val page=remember(content,size,viewport,reloadTick,dark){WebPage(mailHtml(content,size,viewport,dark,googleIncrementalNonce()))}
-  val isBase=content==baseContent
+  val isBiProjection=bilingual && bilingualGate.html!=null
+  val isBase=content==baseContent && !isBiProjection
   val context = LocalContext.current
   var pendingLink by remember { mutableStateOf<Uri?>(null) }
   pendingLink?.let { link ->
@@ -136,7 +155,8 @@ import kotlin.coroutines.resume
     }
    }
   }
-  LaunchedEffect(googlePlan,aiPlan){
+  LaunchedEffect(googlePlan,aiPlan,isBiProjection,baseContent){
+   if(isBiProjection)return@LaunchedEffect
    val gen=renderGeneration.start()
    val gPlan=googlePlan
    val aPlan=aiPlan
@@ -174,7 +194,7 @@ import kotlin.coroutines.resume
     snapshotFlow{latestResult}.conflate().collect{
      val current=latestResult
      if(!renderGeneration.isCurrent(gen))return@collect
-     if(!fallbackMode && readerIncrementalCommit(gPlan,current)){
+     if(!fallbackMode && !isBiProjection && readerIncrementalCommit(gPlan,current)){
       val edits=withContext(Dispatchers.Default){googleIncrementalEdits(gPlan,current)}
       if(!renderGeneration.isCurrent(gen) || !readerResultCurrent(current,latestResult))return@collect
       if(edits==null){
@@ -223,7 +243,7 @@ import kotlin.coroutines.resume
     val currentValues=latestAiValues ?: plan.originals
     val terminal=latestAiTerminal
     if(!renderGeneration.isCurrent(gen))return@collect
-    if(!fallbackMode){
+    if(!fallbackMode && !isBiProjection){
      val edits=withContext(Dispatchers.Default){aiIncrementalEdits(plan,currentValues)}
      if(!renderGeneration.isCurrent(gen) || currentValues!=latestAiValues)return@collect
      if(edits==null){
@@ -357,7 +377,31 @@ import kotlin.coroutines.resume
    T("正在排版…",13,c=colors.onSurfaceVariant,m=Modifier.padding(vertical=4.dp))
   }
  }
+ if(bilingual){
+  val hint=when {
+   !bilingualResultUsableNow -> "双语仅在完整翻译完成后可用，当前仍显示译文"
+   bilingualGate.computing -> "正在准备双语对照…"
+   bilingualGate.html==null -> "原文与译文未能可靠配对，已保持仅译文显示（不会重译）"
+   else -> null
+  }
+  if(hint!=null){
+   T(hint,12,c=colors.onSurfaceVariant,lines=2,m=Modifier.fillMaxWidth().align(Alignment.BottomCenter).padding(vertical=2.dp,horizontal=6.dp))
+  }
  }
+ }
+}
+
+/**
+ * Returns the ready bilingual gate only when it was computed for the current input token and bilingual
+ * is still enabled; otherwise returns a non-projecting gate so stale mail/result snapshots never display.
+ */
+internal fun currentBilingualGate(
+    state: Pair<Any, ReaderBilingualGate>?,
+    token: Any,
+    bilingual: Boolean,
+): ReaderBilingualGate {
+    if (!bilingual || state == null || state.first !== token) return ReaderBilingualGate(null, false)
+    return state.second
 }
 
 /**

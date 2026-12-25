@@ -11,6 +11,8 @@ internal data class ExportConfig(
     val content: ExportContent = ExportContent.ORIGINAL,
     val quality: ExportQuality = ExportQuality.HD,
     val showLogo: Boolean = false,
+    val scope: ExportScope = ExportScope.FULL,
+    val selection: ExportSelection? = null,
 )
 
 internal object ExportMetrics {

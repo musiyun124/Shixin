@@ -130,6 +130,68 @@ internal class GoogleMail(private val bearer:String){
   require(gid.isNotBlank() && gid!="." && gid!="..")
   return "messages/${Uri.encode(gid)}"
  }
+ // Dedicated original-message fetch: does not alter legacy get/request payload behavior.
+ // Streams a bounded JSON response, validates id/raw and strictly decodes base64url.
+ internal suspend fun rawMessage(gid:String,maxBytes:Long=EML_MAX_BYTES,isCancelled:()->Boolean={false}):ByteArray {
+  if(gid.isBlank()||gid=="."||gid==".."||gid.length>512)throw EmlInvalidSourceException()
+  val job=kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+  if(job==null)throw java.util.concurrent.CancellationException()
+  if(isCancelled()||!job.isActive||Thread.currentThread().isInterrupted)throw kotlinx.coroutines.CancellationException()
+  return kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO){
+  val path=messagePath(gid)+"?format=raw&fields=id,raw"
+  val c=URL("https://gmail.googleapis.com/gmail/v1/users/me/$path").openConnection() as HttpsURLConnection
+  val handle=job.invokeOnCompletion{c.disconnect()}
+  try{
+   c.instanceFollowRedirects=false;c.useCaches=false;c.connectTimeout=12000;c.readTimeout=20000
+   c.setRequestProperty("Authorization","Bearer $bearer")
+   c.setRequestProperty("Accept","application/json")
+   val status=c.responseCode
+   if(isCancelled()||Thread.currentThread().isInterrupted)throw java.util.concurrent.CancellationException()
+   if(status!=200){
+    val errBody=if(status==403||status==429)errorBody(c) else ""
+    when(gmailHttpOutcome(status,errBody)){
+     GmailHttpOutcome.CONSENT -> throw EmlAuthException()
+     GmailHttpOutcome.RATE_LIMITED -> throw EmlNetworkException(GmailRateLimited())
+     GmailHttpOutcome.NOT_FOUND -> throw EmlInvalidSourceException(GmailNotFound())
+     else -> throw EmlNetworkException(java.io.IOException("HTTP $status"))
+    }
+   }
+   if(c.contentLengthLong>EML_MAX_JSON_BYTES)throw EmlTooLargeException()
+   // Scope byte buffer to JSON string decoding so raw bytes buffer is collectible before base64 decode.
+   val jsonText=try{readBoundedText(c.inputStream,EML_MAX_JSON_BYTES,isCancelled)}
+    catch(oom:OutOfMemoryError){throw EmlTooLargeException(oom)}
+   try{
+    return@withContext decodeGmailRawJson(jsonText,gid,maxBytes)
+   }catch(oom:OutOfMemoryError){throw EmlTooLargeException(oom)}
+  }catch(ce:java.util.concurrent.CancellationException){throw ce}
+   catch(e:EmlException){throw e}
+   catch(e:java.net.SocketTimeoutException){throw EmlNetworkException(e)}
+   catch(e:java.io.IOException){throw EmlNetworkException(e)}
+   catch(e:org.json.JSONException){throw EmlCorruptException(e)}
+   finally{handle.dispose();c.disconnect()}
+  }
+ }
+ private fun readBoundedText(stream:java.io.InputStream,maxBytes:Int,isCancelled:()->Boolean):String{
+  val out=java.io.ByteArrayOutputStream(minOf(65536,maxBytes))
+  val buf=ByteArray(32768)
+  var total=0L
+  try{
+   stream.use{input->
+    while(true){
+     if(isCancelled()||Thread.currentThread().isInterrupted)throw java.util.concurrent.CancellationException()
+     val n=input.read(buf)
+     if(n<0)break
+     if(n==0)continue
+     total+=n
+     if(total>maxBytes)throw EmlTooLargeException()
+     out.write(buf,0,n)
+    }
+   }
+  }catch(ce:java.util.concurrent.CancellationException){throw ce}
+   catch(e:EmlException){throw e}
+   catch(e:java.io.IOException){throw EmlNetworkException(e)}
+  return String(out.toByteArray(),Charsets.UTF_8)
+ }
  private fun messageLabels(msg:JSONObject,gid:String):Set<String>? {
   check(msg.opt("id")==gid)
   if(!msg.has("labelIds"))return null
