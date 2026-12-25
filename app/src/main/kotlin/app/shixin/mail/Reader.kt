@@ -530,8 +530,8 @@ private fun mailWebView(
  loadDataWithBaseURL("https://mail.invalid/",layer.page.html,"text/html","UTF-8",null)
 }
 
-private fun encodeRender(r:RenderedMail)=JSONObject().put("c",r.content).put("m",r.missing).put("w",r.designWidth?:JSONObject.NULL).toString()
-private fun decodeRender(raw:String):RenderedMail{
+internal fun encodeRender(r:RenderedMail)=JSONObject().put("c",r.content).put("m",r.missing).put("w",r.designWidth?:JSONObject.NULL).toString()
+internal fun decodeRender(raw:String):RenderedMail{
  val o=JSONObject(raw)
  val w=if(o.isNull("w"))null else o.getInt("w")
  return RenderedMail(o.getString("c"),o.optInt("m"),w)

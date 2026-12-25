@@ -1556,6 +1556,8 @@ class MainActivity: ComponentActivity(){
         val acc=accounts.firstOrNull{it.slot==current.slot}
         if(acc==null){LaunchedEffect(stack.lastOrNull()){if(stack.lastOrNull()=="reader")backFrom("reader")}}
         else {
+         val exportVisible=remember(current.identity){mutableStateOf(false)}
+         var exportMemory by remember(current.identity){mutableStateOf<ExportTranslationMemory?>(null)}
          val translating=current.identity in translatingIds
          val labels=listOf("转发",if(current.star)"取消收藏" else "收藏","删除",if(translating)"原文" else "翻译")
          val icons=remember(current.star,translating){listOf(readerForwardIcon,readerIcon(1,current.star),readerTrashIcon,readerIcon(2,false))}
@@ -1581,7 +1583,10 @@ class MainActivity: ComponentActivity(){
           },
            colors=com.itos.coui.topappbar.CouiTopAppBarDefaults.colors(backgroundColor=Color.Transparent),
            navigationIcon={RoundBack{backFrom("reader")}},
-           actions={TopIconAction(readerPencilIcon,"回复",!busy && current.body!=null){editor=EditDraft(acc,respond(current,false));push("editor")}})},
+           actions={
+            TopIconAction(readerDownloadIcon,"导出长图",current.body!=null){exportVisible.value=true}
+            TopIconAction(readerPencilIcon,"回复",!busy && current.body!=null){editor=EditDraft(acc,respond(current,false));push("editor")}
+           })},
           bottomBar={
            Row(Modifier.offset{readerBarOffset}.fillMaxWidth().navigationBarsPadding().padding(10.dp),horizontalArrangement=Arrangement.Center){
             if(android.os.Build.VERSION.SDK_INT>=34){
@@ -1603,6 +1608,11 @@ class MainActivity: ComponentActivity(){
             val googlePageActive=googleReaderPageActive(stack.lastOrNull(),pagerState.settledPage,page)
             val googleState=remember(pageAcc.owner,mail.identity,mail.messageId,mail.title,mail.body,mail.html,translationLanguage){GoogleReaderState()}
             val aiState=remember(pageAcc.owner,mail.identity,mail.messageId,mail.title,mail.body,mail.html,translationLanguage){AiReaderState()}
+            SideEffect {
+             if(page==pagerState.settledPage && mail.identity==current.identity){
+              exportMemory=ExportTranslationMemory(engine = readerTranslationEngine ?: "google", aiPlan = aiState.plan, aiValues = aiState.values, aiComplete = aiState.complete)
+             }
+            }
             Column(Modifier.fillMaxSize().verticalScroll(readerScroll).padding(start=12.dp,end=12.dp,top=pad.calculateTopPadding()+8.dp,bottom=pad.calculateBottomPadding()+16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
              T(if(googleActive)googleDisplaySubject(mail.title,googleState.plan,googleState.result) else mail.title,22,true,m=Modifier.animateContentSize(),lines=10)
              val shown=contactDisplay(mail.from,senderLabel(mail.from),contactBook,ownAddresses)
@@ -1692,6 +1702,7 @@ class MainActivity: ComponentActivity(){
            }
           }
          }
+         MailExportSheet(exportVisible,current,acc,vault,translationLanguage,readerTranslationEngine ?: "google",exportMemory)
          MailChoices(languagePicker && (readerTranslationEngine=="ai" || readerTranslationEngine=="google"),"翻译语言",TRANSLATION_LANGUAGES,TRANSLATION_LANGUAGES.indexOf(translationLanguage),{languagePicker=false}){ idx->
           val picked=TRANSLATION_LANGUAGES[idx]
           translationLanguage=picked;languagePicker=false
@@ -2022,6 +2033,7 @@ private fun readerStroke(name:String,path:String,width:Float=1.85f)=ImageVector.
  pathData=androidx.compose.ui.graphics.vector.PathParser().parsePathString(path).toNodes(),
  stroke=SolidColor(Color.Black),strokeLineWidth=width,strokeLineCap=StrokeCap.Round,strokeLineJoin=StrokeJoin.Round).build()
 private val readerPencilIcon by lazy{readerStroke("ReplyPencil","M4 20L4 16L15 5L19 9L8 20Z M13.5 6.5L17.5 10.5")}
+private val readerDownloadIcon by lazy{readerStroke("Download","M12 4V15 M7.5 10.5L12 15L16.5 10.5 M5 19.5H19")}
 private val readerForwardIcon by lazy{readerStroke("Forward","M14 5L21 11L14 17V13Q6 13 3 20Q3 9 14 9Z")}
 private val readerTrashIcon by lazy{readerStroke("ReaderTrash","M3 6H21 M9 6V3H15V6 M5 6L6 20Q6 21 8 21H16Q18 21 18 20L19 6 M10 10V17 M14 10V17")}
 private val selectAllIcon by lazy{
