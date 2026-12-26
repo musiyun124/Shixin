@@ -1044,7 +1044,7 @@ fun main() {
         checkingTranslation = false,
         contentWarning = EXPORT_NO_TRANSLATION_REASON,
     ) == EXPORT_NO_TRANSLATION_REASON)
-    expect(EML_MAX_SIZE_INFO_NOTICE.contains("16 MiB") && EML_MANUAL_SAVE_INFO_NOTICE.contains("点击「保存」"))
+    expect(EML_MAX_SIZE_INFO_NOTICE.contains("16 MiB") && EML_MANUAL_SAVE_INFO_NOTICE.contains("点击「下载」"))
 
     println("ExportCheck OK: $exportAssertionCount assertions passed")
 }

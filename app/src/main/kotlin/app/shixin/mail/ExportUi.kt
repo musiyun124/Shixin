@@ -52,6 +52,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -286,6 +287,7 @@ private fun ExportWorkingCard(
 private fun ExportEmlInfoCard(
     info: EmlInfo,
     phase: EmlPhase,
+    sizeLoading: Boolean = false,
 ) {
     val palette = CouiTheme.colorScheme
     val errorColor = CouiDialogDefaults.colors(CouiTheme.isDark).destructive
@@ -304,7 +306,7 @@ private fun ExportEmlInfoCard(
                 .padding(horizontal = 12.dp, vertical = 9.dp),
             verticalArrangement = Arrangement.spacedBy(5.dp),
         ) {
-            emlInfoRows(info).forEach { (label, value) ->
+            emlInfoRows(info, sizeLoading).forEach { (label, value) ->
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
                     BasicText(
                         text = label,
@@ -344,7 +346,7 @@ private fun ExportEmlInfoCard(
                     verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     BasicText(
-                        text = "正在下载并保存完整原始邮件（上限 16 MiB）…",
+                        text = "正在下载完整原始邮件（上限 16 MiB）…",
                         style = compactExportTextStyle(palette.onSurface, 12, 16, FontWeight.Medium),
                         maxLines = 2,
                     )
@@ -369,9 +371,8 @@ private fun ExportEmlActionFooter(
     onCancel: () -> Unit,
     onRetry: () -> Unit,
     onShare: (EmlSaved) -> Unit,
-    onClose: () -> Unit,
-    onBackToImage: () -> Unit,
     footerPull: Dp = 0.dp,
+    onFooterHeightPx: (Int) -> Unit = {},
 ) {
     val palette = CouiTheme.colorScheme
     val errorColor = CouiDialogDefaults.colors(CouiTheme.isDark).destructive
@@ -381,6 +382,8 @@ private fun ExportEmlActionFooter(
 
     Column(
         modifier = Modifier
+            // Measured outside the pull: reported height + footerPull is the real footer height.
+            .onSizeChanged { onFooterHeightPx(it.height) }
             // Sits in COUI BottomSheet's reserved navigation-bar strip, ~8dp above the screen edge.
             .exportFooterPull(footerPull)
             .fillMaxWidth()
@@ -393,7 +396,7 @@ private fun ExportEmlActionFooter(
             EmlPhase.IDLE, EmlPhase.WORKING -> Unit
             EmlPhase.DONE -> {
                 BasicText(
-                    text = "已保存到 Download/拾信：" + (state.savedName ?: savedItem?.name.orEmpty()) +
+                    text = "已下载到 Download/拾信：" + (state.savedName ?: savedItem?.name.orEmpty()) +
                         (state.savedBytes?.let { "（${formatExportFileSize(it)}）" } ?: ""),
                     style = compactExportTextStyle(palette.accentOnSurface, 11, 15, FontWeight.Medium),
                     maxLines = 2,
@@ -405,7 +408,7 @@ private fun ExportEmlActionFooter(
             EmlPhase.FAILED, EmlPhase.CANCELLED -> {
                 BasicText(
                     text = state.error?.takeIf { it.isNotBlank() }
-                        ?: if (state.phase == EmlPhase.CANCELLED) "已取消保存，可点击重试保存" else "原始邮件下载失败，请稍后重试",
+                        ?: if (state.phase == EmlPhase.CANCELLED) "已取消下载，可点击重试下载" else "原始邮件下载失败，请稍后重试",
                     style = compactExportTextStyle(
                         if (state.phase == EmlPhase.CANCELLED) palette.onSurface else errorColor,
                         11,
@@ -427,35 +430,22 @@ private fun ExportEmlActionFooter(
             )
         }
 
+        // One primary action per phase. Everything the old secondary buttons did is already
+        // reachable without a button: tapping outside the sheet dismisses it
+        // (onDismissRequest = dismissSheet) and tapping the 「长图导出」 card above returns to the
+        // long-image panel (selectEmlMethod / backToImageKeepingConfig).
         when (state.phase) {
-            EmlPhase.IDLE -> {
-                ExportCompactPrimaryButton(text = "保存", enabled = true, onClick = onSaveClick)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ExportSecondaryButton(
-                        text = "返回长图",
-                        modifier = Modifier.weight(1f),
-                        onClick = onBackToImage,
-                    )
-                    ExportSecondaryButton(
-                        text = "不保存并关闭",
-                        modifier = Modifier.weight(1f),
-                        onClick = onClose,
-                    )
-                }
-            }
+            EmlPhase.IDLE -> ExportCompactPrimaryButton(text = "下载", enabled = true, onClick = onSaveClick)
 
-            EmlPhase.WORKING -> {
-                ExportSecondaryButton(text = "取消保存", onClick = onCancel)
-                ExportSecondaryButton(text = "返回长图", onClick = onBackToImage)
-            }
+            EmlPhase.WORKING -> ExportSecondaryButton(text = "取消下载", onClick = onCancel)
 
             EmlPhase.DONE -> {
-                ExportSecondaryButton(
+                ExportCompactPrimaryButton(
                     text = if (manualSharing) "正在打开分享…" else "分享",
                     enabled = savedItem != null && !manualSharing,
                     onClick = {
-                        val item = savedItem ?: return@ExportSecondaryButton
-                        if (manualSharing || state.phase != EmlPhase.DONE) return@ExportSecondaryButton
+                        val item = savedItem ?: return@ExportCompactPrimaryButton
+                        if (manualSharing || state.phase != EmlPhase.DONE) return@ExportCompactPrimaryButton
                         manualSharing = true
                         manualShareNotice = null
                         scope.launch {
@@ -471,19 +461,10 @@ private fun ExportEmlActionFooter(
                         }
                     },
                 )
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ExportSecondaryButton(text = "返回长图", modifier = Modifier.weight(1f), onClick = onBackToImage)
-                    ExportSecondaryButton(text = "完成", modifier = Modifier.weight(1f), onClick = onClose)
-                }
             }
 
-            EmlPhase.FAILED, EmlPhase.CANCELLED -> {
-                ExportCompactPrimaryButton(text = "重试保存", enabled = true, onClick = onRetry)
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    ExportSecondaryButton(text = "返回长图", modifier = Modifier.weight(1f), onClick = onBackToImage)
-                    ExportSecondaryButton(text = "关闭", modifier = Modifier.weight(1f), onClick = onClose)
-                }
-            }
+            EmlPhase.FAILED, EmlPhase.CANCELLED ->
+                ExportCompactPrimaryButton(text = "重试下载", enabled = true, onClick = onRetry)
         }
     }
 }
@@ -683,6 +664,8 @@ private fun ExportImageOptionsBody(
     onRetryImage: () -> Unit,
     onBackToEdit: () -> Unit,
     footerPull: Dp = 0.dp,
+    onBodyHeightPx: (Int) -> Unit = {},
+    onFooterHeightPx: (Int) -> Unit = {},
 ) {
     val palette = CouiTheme.colorScheme
     val errorColor = CouiDialogDefaults.colors(CouiTheme.isDark).destructive
@@ -748,6 +731,7 @@ private fun ExportImageOptionsBody(
                 // absorbs the freed space instead of leaving a gap under the buttons.
                 .weight(1f, fill = true)
                 .verticalScroll(rememberScrollState())
+                .onSizeChanged { onBodyHeightPx(it.height) }
                 .padding(horizontal = 14.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
@@ -830,6 +814,8 @@ private fun ExportImageOptionsBody(
 
         Column(
             modifier = Modifier
+                // Measured outside the pull: reported height + footerPull is the real footer height.
+                .onSizeChanged { onFooterHeightPx(it.height) }
                 // Sits in COUI BottomSheet's reserved navigation-bar strip, ~8dp above the screen edge.
                 .exportFooterPull(footerPull)
                 .fillMaxWidth()
@@ -1076,6 +1062,54 @@ internal fun MailExportSheet(
         }
     }
 
+    // Metadata-only size probe for the original-mail panel. Opening the panel for a mail whose
+    // cached rawSize is still null asks the server once (IMAP RFC822.SIZE / Gmail sizeEstimate);
+    // it never downloads the EML, never writes a file and never shares anything.
+    val emlSizeController = remember(mail.identity, account.generation) { EmlSizeController() }
+    var emlSizeUi by remember(mail.identity, account.generation) { mutableStateOf(EmlSizeUiState()) }
+
+    fun syncEmlSizeState() {
+        emlSizeUi = emlSizeController.state
+    }
+
+    LaunchedEffect(
+        mail.identity, account.generation, sheetState.method, visible.value, mail.rawSize,
+    ) {
+        if (!visible.value || sheetState.method != ExportMethod.EML || mail.rawSize != null) {
+            return@LaunchedEffect
+        }
+        val token = emlSizeController.begin(alreadyKnown = false) ?: return@LaunchedEffect
+        syncEmlSizeState()
+        val targetMail = mail
+        val targetAccount = account
+        val targetStores = emlStores
+        val reading = try {
+            withContext(Dispatchers.IO) {
+                queryOriginalEmlSize(appContext, targetStores, targetAccount, targetMail)
+            }
+        } catch (ce: CancellationException) {
+            throw ce
+        } catch (e: Exception) {
+            null
+        }
+        if (reading == null) {
+            if (emlSizeController.onFailed(token)) syncEmlSizeState()
+            return@LaunchedEffect
+        }
+        if (emlSizeController.onLoaded(token, reading.bytes, reading.approx)) {
+            syncEmlSizeState()
+            // Write the size back so the next open or sync shows it without probing again.
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    targetStores.db(targetAccount.slot).saveRawSize(targetMail, reading.bytes, reading.approx)
+                    updateFolderCacheRawSize(vault, targetAccount, targetMail.uid, reading.bytes, reading.approx)
+                }
+            }
+        } else {
+            syncEmlSizeState()
+        }
+    }
+
     // Only selects the EML method and shows local metadata info. NEVER fetches or saves EML here.
     fun selectEmlMethod() {
         if (draft != null) return
@@ -1111,7 +1145,7 @@ internal fun MailExportSheet(
                     syncEmlState()
                 }
             } catch (ce: CancellationException) {
-                if (emlController.onFailure(token, "已取消保存，可点击重试保存", cancelled = true)) {
+                if (emlController.onFailure(token, "已取消下载，可点击重试下载", cancelled = true)) {
                     emlSavedItem = null
                     syncEmlState()
                 }
@@ -1187,6 +1221,8 @@ internal fun MailExportSheet(
             emlSavedItem = null
             emlController.reset()
             emlUi = EmlSaveUiState()
+            emlSizeController.reset()
+            emlSizeUi = EmlSizeUiState()
         }
     }
 
@@ -1223,6 +1259,21 @@ internal fun MailExportSheet(
         val density = LocalDensity.current
         val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp().value }
         val footerPull = exportFooterPullDp(navBottomDp).dp
+        // Runtime measurements of the content-adaptive panels (header+cards block, natural body
+        // height inside verticalScroll, true pinned footer height). 0 until the first layout, so the
+        // static budget above is used for the first frame and the sheet then snaps to the real
+        // content height instead of leaving the weight(1f) body stretched with dead space.
+        var measuredTopDp by remember(mail.identity, sheetState.method) { mutableStateOf(0f) }
+        var measuredBodyDp by remember(mail.identity, sheetState.method) { mutableStateOf(0f) }
+        var measuredFooterDp by remember(mail.identity, sheetState.method) { mutableStateOf(0f) }
+        val measuredHeightDp = exportMeasuredSheetHeightDp(
+            measuredTopDp = measuredTopDp,
+            measuredBodyDp = measuredBodyDp,
+            measuredFooterDp = measuredFooterDp,
+            navBarInsetDp = navBottomDp,
+            screenHeightDp = screenHeight.toFloat(),
+            footerPullDp = footerPull.value,
+        )
         val targetHeight = when {
             // Fixed-fraction panels: no pulled footer (landscape) or a weight(1f, fill = true) body
             // that already fills the panel (preview / working / failed) -> keep the fraction as is.
@@ -1230,11 +1281,15 @@ internal fun MailExportSheet(
             previewMode || (sheetState.method == ExportMethod.IMAGE && managerState !is ExportState.Idle && managerState !is ExportState.Cancelled) ->
                 maxOf(screenHeight * 0.88f, budget.sheetHeightDp).coerceAtMost(screenHeight * 0.92f).dp
             // Content-adaptive panels with a pinned footer: shrink by the pull so the panel stays
-            // compact and the buttons still end ~8dp above the screen bottom.
+            // compact and the buttons still end ~8dp above the screen bottom. Once the real content
+            // has been measured the measured height wins over the static budget.
             sheetState.method == ExportMethod.EML ->
-                exportSheetHeightDp(exportEmlCompactHeightDp(screenHeight.toFloat(), configuration.fontScale, emlUi.phase), footerPull.value).dp
-            screenHeight < 680 -> exportSheetHeightDp((screenHeight.coerceAtLeast(1) * 0.92f).coerceAtMost(1200f), footerPull.value).dp
-            else -> exportSheetHeightDp(budget.sheetHeightDp, footerPull.value).dp
+                (if (measuredHeightDp > 0f) measuredHeightDp
+                else exportSheetHeightDp(exportEmlCompactHeightDp(screenHeight.toFloat(), configuration.fontScale, emlUi.phase), footerPull.value)).dp
+            screenHeight < 680 -> (if (measuredHeightDp > 0f) measuredHeightDp
+                else exportSheetHeightDp((screenHeight.coerceAtLeast(1) * 0.92f).coerceAtMost(1200f), footerPull.value)).dp
+            else -> (if (measuredHeightDp > 0f) measuredHeightDp
+                else exportSheetHeightDp(budget.sheetHeightDp, footerPull.value)).dp
         }
         val palette = CouiTheme.colorScheme
         val sheetColors = CouiDialogDefaults.themeColors(dark).let { base ->
@@ -1259,6 +1314,8 @@ internal fun MailExportSheet(
         ) {
             // Custom compact header in content: avoids COUI SheetToolbar 50dp + 11dp top + 24dp vpad.
             Column(modifier = Modifier.fillMaxWidth().weight(1f, fill = true)) {
+                // Measured header + method-cards block; exportMeasuredSheetHeightDp() needs its real height.
+                Column(modifier = Modifier.fillMaxWidth().onSizeChanged { measuredTopDp = with(density) { it.height.toDp().value } }) {
                 ExportCompactHeader(
                     title = when {
                         previewMode -> "长图预览"
@@ -1268,7 +1325,7 @@ internal fun MailExportSheet(
                     },
                     subtitle = when {
                         previewMode -> null
-                        sheetState.method == ExportMethod.EML -> "先查看邮件信息，确认后再保存"
+                        sheetState.method == ExportMethod.EML -> "先查看邮件信息，确认后再下载"
                         managerState is ExportState.Working -> null
                         else -> "选择导出方式"
                     },
@@ -1288,6 +1345,7 @@ internal fun MailExportSheet(
                         },
                     )
                     Spacer(Modifier.height(4.dp))
+                }
                 }
                 Box(modifier = Modifier.fillMaxWidth().weight(1f, fill = true)) {
                     when {
@@ -1335,13 +1393,17 @@ internal fun MailExportSheet(
                         }
 
                         sheetState.method == ExportMethod.EML -> {
-                            val emlInfo = remember(mail.uid, mail.slot, mail.title, mail.from, mail.time, mail.rawSize, mail.rawSizeApprox) {
+                            // A metadata-only probe result (IMAP RFC822.SIZE / Gmail sizeEstimate) is
+                            // merged in while the cached rawSize is still unknown.
+                            val knownSize = mail.rawSize?.takeIf { it > 0L } ?: emlSizeUi.bytes
+                            val knownApprox = if (mail.rawSize != null) mail.rawSizeApprox else emlSizeUi.approx
+                            val emlInfo = remember(mail.uid, mail.slot, mail.title, mail.from, mail.time, mail.rawSize, mail.rawSizeApprox, knownSize, knownApprox) {
                                 buildEmlInfo(
                                     subjectRaw = mail.title,
                                     senderDisplay = exportSenderDisplay(mail.from),
                                     timeText = stamp(mail.time),
-                                    sizeBytes = mail.rawSize,
-                                    sizeApprox = mail.rawSizeApprox,
+                                    sizeBytes = knownSize,
+                                    sizeApprox = knownApprox,
                                 )
                             }
                             Column(modifier = Modifier.fillMaxSize()) {
@@ -1352,9 +1414,11 @@ internal fun MailExportSheet(
                                         // body above absorbs the freed space instead of leaving a gap.
                                         .weight(1f, fill = true)
                                         .verticalScroll(rememberScrollState())
+                                        // Natural info-card height for exportMeasuredSheetHeightDp().
+                                        .onSizeChanged { measuredBodyDp = with(density) { it.height.toDp().value } }
                                         .padding(top = 2.dp),
                                 ) {
-                                    ExportEmlInfoCard(info = emlInfo, phase = emlUi.phase)
+                                    ExportEmlInfoCard(info = emlInfo, phase = emlUi.phase, sizeLoading = emlSizeUi.loading)
                                 }
                                 ExportEmlActionFooter(
                                     state = emlUi,
@@ -1363,9 +1427,10 @@ internal fun MailExportSheet(
                                     onCancel = { cancelEmlRequest(userRequested = true) },
                                     onRetry = { startExplicitEmlSave() },
                                     onShare = { saved -> shareOriginalEml(ctx, saved) },
-                                    onClose = dismissSheet,
-                                    onBackToImage = { backToImageKeepingConfig() },
                                     footerPull = footerPull,
+                                    onFooterHeightPx = { px ->
+                                        measuredFooterDp = with(density) { px.toDp().value } + footerPull.value
+                                    },
                                 )
                             }
                         }
@@ -1458,6 +1523,12 @@ internal fun MailExportSheet(
                                 },
                                 onBackToEdit = { manager.reset() },
                                 footerPull = footerPull,
+                                onBodyHeightPx = { px ->
+                                    measuredBodyDp = with(density) { px.toDp().value }
+                                },
+                                onFooterHeightPx = { px ->
+                                    measuredFooterDp = with(density) { px.toDp().value } + footerPull.value
+                                },
                             )
                         }
                     }

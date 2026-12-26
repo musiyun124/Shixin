@@ -151,5 +151,46 @@ fun main() {
     check(darkStyle.contains("body{filter:$READER_DARK_FILTER}"))
     check(darkStyle.contains("img,picture,video,canvas,svg{filter:$READER_DARK_FILTER}"))
     check(READER_DARK_FILTER == "invert(1) hue-rotate(180deg)")
+    // v0.6.141 reader-only leading-whitespace trim (the newsletter wrapper is the real-world case:
+    // outer td padding:12px 0 + inner td padding-top:16px = 28dp of dead space above the first block).
+    val newsletter = "<style>@media(max-width:600px){.x{display:block}}</style>" +
+        "<table width=\"100%\"><tbody><tr><td style=\"padding:12px 0\">" +
+        "<table width=\"100%\"><tbody><tr><td style=\"font-size:14px;padding-top:16px\">" +
+        "<img src=\"data:image/png;base64,AAAA\"><p>Hello</p></td></tr></tbody></table>" +
+        "</td></tr></tbody></table>"
+    val trimmed = trimReaderLeadingTopSpace(newsletter)
+    check(trimmed.contains("padding-top:0;") && trimmed.contains("padding-bottom:12px")) { "outer td padding:12px 0 must lose its top 12px and keep its bottom" }
+    check(trimmed.contains("padding-top:6px")) { "inner td padding-top:16px must keep the remaining 6px of the 22px budget" }
+    check(trimmed.contains("font-size:14px")) { "unrelated declarations must survive" }
+    check(trimmed.contains("<img src=\"data:image/png;base64,AAAA\">") && trimmed.contains("<p>Hello</p>")) { "content must be untouched" }
+    check(trimmed.length != newsletter.length)
+    // 12px + 10px used = 22px budget, so the remaining 6px is kept (never a negative padding).
+    check(!trimmed.contains("padding-top:-"))
+    // Budget is capped: a single 60px padding keeps 38px instead of going to zero.
+    val deep = trimReaderLeadingTopSpace("<div style=\"padding-top:60px\"><p>x</p></div>")
+    check(deep.contains("padding-top:38px")) { "trim must be capped at 22px, got $deep" }
+    // Nothing provable to trim -> byte-identical output.
+    check(trimReaderLeadingTopSpace("<p>text</p>") == "<p>text</p>") { "leading text must stop the trim" }
+    check(trimReaderLeadingTopSpace("plain text") == "plain text")
+    check(trimReaderLeadingTopSpace("<img src=x style=\"margin-top:10px\">").contains("margin-top:0")) { "a leading img loses its top margin, then the chain stops" }
+    check(trimReaderLeadingTopSpace("") == "")
+    check(trimReaderLeadingTopSpace("<div style=\"color:red\"><p>x</p></div>").contains("color:red"))
+    // margin-top is used once the padding is gone.
+    val marginOnly = trimReaderLeadingTopSpace("<div style=\"margin:18px 0 0 0\"><p>x</p></div>")
+    check(marginOnly.contains("margin-top:0") && marginOnly.contains("margin-bottom:0")) { "shorthand margin expands to longhands: $marginOnly" }
+    // Elements with their own background keep a 6px floor so text never touches the edge.
+    val band = trimReaderLeadingTopSpace("<td style=\"background:#0b57d0;padding-top:20px\"><span>Hi</span></td>")
+    check(band.contains("padding-top:6px")) { "background band keeps a 6px floor, got $band" }
+    // Comments and style blocks before the first element are skipped, and their bytes are preserved.
+    val commented = trimReaderLeadingTopSpace("<!-- c --><style>p{color:red}</style><div style=\"padding-top:10px\"><p>a</p></div>")
+    check(commented.startsWith("<!-- c --><style>p{color:red}</style>")) { "leading comments/style must be preserved" }
+    check(commented.contains("padding-top:0;")) { "trim still applies after leading style" }
+    // Single-quoted styles and the !important suffix are handled.
+    val quoted = trimReaderLeadingTopSpace("<div style='padding-top:8px !important'><p>a</p></div>")
+    check(quoted.contains("padding-top:0 !important")) { "single-quoted !important padding, got $quoted" }
+    // Units other than px are never rewritten.
+    val em = trimReaderLeadingTopSpace("<div style=\"padding-top:2em\"><p>a</p></div>")
+    check(em == "<div style=\"padding-top:2em\"><p>a</p></div>") { "non-px padding must be left alone" }
+    check(trimReaderLeadingTopSpace(newsletter, maxTrimPx = 0) == newsletter) { "zero budget is a no-op" }
     println("Reader transition: incremental partial commits, terminal fallback, short-page height fallback and stale-result guards OK")
 }

@@ -832,12 +832,100 @@ private suspend fun testExplicitSaveGateAndInfo() {
 
     // 16 MiB cap and filename/size helpers preserved in pure data helpers.
     expect(EML_MAX_BYTES == 16L * 1024L * 1024L)
-    expect(EML_MAX_SIZE_INFO_NOTICE.contains("16 MiB") && EML_MANUAL_SAVE_INFO_NOTICE.contains("「保存」"))
+    expect(EML_MAX_SIZE_INFO_NOTICE.contains("16 MiB") && EML_MANUAL_SAVE_INFO_NOTICE.contains("「下载」"))
     expect(formatExportFileSize(1024L) == "1.0 KB")
+}
+
+private suspend fun testSizeProbeAndInfoLabels() {
+    // v0.6.141: the original-mail panel asks the server for the size only (IMAP RFC822.SIZE /
+    // Gmail sizeEstimate) when the cached rawSize is null. Nothing here may download the EML.
+    val info = buildEmlInfo(
+        subjectRaw = "Isekai Paradise Chapter 10 Released",
+        senderDisplay = "Soultice",
+        timeText = "12-26 06:27",
+        sizeBytes = null,
+        sizeApprox = false,
+    )
+    expect(EML_SIZE_UNKNOWN_LABEL == "下载时获取", { "unknown-size label must read 下载时获取" })
+    expect(EML_SIZE_LOADING_LABEL == "获取中…", { "loading label must read 获取中…" })
+    expect(emlSizeLabel(info) == "下载时获取")
+    expect(emlSizeLabel(info, sizeLoading = true) == "获取中…", { "probe in flight shows 获取中…" })
+    expect(emlInfoRows(info, sizeLoading = true).any { it.first == "大小" && it.second == "获取中…" })
+    // Known size wins over the loading flag and Gmail estimates are labelled 约.
+    val imap = info.copy(sizeBytes = 2_500_000L, sizeApprox = false)
+    expect(emlSizeLabel(imap, sizeLoading = true) == "2.38 MB")
+    val gmail = info.copy(sizeBytes = 2_500_000L, sizeApprox = true)
+    expect(emlSizeLabel(gmail, sizeLoading = true).startsWith("约 "))
+    expect(emlInfoRows(gmail).any { it.first == "大小" && it.second.startsWith("约 ") })
+    // Non-positive sizes are treated as unknown rather than fabricated.
+    expect(emlSizeLabel(info.copy(sizeBytes = 0L)) == "下载时获取")
+
+    // Controller: one probe at a time, never when the size is already known, single-shot per mail.
+    val controller = EmlSizeController()
+    expect(controller.state == EmlSizeUiState())
+    expect(controller.begin(alreadyKnown = true) == null, { "known rawSize must not probe" })
+    val token = controller.begin(alreadyKnown = false)
+    expect(token != null && controller.state.loading)
+    expect(controller.begin(alreadyKnown = false) == null, { "a probe already running must not start a second one" })
+    // Late results for stale tokens are ignored (panel closed / mail switched).
+    expect(!controller.onLoaded(token!! + 1L, 4096L, false))
+    expect(!controller.onFailed(token + 1L))
+    expect(controller.state.loading)
+    // Success: size recorded with its approximation flag, no further probing for this mail.
+    expect(controller.onLoaded(token, 2_500_000L, approx = true))
+    expect(controller.state == EmlSizeUiState(loading = false, bytes = 2_500_000L, approx = true, failed = false))
+    expect(!controller.state.loading && controller.state.settled)
+    expect(controller.begin(alreadyKnown = false) == null, { "a settled probe must not run again" })
+    expect(!controller.onLoaded(token, 1L, false), { "stale success after settle must be ignored" })
+
+    // Failure / no network / no account: falls back to 下载时获取 and does not retry by itself.
+    val failing = EmlSizeController()
+    val failToken = failing.begin(alreadyKnown = false)!!
+    expect(failing.onFailed(failToken))
+    expect(failing.state.failed && !failing.state.loading && failing.state.bytes == null)
+    expect(emlSizeLabel(info, sizeLoading = failing.state.loading) == "下载时获取")
+    expect(failing.begin(alreadyKnown = false) == null, { "a failed probe must not loop" })
+    // Zero/negative readings are a failure, never a fabricated size.
+    val zero = EmlSizeController()
+    val zeroToken = zero.begin(alreadyKnown = false)!!
+    expect(!zero.onLoaded(zeroToken, 0L, false))
+    expect(zero.state.failed && zero.state.bytes == null)
+
+    // Closing the panel / switching mail cancels the probe and forgets the result.
+    val closing = EmlSizeController()
+    val closeToken = closing.begin(alreadyKnown = false)!!
+    closing.reset()
+    expect(closing.state == EmlSizeUiState())
+    expect(!closing.onLoaded(closeToken, 123L, false) && !closing.onFailed(closeToken))
+
+    // The probe reuses the metadata-only IMAP/Gmail size readers, never the raw-EML downloader.
+    val source = java.io.File("app/src/main/kotlin/app/shixin/mail/EmlSource.kt").takeIf { it.exists() }
+        ?.readText(Charsets.UTF_8)
+    if (source != null) {
+        expect(source.contains("queryOriginalEmlSize"), { "EmlSource must expose the metadata-only probe" })
+        val probe = source.substringAfter("internal suspend fun queryOriginalEmlSize", "")
+            .substringBefore("private suspend fun queryImapSize")
+        expect(!probe.contains("format=raw"), { "size probe must never request the raw EML" })
+        expect(!probe.contains("getMimeStream"), { "size probe must never stream the message body" })
+        expect(!probe.contains("exportOriginalEml") && !probe.contains("OutputStream"))
+        val imapProbe = source.substringAfter("private suspend fun queryImapSize", "")
+            .substringBefore("private suspend fun fetchGmailOriginal")
+        expect(imapProbe.contains("FetchProfile.Item.SIZE"), { "IMAP probe must fetch SIZE only" })
+        expect(!imapProbe.contains("getMimeStream"), { "IMAP size probe must not open the mime stream" })
+        expect(!imapProbe.contains("fetchGmailOriginal") && !imapProbe.contains("rawMessage"))
+    }
+    val google = java.io.File("app/src/main/kotlin/app/shixin/mail/GoogleMail.kt").takeIf { it.exists() }
+        ?.readText(Charsets.UTF_8)
+    if (google != null) {
+        val sizeFn = google.substringAfter("internal suspend fun sizeEstimate", "").substringBefore("internal suspend fun rawMessage")
+        expect(sizeFn.contains("format=minimal") && sizeFn.contains("sizeEstimate"), { "Gmail probe reads sizeEstimate only" })
+        expect(!sizeFn.contains("format=raw"), { "Gmail probe must not use format=raw" })
+    }
 }
 
 fun main() = kotlinx.coroutines.runBlocking {
     testExplicitSaveGateAndInfo()
+    testSizeProbeAndInfoLabels()
     testStrictBase64Url()
     testMimeRoundTrips()
     testGmailJsonContract()

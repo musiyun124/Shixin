@@ -333,7 +333,7 @@ internal fun formatExportFileSize(bytes: Long): String {
 }
 
 internal const val EML_MAX_SIZE_INFO_NOTICE = "单封原始邮件上限 16 MiB（16 MB），超大附件邮件请前往网页邮箱下载"
-internal const val EML_MANUAL_SAVE_INFO_NOTICE = "当前仅显示已加载的邮件信息；点击「保存」后才会下载并写入 Download/拾信"
+internal const val EML_MANUAL_SAVE_INFO_NOTICE = "当前仅显示已加载的邮件信息；点击「下载」后才会下载并写入 Download/拾信"
 
 /**
  * Pure explicit-save gate for original EML export. Selecting EML never produces a save token;
@@ -377,7 +377,7 @@ internal class EmlSaveController {
         return token
     }
 
-    /** Cancels in-flight work; user-initiated cancel lands in CANCELLED so 重试保存 is offered. */
+    /** Cancels in-flight work; user-initiated cancel lands in CANCELLED so 重试下载 is offered. */
     fun cancel(userRequested: Boolean): Boolean {
         val wasWorking = state.working
         gate.invalidate()
@@ -385,7 +385,7 @@ internal class EmlSaveController {
             state.copy(
                 phase = EmlPhase.CANCELLED,
                 token = 0L,
-                error = "已取消保存，可点击重试保存",
+                error = "已取消下载，可点击重试下载",
                 savedName = null,
                 savedBytes = null,
             )
@@ -422,6 +422,65 @@ internal class EmlSaveController {
     fun reset() {
         gate.invalidate()
         state = EmlSaveUiState()
+    }
+}
+
+/**
+ * Metadata-only size probe state for the original-mail panel.
+ *
+ * Opening the panel for a mail whose cached `rawSize` is still null asks the server once for
+ * `RFC822.SIZE` (IMAP) or `sizeEstimate` (Gmail, labelled 约). This is display metadata only: it
+ * never starts a download, never writes a file and never shares anything. A single probe is in
+ * flight at a time; closing the panel, switching method or switching mail cancels it, and a late
+ * result for a stale token is ignored.
+ */
+internal data class EmlSizeUiState(
+    val loading: Boolean = false,
+    val bytes: Long? = null,
+    val approx: Boolean = false,
+    val failed: Boolean = false,
+) {
+    val settled: Boolean get() = bytes != null || failed
+}
+
+internal class EmlSizeController {
+    private val gate = ExportRequestGate()
+    var state: EmlSizeUiState = EmlSizeUiState()
+        private set
+
+    /**
+     * Returns a probe token, or null when no probe may run: the size is already known, a probe is
+     * already running, or a previous probe already answered (success or failure) for this mail.
+     */
+    fun begin(alreadyKnown: Boolean): Long? {
+        if (alreadyKnown || state.loading || state.settled) return null
+        val token = gate.next()
+        state = EmlSizeUiState(loading = true)
+        return token
+    }
+
+    /** True only for the still-current probe; the caller then persists the size to the cache. */
+    fun onLoaded(token: Long, bytes: Long, approx: Boolean): Boolean {
+        if (!gate.isCurrent(token) || !state.loading) return false
+        state = if (bytes > 0L) {
+            EmlSizeUiState(bytes = bytes, approx = approx)
+        } else {
+            EmlSizeUiState(failed = true)
+        }
+        return bytes > 0L
+    }
+
+    /** Failure, no network or no usable account: fall back to 下载时获取 and do not retry by itself. */
+    fun onFailed(token: Long): Boolean {
+        if (!gate.isCurrent(token) || !state.loading) return false
+        state = EmlSizeUiState(failed = true)
+        return true
+    }
+
+    /** Leaving the panel or switching mail/method cancels the probe and forgets its result. */
+    fun reset() {
+        gate.invalidate()
+        state = EmlSizeUiState()
     }
 }
 
@@ -463,7 +522,11 @@ internal fun exportCompactBudget(
 
     // Middle (vertically scrollable if ever needed): label(4+16+5=25) + content pills 34 + hint(4+15+3=22)
     // + divider(4+1+6=11) + label 21 + 3 scope rows (3*36=108) + divider 11 + label 21 + quality 34 + switch row 48 + bottom 4.
-    val imageOptionsDp = 25f + 34f + 22f + 11f + 21f + 108f + 11f + 21f + 34f + 48f + 4f // 339dp
+    // The component sum is 339dp, but the real rendered middle block on the test device
+    // (1264x2780, density 2.9744) measures ~310dp: the old budget over-reserved ~29dp, which the
+    // weight(1f, fill = true) body showed as empty space between the content and the pinned footer.
+    // exportMeasuredSheetHeightDp() replaces this estimate with the measured content height at runtime.
+    val imageOptionsDp = 310f
     // Footer pinned outside scroll: vpad 12 + gaps + (optional 15dp reason) + 27dp banner + 44dp CTA.
     val footerDp = (if (hasBlockNotice) 110f else 89f)
     val navBarAllowanceDp = 24f
@@ -495,11 +558,45 @@ internal fun exportEmlCompactHeightDp(
     val safeScreen = screenHeightDp.takeIf { it.isFinite() && it > 0f } ?: 915f
     val scaleExtra = if (fontScale > 1f) (fontScale - 1f).coerceIn(0f, 1.5f) * 180f else 0f
     val fixedTopDp = 16f + 50f + 46f * 2f + 6f + 4f + 4f
-    val infoDp = if (phase == EmlPhase.WORKING) 250f else 214f
-    val footerDp = if (phase == EmlPhase.IDLE || phase == EmlPhase.WORKING) 106f else 148f
+    // Info card measured ~182dp on the test device (the old 214dp left ~32dp of empty space under
+    // the card); WORKING adds the "正在下载…" line + progress bar (~36dp).
+    val infoDp = if (phase == EmlPhase.WORKING) 218f else 182f
+    // Single-button footer: 4dp top + 44dp button + 8dp bottom = 56dp. DONE / FAILED / CANCELLED
+    // add one 15dp notice line plus a 6dp gap = 77dp.
+    val footerDp = if (phase == EmlPhase.IDLE || phase == EmlPhase.WORKING) 56f else 77f
     val natural = fixedTopDp + infoDp + footerDp + 24f + scaleExtra
     val maxAllowed = minOf(safeScreen * EXPORT_COMPACT_MAX_FRACTION, (safeScreen - 28f).coerceAtLeast(320f))
     return minOf(maxAllowed, maxOf(260f, natural))
+}
+
+/**
+ * Content-adaptive sheet height built from runtime-measured heights instead of the static budget.
+ *
+ * [measuredTopDp] is the compact header + method cards block, [measuredBodyDp] the natural height
+ * of the scrollable options/info body (measured inside `verticalScroll`, so it is the full content
+ * height and not the viewport) and [measuredFooterDp] the true pinned footer height (the reported
+ * height plus the footer pull). COUI's BottomSheet reserves [navBarInsetDp] inside `sheetHeight`.
+ *
+ * Returns 0f while any measurement is missing/invalid so callers keep the static budget for the
+ * first frame and never oscillate: the measured body height does not depend on the sheet height,
+ * and when the content is taller than the screen cap the sheet simply stays capped and scrolls.
+ */
+internal fun exportMeasuredSheetHeightDp(
+    measuredTopDp: Float,
+    measuredBodyDp: Float,
+    measuredFooterDp: Float,
+    navBarInsetDp: Float,
+    screenHeightDp: Float,
+    footerPullDp: Float = 0f,
+): Float {
+    if (!measuredTopDp.isFinite() || !measuredBodyDp.isFinite() || !measuredFooterDp.isFinite()) return 0f
+    if (measuredTopDp <= 0f || measuredBodyDp <= 0f || measuredFooterDp <= 0f) return 0f
+    val safeScreen = screenHeightDp.takeIf { it.isFinite() && it > 0f } ?: 915f
+    val nav = if (navBarInsetDp.isFinite() && navBarInsetDp > 0f) navBarInsetDp else 24f
+    val natural = measuredTopDp + measuredBodyDp + measuredFooterDp + nav
+    val maxAllowed = minOf(safeScreen * EXPORT_COMPACT_MAX_FRACTION, (safeScreen - 28f).coerceAtLeast(320f))
+    val base = minOf(maxAllowed, maxOf(320f, natural))
+    return exportSheetHeightDp(base, footerPullDp)
 }
 
 /**

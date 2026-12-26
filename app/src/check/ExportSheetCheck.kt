@@ -362,13 +362,42 @@ fun main() {
     expectSheet(exportSheetHeightDp(516f, -5f) == 516f)
     expectSheet(exportSheetHeightDp(Float.NaN, 24f) == 0f)
     expectSheet(exportSheetHeightDp(0f, 24f) == 0f)
-    // Original-mail panel at 915dp/1x: natural height 172+214+106+24 = 516dp -> 492dp after a 24dp pull.
-    expectSheet(emlIdle == 516f, { "exportEmlCompactHeightDp(915f, 1f, IDLE) expected 516dp, got $emlIdle" })
+    // Original-mail panel at 915dp/1x: natural height 172+182+56+24 = 434dp -> 410dp after a 24dp pull.
+    // (v0.6.141: the info card really renders ~182dp, not 214dp, and the footer is now a single
+    // 44dp primary button, so 56dp instead of 106dp; the old budget left dead space under the card.)
+    expectSheet(emlIdle == 434f, { "exportEmlCompactHeightDp(915f, 1f, IDLE) expected 434dp, got $emlIdle" })
     expectSheet(exportSheetHeightDp(emlIdle, 24f) == emlIdle - 24f)
-    // Long-image options panel at 915dp/1x without a block notice: 172+339+89+24 = 624dp -> 600dp.
-    expectSheet(normalBudget.sheetHeightDp == 624f, { "exportCompactBudget(915f, 1f, false) expected 624dp, got ${normalBudget.sheetHeightDp}" })
+    expectSheet(normalBudget.imageOptionsDp == 310f, { "image options budget must be the measured 310dp, got ${normalBudget.imageOptionsDp}" })
+    expectSheet(exportEmlCompactHeightDp(915f, 1f, EmlPhase.WORKING) == 172f + 218f + 56f + 24f)
+    expectSheet(exportEmlCompactHeightDp(915f, 1f, EmlPhase.DONE) == 172f + 182f + 77f + 24f)
+    expectSheet(exportEmlCompactHeightDp(915f, 1f, EmlPhase.FAILED) == 172f + 182f + 77f + 24f)
+    // Long-image options panel at 915dp/1x without a block notice: 172+310+89+24 = 595dp -> 571dp.
+    expectSheet(normalBudget.sheetHeightDp == 595f, { "exportCompactBudget(915f, 1f, false) expected 595dp, got ${normalBudget.sheetHeightDp}" })
     expectSheet(exportSheetHeightDp(normalBudget.sheetHeightDp, 24f) == normalBudget.sheetHeightDp - 24f)
     expectSheet(normalBudget.sheetHeightDp - 24f >= EXPORT_SHEET_MIN_HEIGHT_DP)
+
+    // ⑧ Runtime-measured height (v0.6.141): the panel is built from the measured header block,
+    // the natural content height inside verticalScroll and the true footer height, so whatever
+    // the static budget over- or under-estimates disappears. The nav-bar inset is the real one
+    // COUI reserves inside sheetHeight, and the pull is applied exactly like exportSheetHeightDp.
+    // Measured 172dp header + 310dp options + 89dp footer + 24dp nav = 595dp -> 571dp after pull.
+    expectSheet(
+        exportMeasuredSheetHeightDp(172f, 310f, 89f, 24f, 915f, 24f) == 571f,
+        { "measured panel must be content+footer+nav-pull, got ${exportMeasuredSheetHeightDp(172f, 310f, 89f, 24f, 915f, 24f)}" },
+    )
+    expectSheet(exportMeasuredSheetHeightDp(172f, 310f, 89f, 24f, 915f, 0f) == 595f, { "three-button nav keeps the full inset" })
+    expectSheet(exportMeasuredSheetHeightDp(172f, 182f, 56f, 24f, 915f, 24f) == 410f, { "measured original-mail panel" })
+    // Real inset is used instead of the 24dp guess: a 40dp three-button inset grows the sheet.
+    expectSheet(exportMeasuredSheetHeightDp(172f, 310f, 89f, 40f, 915f, 0f) == 611f)
+    // Missing / invalid measurements keep the static budget (returns 0).
+    expectSheet(exportMeasuredSheetHeightDp(0f, 310f, 89f, 24f, 915f, 24f) == 0f)
+    expectSheet(exportMeasuredSheetHeightDp(172f, 0f, 89f, 24f, 915f, 24f) == 0f)
+    expectSheet(exportMeasuredSheetHeightDp(172f, 310f, 0f, 24f, 915f, 24f) == 0f)
+    expectSheet(exportMeasuredSheetHeightDp(Float.NaN, 310f, 89f, 24f, 915f, 24f) == 0f)
+    // Tall content stays capped at the screen limit (scroll fallback) and short content floors at 320dp.
+    expectSheet(exportMeasuredSheetHeightDp(172f, 2000f, 89f, 24f, 915f, 0f) <= 915f * EXPORT_COMPACT_MAX_FRACTION + 0.01f)
+    expectSheet(exportMeasuredSheetHeightDp(172f, 10f, 10f, 24f, 915f, 0f) == 320f)
+    expectSheet(exportMeasuredSheetHeightDp(172f, 310f, 89f, 24f, Float.NaN, 24f) == 571f, { "non-finite screen falls back to 915dp" })
 
     println("ExportSheetCheck OK: $sheetAssertCount assertions passed")
 }

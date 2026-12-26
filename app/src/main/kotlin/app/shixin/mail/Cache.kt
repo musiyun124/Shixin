@@ -84,6 +84,18 @@ internal class Cache(ctx:Context,val slot:Int){
  // Single-row lookup without decrypting the whole mailbox; used for flag/body merges.
  fun find(uid:Long):Letter? = synchronized(lock){ if(uid<=0) null else storedGoogleMail(uid) }
  fun save(x:Letter){synchronized(lock){saveLocked(x);MailDataBus.bump()}}
+ // Metadata-only size write-back (IMAP RFC822.SIZE / Gmail sizeEstimate probed on demand).
+ // Keeps every other field untouched and never overwrites an already-known size.
+ fun saveRawSize(mail:Letter,bytes:Long,approx:Boolean):Letter? = synchronized(lock){
+  if(bytes<=0L)return@synchronized null
+  val current=storedGoogleMail(mail.uid) ?: return@synchronized null
+  if(current.slot!=mail.slot)return@synchronized null
+  if((current.rawSize?:-1L)>0L)return@synchronized current
+  val updated=current.copy(rawSize=bytes,rawSizeApprox=approx)
+  saveLocked(updated)
+  MailDataBus.bump()
+  updated
+ }
  fun saveFor(expected:AccountIdentity,x:Letter){synchronized(lock){
   if(accountIdentity(info())!=expected)throw AccountChanged()
   saveLocked(x);MailDataBus.bump()

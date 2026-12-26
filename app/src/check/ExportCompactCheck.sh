@@ -318,8 +318,10 @@ check(has(sheet_body, r"exportSheetHeightDp\(\s*exportEmlCompactHeightDp\([^;]{0
       "original-mail panel height subtracts the footer pull")
 check(has(sheet_body, r"exportSheetHeightDp\(\s*\(screenHeight\.coerceAtLeast\(1\) \* 0\.92f\)\.coerceAtMost\(1200f\)\s*,\s*footerPull\.value\s*\)"),
       "small-screen 92% fallback subtracts the footer pull")
-check(has(sheet_body, r"else -> exportSheetHeightDp\(\s*budget\.sheetHeightDp\s*,\s*footerPull\.value\s*\)\.dp"),
+check(has(sheet_body, r"else exportSheetHeightDp\(\s*budget\.sheetHeightDp\s*,\s*footerPull\.value\s*\)\)\.dp"),
       "long-image options panel height subtracts the footer pull")
+check(sheet_body.count("if (measuredHeightDp > 0f) measuredHeightDp") == 3,
+      "all three content-adaptive branches prefer the runtime-measured height")
 landscape_branch = re.search(r"isLandscape -> [^\n]*", sheet_body)
 check(landscape_branch is not None and "exportSheetHeightDp" not in landscape_branch.group(0),
       "landscape panel keeps its fixed fraction (no pulled footer)")
@@ -372,6 +374,69 @@ check(has(sheet_body, r"onSaveClick\s*=\s*\{\s*startExplicitEmlSave\s*\(\s*\)\s*
 check(has(sheet_body, r"onRetry\s*=\s*\{\s*startExplicitEmlSave\s*\(\s*\)\s*\}"),
       "onRetry wired to startExplicitEmlSave")
 
+# v0.6.141: one primary button per phase. Everything the old secondary buttons did is reachable
+# without a button (tap outside -> onDismissRequest = dismissSheet, tap the 长图导出 card ->
+# selectEmlMethod/backToImageKeepingConfig), so no 返回长图 / 不保存并关闭 / 关闭 / 完成 remain.
+for gone in ["返回长图", "不保存并关闭", "onBackToImage", "text = \"完成\"", "text = \"关闭\""]:
+    check(gone not in footer_body, "EML footer must not keep the secondary action: " + gone)
+for label in ["下载", "取消下载", "重试下载", "分享"]:
+    check(('text = "' + label + '"') in footer_body or ('"正在打开分享…" else "' + label + '"') in footer_body,
+          "EML footer keeps the single primary action: " + label)
+check(has(footer_body, r"EmlPhase\.IDLE -> ExportCompactPrimaryButton\(\s*text = \"下载\""),
+      "IDLE has exactly one primary 下载 button")
+check(has(footer_body, r"EmlPhase\.WORKING -> ExportSecondaryButton\(\s*text = \"取消下载\""),
+      "WORKING has exactly one 取消下载 button")
+check(has(footer_body, r"EmlPhase\.FAILED, EmlPhase\.CANCELLED ->\s*\n\s*ExportCompactPrimaryButton\(\s*text = \"重试下载\""),
+      "FAILED/CANCELLED have exactly one 重试下载 button")
+for phrase in ["已下载到 Download/拾信", "已取消下载，可点击重试下载", "先查看邮件信息，确认后再下载",
+               "点击「下载」后才会下载并写入 Download/拾信", "正在下载完整原始邮件（上限 16 MiB）…"]:
+    check(phrase in ui or phrase in state_src, "EML wording must say 下载: " + phrase)
+for stale in ["已保存到 Download/拾信", "取消保存", "重试保存", "已取消保存", "不保存并关闭",
+              "确认后再保存", "点击「保存」后才会下载", "正在下载并保存完整原始邮件", "保存时获取"]:
+    check(stale not in ui and stale not in state_src and stale not in eml_info_src,
+          "stale EML wording must be gone: " + stale)
+# Tap outside dismisses (onDismissRequest = dismissSheet) and the 长图导出 card returns to the image panel.
+check(has(sheet_body, r"onDismissRequest\s*=\s*dismissSheet"), "tapping outside dismisses the export sheet")
+check(has(sheet_body, r"ExportMethod\.EML -> selectEmlMethod\(\)") and has(sheet_body, r"backToImageKeepingConfig\(\)"),
+      "长图导出 card returns to the image panel")
+check("onClose = dismissSheet" not in footer_body and "onBackToImage" not in footer_body,
+      "EML footer no longer takes close/back callbacks")
+
+# v0.6.141: metadata-only size probe (IMAP RFC822.SIZE / Gmail sizeEstimate), never the EML itself.
+check("EmlSizeController" in ui and "EmlSizeController" in state_src, "EmlSizeController wired in UI + state")
+check("queryOriginalEmlSize" in ui, "sheet calls the metadata-only size probe")
+check(has(ui, r"sheetState\.method != ExportMethod\.EML \|\| mail\.rawSize != null"), "probe only runs for the EML panel with an unknown size")
+check("saveRawSize" in ui and "updateFolderCacheRawSize" in ui, "probe writes the size back to Letter + folder cache")
+check(has(sheet_body, r"knownSize = mail\.rawSize\?\.takeIf \{ it > 0L \} \?: emlSizeUi\.bytes"),
+      "info card merges the probed size while rawSize is unknown")
+check("sizeLoading = emlSizeUi.loading" in sheet_body, "info card shows the probe loading state")
+size_ctrl = state_src.split("class EmlSizeController", 1)[-1].split("internal data class ExportCompactBudget", 1)[0]
+for token in ["fun begin(alreadyKnown: Boolean): Long?", "fun onLoaded(", "fun onFailed(", "fun reset()"]:
+    check(token in size_ctrl, "EmlSizeController missing: " + token)
+check("gate.next()" in size_ctrl and "gate.invalidate()" in size_ctrl, "size probe is single-flight and cancellable")
+check("if (alreadyKnown || state.loading || state.settled) return null" in size_ctrl,
+      "size probe never repeats for a known/settled mail")
+eml_source_src = strip_comments(read(os.path.join(d, "EmlSource.kt")))
+probe_src = eml_source_src.split("internal suspend fun queryOriginalEmlSize", 1)[-1].split("private suspend fun fetchGmailOriginal", 1)[0]
+check("FetchProfile.Item.SIZE" in probe_src, "IMAP size probe fetches SIZE only")
+for forbidden in ["format=raw", "getMimeStream", "OutputStream", "exportOriginalEml", "rawMessage("]:
+    check(forbidden not in probe_src, "size probe must never download the EML: " + forbidden)
+google_size = strip_comments(read(os.path.join(d, "GoogleMail.kt")))
+size_fn = google_size.split("internal suspend fun sizeEstimate", 1)[-1].split("internal suspend fun rawMessage", 1)[0]
+check("format=minimal" in size_fn and "sizeEstimate" in size_fn and "format=raw" not in size_fn,
+      "Gmail size probe reads sizeEstimate only")
+
+# v0.6.141: panel height follows the measured content instead of the static budget.
+check("exportMeasuredSheetHeightDp" in ui and "exportMeasuredSheetHeightDp" in state_src,
+      "sheet height uses the runtime-measured content height")
+check("measuredTopDp" in sheet_body and "measuredBodyDp" in sheet_body and "measuredFooterDp" in sheet_body,
+      "header block, body and footer heights are measured")
+check(sheet_body.count(".onSizeChanged {") >= 2, "onSizeChanged feeds the measured heights")
+check(has(state_src, r"val imageOptionsDp = 310f"), "image options budget calibrated to the measured 310dp")
+check(has(state_src, r"val infoDp = if \(phase == EmlPhase\.WORKING\) 218f else 182f"), "original-mail info budget calibrated to the measured 182dp")
+check(has(state_src, r"val footerDp = if \(phase == EmlPhase\.IDLE \|\| phase == EmlPhase\.WORKING\) 56f else 77f"),
+      "single-button footer budget is 56dp / 77dp")
+
 back_img = body_of(ui, "backToImageKeepingConfig", tokens=["ExportMethod.IMAGE"])
 check(has(back_img, r"leaveEmlState\s*\(\s*\)") and "ExportMethod.IMAGE" in back_img,
       "switching back to IMAGE leaves EML state")
@@ -384,7 +449,13 @@ check("exportOriginalEml" not in leave_body and "shareOriginalEml" not in leave_
 info_card = body_of(ui, "ExportEmlInfoCard", tokens=["EML_MAX_SIZE_INFO_NOTICE"])
 for field_label in ["主题", "发件人", "时间", "格式", "大小", "建议文件名"]:
     check(field_label in eml_info_src, "emlInfoRows missing " + field_label)
-check("EML_SIZE_UNKNOWN_LABEL" in eml_info_src and '"保存时获取"' in eml_info_src, "unknown size label is 保存时获取")
+check("EML_SIZE_UNKNOWN_LABEL" in eml_info_src and '"下载时获取"' in eml_info_src, "unknown size label is 下载时获取")
+check("EML_SIZE_LOADING_LABEL" in eml_info_src and "获取中…" in eml_info_src, "size probe in-flight label is 获取中…")
+check(has(eml_info_src, r"fun emlSizeLabel\(\s*info: EmlInfo,\s*sizeLoading: Boolean = false\s*\)"),
+      "emlSizeLabel takes the size-probe loading flag")
+check(has(eml_info_src, r"if \(size == null\) return if \(sizeLoading\) EML_SIZE_LOADING_LABEL else EML_SIZE_UNKNOWN_LABEL"),
+      "unknown size falls back to 下载时获取 unless a probe is running")
+check(has(eml_info_src, r'return if \(info\.sizeApprox\) "约 \$text" else text'), "Gmail sizeEstimate stays labelled 约")
 check("sizeBytes" in eml_info_src and "sizeApprox" in eml_info_src and "emlSizeLabel" in eml_info_src,
       "EmlInfo uses synced raw size and labels approximate Gmail estimates")
 check("EmlSizeHintCache" not in ui and "EmlSizeHintCache" not in eml_info_src,

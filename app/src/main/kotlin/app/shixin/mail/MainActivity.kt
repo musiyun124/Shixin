@@ -50,6 +50,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.*
@@ -64,6 +65,25 @@ internal val colors @Composable get()=CouiTheme.colorScheme
  BasicText(s,m,style=TextStyle(color=c,fontSize=n.sp,lineHeight=(n*1.42).sp,fontWeight=if(b) FontWeight.SemiBold else FontWeight.Normal),maxLines=lines,overflow=TextOverflow.Ellipsis)
 }
 internal fun Modifier.pill(color:Color)=clip(RoundedCornerShape(23.dp)).background(color)
+
+/**
+ * Reader-only negative margin for the status-bar + segment-control block.
+ *
+ * The reader scroll column uses spacedBy(10.dp) for every item. The segment block is the only
+ * item that should sit tighter, so it reports a height reduced by [top] + [bottom] and places its
+ * content [top] above the slot (same layout trick as ExportCompactUi.exportFooterPull). The gap
+ * above the block becomes 10dp - [top] and the gap below becomes 10dp - [bottom]; every other
+ * list item keeps its 10dp. Nothing is clipped: the block is never the first child of the scroll
+ * column and the scroll container clips at the viewport, not at each slot.
+ */
+internal fun Modifier.readerSegmentGap(top:Dp,bottom:Dp):Modifier =
+ if(top<=0.dp && bottom<=0.dp)this else layout{measurable,constraints->
+  val topPx=top.roundToPx()
+  val bottomPx=bottom.roundToPx()
+  val placeable=measurable.measure(constraints)
+  val reported=(placeable.height-topPx-bottomPx).coerceAtLeast(0)
+  layout(placeable.width,reported){placeable.place(0,-topPx)}
+ }
 class MainActivity: ComponentActivity(){
  private external fun pageSize(n:Int):Int
  private val pendingOpen = mutableStateOf<Int?>(null)
@@ -1765,7 +1785,13 @@ class MainActivity: ComponentActivity(){
              val biSelected=readerSegmentSelected==2 && biSwitchAvailable
              // Keep status bar and segment control in one Column so hiding the bar leaves no extra spacedBy(10.dp) gap.
              if(pageStatusActive || biSwitchAvailable){
-              Column(Modifier.fillMaxWidth()){
+              // Reader-only tightening for this block: net ~0dp from spacedBy above the segments (the 48dp
+              // 详情 pill already contributes ~10dp of invisible bottom padding) and ~2dp below them, while
+              // every other list item keeps its spacedBy(10.dp). While the translation status bar is on
+              // screen it keeps the full 10dp gap above it, so the top pull only applies when the segment
+              // control is the first element of the block.
+              val segmentTopPull=if(pageStatusActive && liveGoogleStatus!=null)0.dp else 10.dp
+              Column(Modifier.fillMaxWidth().readerSegmentGap(top=segmentTopPull,bottom=8.dp)){
               AnimatedVisibility(
                   visible=googleBarVisible,
                   enter=expandVertically(animationSpec=tween(220))+fadeIn(tween(180)),

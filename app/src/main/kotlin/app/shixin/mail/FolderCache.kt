@@ -86,8 +86,43 @@ internal fun saveFolderCache(vault: LocalVault, account: Account, tab: MailTab, 
     }
 }
 
-internal fun clearFolderCache(vault: LocalVault, account: Account) {
+/**
+ * Patches cached folder rows whose uid/slot match with a metadata-only size (IMAP RFC822.SIZE or
+ * Gmail sizeEstimate) so the next open or sync shows the size without probing again.
+ * Rows that already carry a size are left alone; anything unreadable is ignored.
+ */
+internal fun updateFolderCacheRawSize(
+    vault: LocalVault,
+    account: Account,
+    uid: Long,
+    bytes: Long,
+    approx: Boolean,
+) {
+    if (uid <= 0L || bytes <= 0L) return
     runCatching {
+        for (ref in vault.refs(account.owner, LocalVault.FOLDER)) {
+            val raw = vault.read(account.owner, LocalVault.FOLDER, ref) ?: continue
+            val root = runCatching { JSONObject(raw) }.getOrNull() ?: continue
+            if (root.optInt("version") != FOLDER_CACHE_VERSION) continue
+            if (root.optString("owner") != account.owner) continue
+            val rows = root.optJSONArray("items") ?: continue
+            var changed = false
+            for (i in 0 until rows.length()) {
+                val row = rows.optJSONObject(i) ?: continue
+                if (row.optString("uid").toLongOrNull() != uid) continue
+                if (row.optInt("slot") != account.slot) continue
+                if (row.optLong("rs", -1L) > 0L) continue
+                row.put("rs", bytes).put("rsa", approx)
+                changed = true
+            }
+            if (changed) {
+                vault.write(account.owner, LocalVault.FOLDER, ref, root.toString(), FOLDER_CACHE_MAX_BYTES)
+            }
+        }
+    }
+}
+
+internal fun clearFolderCache(vault: LocalVault, account: Account) {    runCatching {
         vault.refs(account.owner, LocalVault.FOLDER).forEach { ref ->
             runCatching { vault.delete(account.owner, LocalVault.FOLDER, ref) }
         }

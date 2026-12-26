@@ -532,7 +532,7 @@ private suspend fun applyIncrementalScript(view:WebView,script:String,waitMs:Lon
  }
 }
 
-private fun mailHtml(content:String,size:Int,viewport:String,dark:Boolean,nonce:String)="""<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="${googleIncrementalCsp(nonce)}"><meta name="viewport" content="$viewport"><style>${readerMobileStyle(size,dark)}</style>${googleIncrementalHelperTag(nonce)}<body>$content</body>"""
+private fun mailHtml(content:String,size:Int,viewport:String,dark:Boolean,nonce:String)="""<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="${googleIncrementalCsp(nonce)}"><meta name="viewport" content="$viewport"><style>${readerMobileStyle(size,dark)}</style>${googleIncrementalHelperTag(nonce)}<body>${trimReaderLeadingTopSpace(content)}</body>"""
 
 private fun mailWebView(
  ctx:Context,layer:ReaderLayer,onReady:()->Unit,onError:()->Unit,onLink:(Uri)->Unit

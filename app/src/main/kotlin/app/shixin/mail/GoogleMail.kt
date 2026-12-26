@@ -130,6 +130,14 @@ internal class GoogleMail(private val bearer:String){
   require(gid.isNotBlank() && gid!="." && gid!="..")
   return "messages/${Uri.encode(gid)}"
  }
+ // Metadata-only size probe: asks Gmail for sizeEstimate (never format=raw / full).
+ internal suspend fun sizeEstimate(gid:String):Long {
+  if(gid.isBlank()||gid=="."||gid==".."||gid.length>512)throw EmlInvalidSourceException()
+  val msg=get("${messagePath(gid)}?format=minimal&fields=id,sizeEstimate",256*1024)
+  val size=msg.optLong("sizeEstimate",-1L)
+  if(size<=0L)throw EmlCorruptException()
+  return size
+ }
  // Dedicated original-message fetch: does not alter legacy get/request payload behavior.
  // Streams a bounded JSON response, validates id/raw and strictly decodes base64url.
  internal suspend fun rawMessage(gid:String,maxBytes:Long=EML_MAX_BYTES,isCancelled:()->Boolean={false}):ByteArray {

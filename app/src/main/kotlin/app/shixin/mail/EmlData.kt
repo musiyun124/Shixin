@@ -332,7 +332,7 @@ internal fun emlFailureText(error: Throwable): String {
             is EmlTooLargeException -> return "原始邮件超过 16MB 导出上限，请前往网页邮箱下载"
             is EmlCorruptException -> return "原始邮件数据不完整或已损坏，请稍后重试"
             is EmlNetworkException -> return "网络连接异常或服务繁忙，请检查网络后重试"
-            is EmlStorageException -> return "保存原始邮件失败，请检查存储空间后重试"
+            is EmlStorageException -> return "下载原始邮件失败，请检查存储空间后重试"
             is javax.mail.AuthenticationFailedException -> return "邮箱登录失败，请检查专用密码或授权码"
             is com.sun.mail.iap.BadCommandException, is com.sun.mail.iap.CommandFailedException ->
                 return "当前邮箱服务器不支持安全读取原始邮件，未修改已读状态"
@@ -343,7 +343,7 @@ internal fun emlFailureText(error: Throwable): String {
             is java.net.UnknownHostException, is javax.net.ssl.SSLException ->
                 return "网络连接异常，请检查网络后重试"
             is java.io.IOException -> return "网络或数据传输异常，请稍后重试"
-            is SecurityException -> return "没有保存或分享文件的权限，请稍后重试"
+            is SecurityException -> return "没有下载或分享文件的权限，请稍后重试"
         }
         cur = cur.cause
         depth++

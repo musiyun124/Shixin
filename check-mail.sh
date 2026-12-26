@@ -69,7 +69,7 @@ if [[ -e app/src/check/TranslationCheck.kt ]]; then sources+=("$d/TextPlan.kt" a
 sources+=("$d/GoogleTextPlan.kt" "$d/GoogleTranslate.kt" "$d/GoogleCacheKey.kt" "$d/GoogleHtmlTranslation.kt" "$d/GoogleIncremental.kt" "$d/GoogleReaderGate.kt" "$d/GoogleStatusBar.kt" "$d/ReaderTransition.kt" "$d/ReaderStyle.kt" app/src/check/GoogleTextPlanCheck.kt app/src/check/GoogleTranslateCheck.kt app/src/check/GoogleCacheKeyCheck.kt app/src/check/GoogleHtmlTranslationCheck.kt app/src/check/GoogleIncrementalCheck.kt app/src/check/GoogleReaderGateCheck.kt app/src/check/GoogleStatusBarCheck.kt app/src/check/ReaderTransitionCheck.kt)
 sources+=("$d/AiStream.kt" "$d/AiIncremental.kt" app/src/check/AiStreamCheck.kt app/src/check/AiIncrementalCheck.kt)
 sources+=("$d/ExportConfig.kt" "$d/ExportPlan.kt" "$d/ExportHtmlBuilder.kt" "$d/ExportTranslation.kt" app/src/check/ExportCheck.kt)
-sources+=("$d/ExportRange.kt" "$d/ExportDocument.kt" "$d/BilingualDocument.kt" "$d/ReaderBilingual.kt" "$d/ExportSheetState.kt" "$d/EmlData.kt" "$tmp/ExportRangeDomPure.kt")
+sources+=("$d/ExportRange.kt" "$d/ExportDocument.kt" "$d/BilingualDocument.kt" "$d/ReaderBilingual.kt" "$d/ExportSheetState.kt" "$d/EmlData.kt" "$d/EmlInfo.kt" "$tmp/ExportRangeDomPure.kt")
 sources+=(app/src/check/ExportRangeCheck.kt app/src/check/BilingualCheck.kt app/src/check/EmlCheck.kt)
 if [[ -e app/src/check/ExportSheetCheck.kt ]]; then sources+=(app/src/check/ExportSheetCheck.kt); fi
 if [[ -e app/src/check/ExportRangeGestureCheck.kt && -e "$d/ExportRangeGestures.kt" ]]; then

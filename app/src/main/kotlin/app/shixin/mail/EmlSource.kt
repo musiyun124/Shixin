@@ -149,6 +149,118 @@ private suspend fun ioEnsureActive() {
     if (Thread.currentThread().isInterrupted) throw CancellationException()
 }
 
+/** Result of the metadata-only probe: bytes plus whether the value is a provider estimate. */
+internal data class EmlSizeReading(val bytes: Long, val approx: Boolean)
+
+/**
+ * Reads only the message size: IMAP `RFC822.SIZE` or Gmail `sizeEstimate` (marked approximate).
+ *
+ * Deliberately separate from [fetchOriginalEmlTo]: no `format=raw`, no `getMimeStream()`, no
+ * output stream, no file and no share. It reuses the same source-identity validation so a stale
+ * cache row cannot probe the wrong message.
+ */
+internal suspend fun queryOriginalEmlSize(
+    context: Context,
+    stores: Accounts,
+    account: Account,
+    mail: Letter
+): EmlSizeReading {
+    val cache = stores.db(account.slot)
+    val callerJob = currentCoroutineContext().job
+    val initial = buildInitialEmlIdentity(account, mail, cache.readEmlSnapshot(account, mail))
+    try {
+        return if (initial.oauth) {
+            val api = try {
+                verifiedGoogle(context.applicationContext, account)
+            } catch (e: NeedsConsent) {
+                throw EmlAuthException(e)
+            } catch (e: java.io.IOException) {
+                throw EmlNetworkException(e)
+            }
+            ioEnsureActive()
+            cache.checkEmlSource(account, mail, initial)
+            val bytes = api.sizeEstimate(initial.gid)
+            ioEnsureActive()
+            cache.checkEmlSource(account, mail, initial)
+            EmlSizeReading(bytes, approx = true)
+        } else {
+            queryImapSize(account, mail, initial, cache)
+        }
+    } catch (ce: CancellationException) {
+        throw ce
+    } catch (e: EmlException) {
+        if (!callerJob.isActive) throw CancellationException()
+        throw e
+    } catch (e: NeedsConsent) {
+        if (!callerJob.isActive) throw CancellationException()
+        throw EmlAuthException(e)
+    } catch (e: GmailNotFound) {
+        throw EmlInvalidSourceException(e)
+    } catch (e: GmailRateLimited) {
+        throw EmlNetworkException(e)
+    } catch (e: AccountChanged) {
+        throw EmlInvalidSourceException(e)
+    } catch (e: javax.mail.AuthenticationFailedException) {
+        throw EmlAuthException(e)
+    } catch (e: javax.mail.FolderClosedException) {
+        throw EmlNetworkException(e)
+    } catch (e: javax.mail.StoreClosedException) {
+        throw EmlNetworkException(e)
+    } catch (e: com.sun.mail.iap.ProtocolException) {
+        throw EmlNetworkException(e)
+    } catch (e: javax.mail.MessagingException) {
+        throw EmlNetworkException(e)
+    } catch (e: java.net.SocketTimeoutException) {
+        throw EmlNetworkException(e)
+    } catch (e: java.io.IOException) {
+        throw EmlNetworkException(e)
+    }
+}
+
+private suspend fun queryImapSize(
+    account: Account,
+    mail: Letter,
+    expected: EmlSourceIdentity,
+    cache: Cache
+): EmlSizeReading {
+    val meta = cache.info()
+    if (!account.address.equals(meta.optString("user"), true) || meta.optBoolean("oauth")) {
+        throw EmlInvalidSourceException()
+    }
+    val explicitCfg: AccountSettings = AccountSettings.from(meta, account.address, false)
+    val ioContext = currentCoroutineContext()
+    val size: Long = runInterruptible(Dispatchers.IO) {
+        withInbox(account.address, expected.key, Folder.READ_ONLY, explicitCfg) { folder ->
+            val isCancelled = { !ioContext.isActive || Thread.currentThread().isInterrupted }
+            if (isCancelled()) throw CancellationException()
+            val validity = folder.uidValidity
+            if (validity !in 1L..0xffffffffL || validity != expected.validity ||
+                folder.mode != Folder.READ_ONLY
+            ) {
+                throw EmlInvalidSourceException()
+            }
+            val found = folder.getMessageByUID(expected.uid) ?: throw EmlInvalidSourceException()
+            val imapMsg = found as? IMAPMessage ?: throw EmlInvalidSourceException()
+            if (folder.getUID(imapMsg) != expected.uid) throw EmlInvalidSourceException()
+            // SIZE only: the body is never fetched, peeked or streamed here.
+            folder.fetch(
+                arrayOf(imapMsg),
+                FetchProfile().apply {
+                    add(FetchProfile.Item.SIZE)
+                    add(UIDFolder.FetchProfileItem.UID)
+                }
+            )
+            val rfcSize = imapMsg.sizeLong
+            if (rfcSize <= 0L) throw EmlCorruptException()
+            if (isCancelled()) throw CancellationException()
+            rfcSize
+        }
+    }
+    ioEnsureActive()
+    cache.checkEmlSource(account, mail, expected)
+    return EmlSizeReading(size, approx = false)
+}
+
 private suspend fun fetchGmailOriginal(
     context: Context,
     account: Account,
