@@ -447,6 +447,7 @@ internal data class ExportCompactBudget(
 internal const val EXPORT_COMPACT_SHEET_FRACTION = 0.73f
 internal const val EXPORT_COMPACT_MAX_FRACTION = 0.94f
 internal const val EXPORT_FOOTER_MAX_PULL_NAV_DP = 32f
+internal const val EXPORT_SHEET_MIN_HEIGHT_DP = 260f
 
 internal fun exportCompactBudget(
     screenHeightDp: Float,
@@ -518,4 +519,22 @@ internal fun exportFooterPullDp(navigationBarBottomDp: Float): Float = when {
     navigationBarBottomDp <= 0f -> 0f
     navigationBarBottomDp > EXPORT_FOOTER_MAX_PULL_NAV_DP -> 0f
     else -> navigationBarBottomDp
+}
+
+/**
+ * Final height of a content-adaptive export panel whose pinned footer is pulled down by
+ * [footerPullDp].
+ *
+ * `Modifier.exportFooterPull` reports `height - pull` and places the footer content `pull` lower, so
+ * the sheet itself has to shrink by the same amount. Otherwise the sheet keeps its old height, the
+ * scroll body above the footer absorbs the freed strip (weight fill = true) and the 24dp that used
+ * to sit below the buttons reappears as a gap between the content and the buttons.
+ *
+ * The result never exceeds the base height and never drops below [EXPORT_SHEET_MIN_HEIGHT_DP]
+ * (or the base height when the base is already shorter than that floor).
+ */
+internal fun exportSheetHeightDp(baseHeightDp: Float, footerPullDp: Float): Float {
+    if (!baseHeightDp.isFinite() || baseHeightDp <= 0f) return 0f
+    val pull = if (footerPullDp.isFinite() && footerPullDp > 0f) footerPullDp else 0f
+    return (baseHeightDp - pull).coerceAtLeast(minOf(EXPORT_SHEET_MIN_HEIGHT_DP, baseHeightDp))
 }

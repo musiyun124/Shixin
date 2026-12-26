@@ -1213,26 +1213,33 @@ internal fun MailExportSheet(
             fontScale = configuration.fontScale,
             hasBlockNotice = hasBlockNotice,
         )
+        // COUI BottomSheet pads its content column with WindowInsets.navigationBars.only(Bottom).
+        // Read here (outside that content lambda) the inset is unconsumed: gesture navigation is
+        // ~24dp and three-button navigation is 40dp+, so only the gesture strip is pulled into by
+        // the pinned footers, landing the lowest button ~8dp above the screen bottom.
+        // Read before targetHeight: a pulled footer reports that much less height, so the
+        // content-adaptive panels must shrink by the same amount or the freed strip shows up as a
+        // gap between the content and the buttons.
+        val density = LocalDensity.current
+        val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp().value }
+        val footerPull = exportFooterPullDp(navBottomDp).dp
         val targetHeight = when {
+            // Fixed-fraction panels: no pulled footer (landscape) or a weight(1f, fill = true) body
+            // that already fills the panel (preview / working / failed) -> keep the fraction as is.
             isLandscape -> (screenHeight.coerceAtLeast(1) * 0.92f).coerceAtMost(1200f).dp
             previewMode || (sheetState.method == ExportMethod.IMAGE && managerState !is ExportState.Idle && managerState !is ExportState.Cancelled) ->
                 maxOf(screenHeight * 0.88f, budget.sheetHeightDp).coerceAtMost(screenHeight * 0.92f).dp
+            // Content-adaptive panels with a pinned footer: shrink by the pull so the panel stays
+            // compact and the buttons still end ~8dp above the screen bottom.
             sheetState.method == ExportMethod.EML ->
-                exportEmlCompactHeightDp(screenHeight.toFloat(), configuration.fontScale, emlUi.phase).dp
-            screenHeight < 680 -> (screenHeight.coerceAtLeast(1) * 0.92f).coerceAtMost(1200f).dp
-            else -> budget.sheetHeightDp.dp
+                exportSheetHeightDp(exportEmlCompactHeightDp(screenHeight.toFloat(), configuration.fontScale, emlUi.phase), footerPull.value).dp
+            screenHeight < 680 -> exportSheetHeightDp((screenHeight.coerceAtLeast(1) * 0.92f).coerceAtMost(1200f), footerPull.value).dp
+            else -> exportSheetHeightDp(budget.sheetHeightDp, footerPull.value).dp
         }
         val palette = CouiTheme.colorScheme
         val sheetColors = CouiDialogDefaults.themeColors(dark).let { base ->
             base.copy(surface = palette.surface)
         }
-        // COUI BottomSheet pads its content column with WindowInsets.navigationBars.only(Bottom).
-        // Read here (outside that content lambda) the inset is unconsumed: gesture navigation is
-        // ~24dp and three-button navigation is 40dp+, so only the gesture strip is pulled into by
-        // the pinned footers, landing the lowest button ~8dp above the screen bottom.
-        val density = LocalDensity.current
-        val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp().value }
-        val footerPull = exportFooterPullDp(navBottomDp).dp
 
         BottomSheet(
             visible = visible,

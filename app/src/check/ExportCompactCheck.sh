@@ -294,6 +294,41 @@ range_ui = strip_comments(read(os.path.join(d, "ExportRangeUi.kt")))
 check("exportFooterPull" not in range_ui,
       "full-screen custom range page is outside the BottomSheet and must not be pulled")
 
+# 2c. The panel height must shrink by the same pull: a pulled footer reports height - pull, so a
+#     panel that kept its old height would push the freed strip back between the content and the
+#     buttons (the scroll body absorbs it with weight fill = true).
+check(has(state_src, r"internal const val EXPORT_SHEET_MIN_HEIGHT_DP\s*=\s*260f"), "sheet height floor is 260dp")
+sheet_h = re.search(r"internal fun exportSheetHeightDp\([\s\S]{0,400}", state_src)
+check(sheet_h is not None, "ExportSheetState declares exportSheetHeightDp")
+sheet_h_src = sheet_h.group(0) if sheet_h else ""
+check(has(sheet_h_src, r"baseHeightDp:\s*Float\s*,\s*footerPullDp:\s*Float\s*\)\s*:\s*Float"),
+      "exportSheetHeightDp takes the base height and the pull")
+check(has(sheet_h_src, r"!baseHeightDp\.isFinite\(\)\s*\|\|\s*baseHeightDp <= 0f\)\s*return 0f"),
+      "degenerate base height returns 0")
+check(has(sheet_h_src, r"\(baseHeightDp - pull\)\.coerceAtLeast\(\s*minOf\(EXPORT_SHEET_MIN_HEIGHT_DP, baseHeightDp\)\s*\)"),
+      "sheet height shrinks by the pull and stops at the 260dp floor")
+inset_at = sheet_body.find("navigationBars.getBottom")
+pull_at = sheet_body.find("exportFooterPullDp(")
+height_at = sheet_body.find("val targetHeight")
+check(inset_at >= 0 and pull_at > inset_at, "navigation-bar inset is read before the footer pull is derived")
+check(height_at > pull_at, "footer pull is computed before targetHeight")
+check(len(re.findall(r"exportSheetHeightDp\s*\(", sheet_body)) == 3,
+      "three content-adaptive branches subtract the footer pull from the target height")
+check(has(sheet_body, r"exportSheetHeightDp\(\s*exportEmlCompactHeightDp\([^;]{0,220}?\)\s*,\s*footerPull\.value\s*\)"),
+      "original-mail panel height subtracts the footer pull")
+check(has(sheet_body, r"exportSheetHeightDp\(\s*\(screenHeight\.coerceAtLeast\(1\) \* 0\.92f\)\.coerceAtMost\(1200f\)\s*,\s*footerPull\.value\s*\)"),
+      "small-screen 92% fallback subtracts the footer pull")
+check(has(sheet_body, r"else -> exportSheetHeightDp\(\s*budget\.sheetHeightDp\s*,\s*footerPull\.value\s*\)\.dp"),
+      "long-image options panel height subtracts the footer pull")
+landscape_branch = re.search(r"isLandscape -> [^\n]*", sheet_body)
+check(landscape_branch is not None and "exportSheetHeightDp" not in landscape_branch.group(0),
+      "landscape panel keeps its fixed fraction (no pulled footer)")
+preview_branch = re.search(r"previewMode \|\|[\s\S]*?->[\s\S]*?\n", sheet_body)
+check(preview_branch is not None and "exportSheetHeightDp" not in preview_branch.group(0),
+      "preview/working/failed panels keep their fixed fraction (weight fill = true body)")
+check("footerPull.value" in sheet_body and "footerPull = footerPull" in sheet_body,
+      "targetHeight and the footers use the same pull")
+
 # 3. EML explicit-save flow:
 #    - selecting EML never fetches or writes EML
 #    - exactly ONE exportOriginalEml call site in ExportUi.kt, inside startExplicitEmlSave

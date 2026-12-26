@@ -349,5 +349,26 @@ fun main() {
     expectSheet(24f + 8f - exportFooterPullDp(24f) == 8f, { "gesture footer gap must land on 8dp" })
     expectSheet(48f + 8f - exportFooterPullDp(48f) == 56f, { "three-button footer keeps the full inset" })
 
+    // ⑦ The panel height must shrink by the same pull. Otherwise the panel keeps its old height, the
+    // scroll body above the footer absorbs the freed strip (weight fill = true) and the 24dp that
+    // used to sit below the buttons reappears as a gap between the content and the buttons.
+    expectSheet(exportSheetHeightDp(516f, 24f) == 492f, { "pulled footer must shorten the sheet by the same amount" })
+    expectSheet(exportSheetHeightDp(516f, 24f) + 24f == 516f, { "panel height + pull must equal the un-pulled height" })
+    expectSheet(exportSheetHeightDp(516f, 0f) == 516f, { "three-button navigation keeps the full height" })
+    expectSheet(exportSheetHeightDp(516f, 48f) == 468f)
+    expectSheet(exportSheetHeightDp(272f, 24f) == EXPORT_SHEET_MIN_HEIGHT_DP, { "short panels stop at the 260dp floor" })
+    expectSheet(exportSheetHeightDp(200f, 24f) == 200f, { "panel is never taller than its base height" })
+    expectSheet(exportSheetHeightDp(516f, Float.NaN) == 516f, { "non-finite pull leaves the height untouched" })
+    expectSheet(exportSheetHeightDp(516f, -5f) == 516f)
+    expectSheet(exportSheetHeightDp(Float.NaN, 24f) == 0f)
+    expectSheet(exportSheetHeightDp(0f, 24f) == 0f)
+    // Original-mail panel at 915dp/1x: natural height 172+214+106+24 = 516dp -> 492dp after a 24dp pull.
+    expectSheet(emlIdle == 516f, { "exportEmlCompactHeightDp(915f, 1f, IDLE) expected 516dp, got $emlIdle" })
+    expectSheet(exportSheetHeightDp(emlIdle, 24f) == emlIdle - 24f)
+    // Long-image options panel at 915dp/1x without a block notice: 172+339+89+24 = 624dp -> 600dp.
+    expectSheet(normalBudget.sheetHeightDp == 624f, { "exportCompactBudget(915f, 1f, false) expected 624dp, got ${normalBudget.sheetHeightDp}" })
+    expectSheet(exportSheetHeightDp(normalBudget.sheetHeightDp, 24f) == normalBudget.sheetHeightDp - 24f)
+    expectSheet(normalBudget.sheetHeightDp - 24f >= EXPORT_SHEET_MIN_HEIGHT_DP)
+
     println("ExportSheetCheck OK: $sheetAssertCount assertions passed")
 }
