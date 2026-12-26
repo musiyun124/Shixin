@@ -2,7 +2,7 @@
 
 拾信是一款在 Android 手机上开发和编译的多账户邮箱客户端，界面基于 [COUI-Kit](https://github.com/ItosEO/COUI-Kit)。应用采用本地缓存优先的方式：打开先看已缓存邮件，下拉才手动刷新；不接入 FCM／厂商推送服务，每个邮箱可在「账号设置 → 数据使用 → 同步频率」独立选择手动、实时或每隔 15 分钟／1 小时／4 小时／12 小时（本机后台收信并写入本地缓存，默认手动）。
 
-当前源码版本为 `0.6.142-export-sheet-fix`（versionCode 162，**正式 Release，已构建、签名、校验**；APK 33,108,752 bytes，SHA-256 `0577d4b850e13448c4aa39c24f69eaffbcbefdba12081b56a6f8ee5b8d85b1e9`，`output/Shixin-release.apk`）· Android 12 及以上 · ARM64。上一交付为 `0.6.141-reader-export-polish`（versionCode 161，SHA-256 `38955d88563efa1b211b58581bf70b1abb02a5f07d6a78b329a8803650cdd02c`）。本版修复 0.6.141 的真机回归：导出面板（长图选项与原始邮件）不再用运行时 `onSizeChanged` 实测高度反推面板高度——0.6.141 的测量挂在 `Modifier.weight(1f, fill = true).verticalScroll(...)` 的滚动体上，拿到的是随面板高度变化的**视口**高度（不是内容自然高度），与 `sheetHeight` 形成正反馈，把两个面板一路推到屏高上限（实测 878.2dp）并在内容与页脚之间留下 302.2dp／447.8dp 的空白；现改回校准后的静态预算（长图选项 310→319dp、原始邮件信息卡 182→206dp、下载中 218→242dp，页脚 89／110／56／77dp 与 24dp 导航栏预留不变），仍由 `exportSheetHeightDp(base, footerPull)` 扣减页脚下移量，Idle／Cancelled 下内容紧接页脚（面板 580.3dp／434dp 量级），底部按钮仍距屏底约 8dp，内容略偏大时由滚动兜底。导出面板头部右上角的 × 关闭按钮按用户要求删除（标题与副标题保留，左右内边距恢复对称 14dp），关闭仍由点面板外部（`onDismissRequest = dismissSheet`）与系统返回完成。原始邮件流程最后两处「保存」文案改为「下载」（方式卡副标题「完整 EML 原件 · 先查看信息，确认后再下载」、选中状态「已选择原始邮件，仅显示信息，点击「下载」后获取」）。此前的 v0.6.141 说明保留如下：阅读页状态栏／分段栏块单独收紧上下行距（净约 0dp 上方 + 约 2dp 下方，其它列表项仍 10dp），并在阅读页渲染前裁掉原邮件首块顶部留白（上限 22dp，导出与原始邮件不动），分段栏上下各约 8–10dp；导出面板高度改为按运行时实测内容（头部块 + 滚动体自然高度 + 真实页脚 + 导航栏预留 − 页脚下移量）贴合内容，并校准静态预算（长图选项 339→310dp、原始邮件信息卡 214→182dp），Idle／Cancelled 下内容与页脚之间不再留空白；原始邮件面板每个状态只留一个主按钮（下载／取消下载／重试下载／分享），EML 流程文案统一由「保存」改为「下载」；打开原始邮件面板时按需只查一次大小元数据（IMAP `RFC822.SIZE`／Gmail `sizeEstimate` 标「约」，绝不下载 EML），写回 `Letter` 与文件夹缓存，旧缓存缺大小时先显示「获取中…」再显示大小或回退「下载时获取」。此前的 v0.6.140 说明保留如下：阅读页底栏去掉展开时的蓝色圆形装饰块，并去掉固定 200dp 宽度约束——删除、翻译不再被 COUI `FloatingToolbar` 收进「更多 ⋮」，底栏恢复 4 个按钮直接显示；回复／转发菜单改为按实测胶囊节点定位（左缘对齐可见胶囊左缘、底缘在胶囊可见上沿上方 10dp，不再有 16dp 隐形留白造成的空隙）；导出（下载）面板所有贴底页脚按手势导航栏高度下移，面板高度同步扣减同样高度（内容与按钮之间不留空白），最靠下按钮底边距屏幕底边约 8dp（三键导航不下移）。阅读页底栏回复／转发菜单改为固定 200dp 锚点，弹出菜单与蓝色选中圆对齐；半屏写信面板取消手动拖拽与展开按钮，底栏为「取消／回复或转发／发送」，仅键盘弹出时自动全屏，回复正文不再引用原文，输入区压紧为三行；双语翻译过滤隐藏节点（隐藏 preheader 等 `display:none` 节点不参与翻译，旧配对缓存中的隐藏节点译文同样过滤，阅读页与长图导出共用同一规则）；长图与原始邮件导出面板高度按内容自适应，不再强制撑到屏高 73%；IMAP `RFC822.SIZE` 与 Gmail `sizeEstimate` 随邮件同步写入 `Letter` 与本地缓存并在导出面板显示（约估值标「约」），旧缓存缺大小时仍显示「保存时获取」。验证范围与限制见 `HANDOFF.md` 文末 v0.6.139 章节。每次构建交付前递增 versionCode 与 versionName。
+当前源码版本为 `0.6.142-export-sheet-fix`（versionCode 162，**正式 Release，已构建、签名、校验**；APK 33,108,752 bytes，SHA-256 `0577d4b850e13448c4aa39c24f69eaffbcbefdba12081b56a6f8ee5b8d85b1e9`，`output/Shixin-release.apk`）· Android 12 及以上 · ARM64。上一交付为 `0.6.141-reader-export-polish`（versionCode 161，SHA-256 `38955d88563efa1b211b58581bf70b1abb02a5f07d6a78b329a8803650cdd02c`）。本版修复 0.6.141 的真机回归：导出面板（长图选项与原始邮件）不再用运行时 `onSizeChanged` 实测高度反推面板高度——0.6.141 的测量挂在 `Modifier.weight(1f, fill = true).verticalScroll(...)` 的滚动体上，拿到的是随面板高度变化的**视口**高度（不是内容自然高度），与 `sheetHeight` 形成正反馈，把两个面板一路推到屏高上限（实测 878.2dp）并在内容与页脚之间留下 302.2dp／447.8dp 的空白；现改回校准后的静态预算（长图选项 310→319dp、原始邮件信息卡 182→206dp、下载中 218→242dp，页脚 89／110／56／77dp 与 24dp 导航栏预留不变），仍由 `exportSheetHeightDp(base, footerPull)` 扣减页脚下移量，Idle／Cancelled 下内容紧接页脚（面板 580.3dp／434dp 量级），底部按钮仍距屏底约 8dp，内容略偏大时由滚动兜底。导出面板头部右上角的 × 关闭按钮按用户要求删除（标题与副标题保留，左右内边距恢复对称 14dp），关闭仍由点面板外部（`onDismissRequest = dismissSheet`）与系统返回完成。原始邮件流程最后两处「保存」文案改为「下载」（方式卡副标题「完整 EML 原件 · 先查看信息，确认后再下载」、选中状态「已选择原始邮件，仅显示信息，点击「下载」后获取」）。此前的 v0.6.141 说明保留如下：阅读页状态栏／分段栏块单独收紧上下行距（净约 0dp 上方 + 约 2dp 下方，其它列表项仍 10dp），并在阅读页渲染前裁掉原邮件首块顶部留白（上限 22dp，导出与原始邮件不动），分段栏上下各约 8–10dp；导出面板高度改为按运行时实测内容（头部块 + 滚动体自然高度 + 真实页脚 + 导航栏预留 − 页脚下移量）贴合内容，并校准静态预算（长图选项 339→310dp、原始邮件信息卡 214→182dp），Idle／Cancelled 下内容与页脚之间不再留空白；原始邮件面板每个状态只留一个主按钮（下载／取消下载／重试下载／分享），EML 流程文案统一由「保存」改为「下载」；打开原始邮件面板时按需只查一次大小元数据（IMAP `RFC822.SIZE`／Gmail `sizeEstimate` 标「约」，绝不下载 EML），写回 `Letter` 与文件夹缓存，旧缓存缺大小时先显示「获取中…」再显示大小或回退「下载时获取」。此前的 v0.6.140 说明保留如下：阅读页底栏去掉展开时的蓝色圆形装饰块，并去掉固定 200dp 宽度约束——删除、翻译不再被 COUI `FloatingToolbar` 收进「更多 ⋮」，底栏恢复 4 个按钮直接显示；回复／转发菜单改为按实测胶囊节点定位（左缘对齐可见胶囊左缘、底缘在胶囊可见上沿上方 10dp，不再有 16dp 隐形留白造成的空隙）；导出（下载）面板所有贴底页脚按手势导航栏高度下移，面板高度同步扣减同样高度（内容与按钮之间不留空白），最靠下按钮底边距屏幕底边约 8dp（三键导航不下移）。阅读页底栏回复／转发菜单改为固定 200dp 锚点，弹出菜单与蓝色选中圆对齐；半屏写信面板取消手动拖拽与展开按钮，底栏为「取消／回复或转发／发送」，仅键盘弹出时自动全屏，回复正文不再引用原文，输入区压紧为三行；双语翻译过滤隐藏节点（隐藏 preheader 等 `display:none` 节点不参与翻译，旧配对缓存中的隐藏节点译文同样过滤，阅读页与长图导出共用同一规则）；长图与原始邮件导出面板高度按内容自适应，不再强制撑到屏高 73%；IMAP `RFC822.SIZE` 与 Gmail `sizeEstimate` 随邮件同步写入 `Letter` 与本地缓存并在导出面板显示（约估值标「约」），旧缓存缺大小时仍显示「保存时获取」。验证范围与限制见提交记录。每次构建交付前递增 versionCode 与 versionName。
 
 ## 功能
 
@@ -72,23 +72,28 @@
 | 路径 | 内容 |
 | --- | --- |
 | `app/src/main/kotlin/app/shixin/mail/` | Kotlin、Jetpack Compose、COUI 界面，邮件协议、阅读器与本地存储 |
-| `app/src/check/` | 离线逻辑测试、桌面检查与 Android ART 冒烟测试源码 |
+| `app/src/check/` | 离线逻辑测试与 Android ART 冒烟测试源码 |
 | `core/src/` | Rust `no_std` JNI 模块：分页和附件限制 |
-| `BUILD.md`、`AGENTS.md`、`MEMORY.md` | Release 构建技术规范、Agent 协作规范、项目记忆入口 |
-| `build.sh`、`verify.sh` | 旧开发/Debug 构建与校验；正式 Release 以 `BUILD.md` 为准 |
-| `check-mail.sh` | 账户、列表、筛选、多选、排版、发信、附件、草稿和翻译逻辑回归 |
+| `gradlew`、`gradle/wrapper/` | Gradle 9.6.0 Wrapper |
+| `app/build.gradle.kts`、`settings.gradle.kts`、`gradle.properties` | 构建配置 |
 
-## 本地构建与验证
+## 构建
 
-构建环境面向手机上的 ARM64 Linux，真实工作区为 `/workspace/Shixin`；`/workspace/shixin` 只是兼容旧配置的符号链接。工具链位于 Git 忽略目录 `.tools/`。
-
-完整 Release 构建、签名、校验、ART 冒烟、交付命令与故障处理规范见 [BUILD.md](BUILD.md)（唯一事实来源）。离线回归入口为：
+环境要求：JDK 21 或更新、Android SDK Platform 37（API 37.1）与 Build Tools 37.0.0、Rust 工具链（`rustc` 与 `ld.lld`，用于 `libshixin.so`）。用 `ANDROID_HOME` 或 `local.properties` 里的 `sdk.dir` 指定 SDK 位置。
 
 ```bash
-bash check-mail.sh
+# 1. 生成原生库 app/src/main/jniLibs/arm64-v8a/libshixin.so（该目录不入库）
+rustc --crate-type lib -C panic=abort -O --emit=obj core/src/lib.rs -o output/core.o
+ld.lld -shared -z defs -z max-page-size=16384 -soname libshixin.so output/core.o \
+  -o app/src/main/jniLibs/arm64-v8a/libshixin.so
+
+# 2. 构建 Release（未签名）
+./gradlew :app:assembleRelease
 ```
 
-`build.sh` 仅用于旧的开发/Debug 复现（输出 `output/Shixin-debug.apk`），`release.sh` 是旧归档脚本，二者均不得与正式 Release 交付流程混淆。正式发布统一使用新签名 Release，步骤以 `BUILD.md` 为准。
+- 产物：`app/build/outputs/apk/release/app-release-unsigned.apk`，用你自己的 keystore 和 `apksigner` 签名后安装。
+- 加 `-PshixinDeviceApk=true` 只影响 debug 构建（设为不可调试），正式 Release 不需要。
+- `app/src/check/` 里是纯 JVM 逻辑测试与 ART 冒烟源码，可在 IDE 中运行或自行用 `kotlinc` 编译执行；不访问真实邮箱。
 
 ## 账户与配置
 
