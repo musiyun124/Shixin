@@ -446,6 +446,7 @@ internal data class ExportCompactBudget(
 
 internal const val EXPORT_COMPACT_SHEET_FRACTION = 0.73f
 internal const val EXPORT_COMPACT_MAX_FRACTION = 0.94f
+internal const val EXPORT_FOOTER_MAX_PULL_NAV_DP = 32f
 
 internal fun exportCompactBudget(
     screenHeightDp: Float,
@@ -498,4 +499,23 @@ internal fun exportEmlCompactHeightDp(
     val natural = fixedTopDp + infoDp + footerDp + 24f + scaleExtra
     val maxAllowed = minOf(safeScreen * EXPORT_COMPACT_MAX_FRACTION, (safeScreen - 28f).coerceAtLeast(320f))
     return minOf(maxAllowed, maxOf(260f, natural))
+}
+
+/**
+ * Downward pull for every pinned footer inside the export BottomSheet.
+ *
+ * COUI 17.0.1 `BottomSheet` pads its content column with `WindowInsets.navigationBars.only(Bottom)`
+ * (~24dp on the gesture-nav test device) and our footers add their own 8dp bottom padding, so the
+ * lowest button floated ~32dp above the screen bottom. Pulling the footer down by exactly the
+ * navigation-bar inset consumes that reserved strip and leaves the ~8dp padding visible.
+ *
+ * Three-button navigation is never pulled (its inset is ~40dp+, the buttons would sit in the
+ * system button bar), so only gesture-navigation heights up to [EXPORT_FOOTER_MAX_PULL_NAV_DP]
+ * are pulled. Non-finite / non-positive values pull nothing.
+ */
+internal fun exportFooterPullDp(navigationBarBottomDp: Float): Float = when {
+    !navigationBarBottomDp.isFinite() -> 0f
+    navigationBarBottomDp <= 0f -> 0f
+    navigationBarBottomDp > EXPORT_FOOTER_MAX_PULL_NAV_DP -> 0f
+    else -> navigationBarBottomDp
 }

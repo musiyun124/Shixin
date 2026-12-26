@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -45,6 +46,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.button.Button
@@ -700,3 +702,20 @@ internal fun ExportCompactPrimaryButton(
         )
     }
 }
+
+/**
+ * Pulls a pinned BottomSheet footer down by [pull] dp (0 = no-op) without growing the sheet.
+ *
+ * COUI's BottomSheet already reserves the navigation-bar inset below its content; the footer is
+ * placed inside that reserved strip by reporting a height reduced by the pull and placing the
+ * real (unchanged) footer content at y = pull. The freed height goes to the scrollable sibling
+ * above (weight(1f, fill = true)), so no content is clipped, the reported height still fits the
+ * sheet, and hit testing follows the shifted content (layout placement, not graphicsLayer).
+ */
+internal fun Modifier.exportFooterPull(pull: Dp): Modifier =
+    if (pull <= 0.dp) this else layout { measurable, constraints ->
+        val pullPx = pull.roundToPx()
+        val placeable = measurable.measure(constraints)
+        val reported = (placeable.height - pullPx).coerceAtLeast(0)
+        layout(placeable.width, reported) { placeable.place(0, pullPx) }
+    }

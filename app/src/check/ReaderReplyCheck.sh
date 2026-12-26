@@ -40,15 +40,39 @@ req(main, r'listOf\(readerBubbleMenuIcon,readerIcon\(1,current\.star\),readerTra
 req(ui, r'fun readerBubbleMenuIcon\(\): ImageVector', "rounded bubble icon factory")
 forbid(ui, r'fun readerBubbleMenuIcon[\s\S]{0,500}Q\d', "bubble icon must not have arrow tail")
 
-# 2. Menu is measured from a fixed-width capsule so popup + blue disc align with slot 0.
-req(ui, r'private val ReaderBarWidth = 200\.dp', "fixed 200dp capsule width")
-req(ui, r'Box\(Modifier\.width\(ReaderBarWidth\), contentAlignment = Alignment\.Center\)',
-    "capsule, disc and popup share the fixed-width anchor Box")
-req(ui, r'\.align\(Alignment\.CenterStart\)\s*\.padding\(start = 10\.dp\)\s*\.size\(36\.dp\)',
-    "blue disc aligned inside the capsule Box")
-req(ui, r'if \(menuOpen\) \{\s*ReaderReplyMenuPopup\(', "popup nested in the anchor Box")
-req(ui, r'override fun calculatePosition\([\s\S]{0,400}anchorBounds\.left', "popup x from anchorBounds.left")
-req(ui, r'anchorBounds\.top - gapPx - popupContentSize\.height', "popup y above capsule")
+# 2. Four slots stay inline (no fixed-width box -> COUI never folds delete/translate into "⋮"),
+#    no decorative blue disc, and the menu is anchored to the measured capsule geometry.
+forbid(ui, r'ReaderBarWidth', "fixed capsule width constant")
+forbid(ui, r'\.width\(\s*200\.dp\s*\)', "fixed 200dp width constraint around the toolbar")
+forbid(ui, r'Box\(Modifier\.width\([A-Za-z0-9_.]+\)\s*,\s*contentAlignment = Alignment\.Center\)',
+    "fixed-width anchor box around the toolbar")
+forbid(ui, r'\.size\(36\.dp\)', "decorative 36dp blue disc")
+forbid(ui, r'\.align\(Alignment\.CenterStart\)', "decorative disc aligned to the capsule start")
+forbid(ui, r'accent\.copy\(alpha = \.12f\)', "decorative accent disc background")
+req(ui, r'Box\(contentAlignment = Alignment\.Center\) \{\s*if \(android\.os\.Build\.VERSION\.SDK_INT >= 34\)',
+    "wrap-content anchor Box without a width constraint")
+req(ui, r'CouiFloatingToolbarItem\(3, labels\[3\], icons\[3\], itemEnabled\(3\)\)',
+    "fourth slot (delete/translate side) built inline, never overflowed")
+req(ui, r'CouiFloatingToolbarItem\(2, labels\[2\], icons\[2\], itemEnabled\(2\)\)', "third slot built inline")
+req(ui, r'private val ReaderBarCapsuleWidth = 200\.dp', "visible capsule width constant")
+req(ui, r'\(CouiFloatingToolbarDefaults\.containerHeight - CouiFloatingToolbarDefaults\.height\) / 2',
+    "capsule top inset from COUI containerHeight/height")
+req(ui, r'\.onGloballyPositioned \{ capsuleBounds\.value = it\.boundsInWindow\(\) \}',
+    "capsule node bounds measured in window coordinates")
+req(ui, r'capsuleBounds: State<Rect\?>', "measured capsule bounds passed to the popup")
+req(ui, r'if \(menuOpen\) \{\s*ReaderReplyMenuPopup\(', "popup nested in the capsule anchor Box")
+req(ui, r'val capsuleCenterX = bounds\?\.center\?\.x\?\.roundToInt\(\) \?: anchorBounds\.center\.x',
+    "menu x from the measured capsule centre")
+req(ui, r'val x = capsuleCenterX - capsuleWidthPx / 2', "menu left edge equals the visible capsule left edge")
+req(ui, r'val capsuleTop = \(bounds\?\.top\?\.roundToInt\(\) \?: anchorBounds\.top\) \+ capsuleTopInsetPx',
+    "menu y anchored to the visible capsule top, not the 76dp node top")
+req(ui, r'val y = \(capsuleTop - gapPx - popupContentSize\.height\)\.coerceAtLeast\(0\)',
+    "menu bottom sits ReaderMenuGap above the visible capsule top")
+req(ui, r'capsuleTopInsetPx = capsuleTopInsetPx', "popup receives the capsule top inset")
+req(ui, r'x\.coerceIn\(0, \(windowSize\.width - popupContentSize\.width\)\.coerceAtLeast\(0\)\)',
+    "window width bounds guard kept")
+req(ui, r'if \(menuOpen && barEnabled\) CouiFloatingToolbarItem\(0, labels\[0\], icons\[0\], barEnabled, iconTint = accent\)',
+    "open state still paints only the bubble icon blue")
 req(ui, r'RoundedCornerShape\(21\.dp\)', "menu 21dp corner radius")
 req(ui, r'\.widthIn\(min = 111\.dp\)', "menu 111dp minimum width")
 req(ui, r'\.heightIn\(min = 52\.dp\)', "menu 52dp row height")

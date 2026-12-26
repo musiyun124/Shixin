@@ -19,11 +19,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -52,8 +54,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.itos.coui.button.Button
@@ -367,6 +371,7 @@ private fun ExportEmlActionFooter(
     onShare: (EmlSaved) -> Unit,
     onClose: () -> Unit,
     onBackToImage: () -> Unit,
+    footerPull: Dp = 0.dp,
 ) {
     val palette = CouiTheme.colorScheme
     val errorColor = CouiDialogDefaults.colors(CouiTheme.isDark).destructive
@@ -376,6 +381,8 @@ private fun ExportEmlActionFooter(
 
     Column(
         modifier = Modifier
+            // Sits in COUI BottomSheet's reserved navigation-bar strip, ~8dp above the screen edge.
+            .exportFooterPull(footerPull)
             .fillMaxWidth()
             .background(palette.surface)
             .padding(horizontal = 14.dp)
@@ -493,6 +500,7 @@ private fun ExportDoneContent(
     onClose: () -> Unit,
     onRegenerate: () -> Unit,
     modifier: Modifier = Modifier,
+    footerPull: Dp = 0.dp,
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -559,6 +567,8 @@ private fun ExportDoneContent(
 
         Column(
             modifier = Modifier
+                // Sits in COUI BottomSheet's reserved navigation-bar strip, ~8dp above the screen edge.
+                .exportFooterPull(footerPull)
                 .fillMaxWidth()
                 .background(palette.surface)
                 .padding(horizontal = 14.dp)
@@ -672,6 +682,7 @@ private fun ExportImageOptionsBody(
     onCancelImage: () -> Unit,
     onRetryImage: () -> Unit,
     onBackToEdit: () -> Unit,
+    footerPull: Dp = 0.dp,
 ) {
     val palette = CouiTheme.colorScheme
     val errorColor = CouiDialogDefaults.colors(CouiTheme.isDark).destructive
@@ -733,7 +744,9 @@ private fun ExportImageOptionsBody(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f, fill = false)
+                // fill = true: the footer pull reports less height, so the scrollable body above
+                // absorbs the freed space instead of leaving a gap under the buttons.
+                .weight(1f, fill = true)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 14.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp),
@@ -817,6 +830,8 @@ private fun ExportImageOptionsBody(
 
         Column(
             modifier = Modifier
+                // Sits in COUI BottomSheet's reserved navigation-bar strip, ~8dp above the screen edge.
+                .exportFooterPull(footerPull)
                 .fillMaxWidth()
                 .background(palette.surface)
                 .padding(horizontal = 14.dp)
@@ -1211,6 +1226,13 @@ internal fun MailExportSheet(
         val sheetColors = CouiDialogDefaults.themeColors(dark).let { base ->
             base.copy(surface = palette.surface)
         }
+        // COUI BottomSheet pads its content column with WindowInsets.navigationBars.only(Bottom).
+        // Read here (outside that content lambda) the inset is unconsumed: gesture navigation is
+        // ~24dp and three-button navigation is 40dp+, so only the gesture strip is pulled into by
+        // the pinned footers, landing the lowest button ~8dp above the screen bottom.
+        val density = LocalDensity.current
+        val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp().value }
+        val footerPull = exportFooterPullDp(navBottomDp).dp
 
         BottomSheet(
             visible = visible,
@@ -1301,6 +1323,7 @@ internal fun MailExportSheet(
                                     }
                                 },
                                 modifier = Modifier.fillMaxSize(),
+                                footerPull = footerPull,
                             )
                         }
 
@@ -1318,7 +1341,9 @@ internal fun MailExportSheet(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .weight(1f, fill = false)
+                                        // fill = true: the footer pull reports less height, so the info
+                                        // body above absorbs the freed space instead of leaving a gap.
+                                        .weight(1f, fill = true)
                                         .verticalScroll(rememberScrollState())
                                         .padding(top = 2.dp),
                                 ) {
@@ -1333,6 +1358,7 @@ internal fun MailExportSheet(
                                     onShare = { saved -> shareOriginalEml(ctx, saved) },
                                     onClose = dismissSheet,
                                     onBackToImage = { backToImageKeepingConfig() },
+                                    footerPull = footerPull,
                                 )
                             }
                         }
@@ -1424,6 +1450,7 @@ internal fun MailExportSheet(
                                     }
                                 },
                                 onBackToEdit = { manager.reset() },
+                                footerPull = footerPull,
                             )
                         }
                     }

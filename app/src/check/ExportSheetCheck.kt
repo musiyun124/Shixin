@@ -330,5 +330,24 @@ fun main() {
     expectSheet(emlIdle <= 915f * 0.60f)
     expectSheet(exportEmlCompactHeightDp(Float.NaN).isFinite())
 
+    // ⑥ Bottom-sheet footer pull: COUI BottomSheet already reserves the navigation-bar inset under
+    // its content and our footers add 8dp, so the lowest button floated ~32dp above the screen edge.
+    // Gesture navigation (<= 32dp) is pulled by exactly its inset -> 8dp visible gap; three-button
+    // navigation (40dp+) is never pulled so the buttons stay out of the system button bar.
+    expectSheet(exportFooterPullDp(24f) == 24f, { "24dp gesture inset must be pulled" })
+    expectSheet(exportFooterPullDp(16f) == 16f, { "16dp gesture inset must be pulled" })
+    expectSheet(exportFooterPullDp(32f) == 32f, { "32dp is still gesture navigation" })
+    expectSheet(exportFooterPullDp(32.5f) == 0f, { "just above the gesture ceiling must not be pulled" })
+    expectSheet(exportFooterPullDp(40f) == 0f, { "three-button navigation must not be pulled" })
+    expectSheet(exportFooterPullDp(48f) == 0f)
+    expectSheet(exportFooterPullDp(0f) == 0f, { "no inset means no pull" })
+    expectSheet(exportFooterPullDp(-8f) == 0f)
+    expectSheet(exportFooterPullDp(Float.NaN) == 0f)
+    expectSheet(exportFooterPullDp(Float.POSITIVE_INFINITY) == 0f)
+    expectSheet(exportFooterPullDp(Float.NEGATIVE_INFINITY) == 0f)
+    // 24dp inset + 8dp footer padding - 24dp pull = the 8dp gap the fix targets.
+    expectSheet(24f + 8f - exportFooterPullDp(24f) == 8f, { "gesture footer gap must land on 8dp" })
+    expectSheet(48f + 8f - exportFooterPullDp(48f) == 56f, { "three-button footer keeps the full inset" })
+
     println("ExportSheetCheck OK: $sheetAssertCount assertions passed")
 }

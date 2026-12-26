@@ -254,6 +254,46 @@ check(has(sheet_body, r"exportEmlCompactHeightDp\s*\("), "original-mail sheet us
 check("EXPORT_COMPACT_SHEET_FRACTION" not in state_src.split("internal fun exportCompactBudget", 1)[-1].split("internal fun exportEmlCompactHeightDp", 1)[0],
       "long-image sheet no longer pads to a fixed 73% screen fraction")
 
+# 2b. Footer sits ~8dp above the screen bottom: COUI BottomSheet already reserves the navigation-bar
+#     inset below its content and every footer adds its own 8dp bottom padding, so the pinned footers
+#     are pulled down by exactly the (gesture) navigation inset. Three-button navigation is never pulled.
+check(has(state_src, r"internal const val EXPORT_FOOTER_MAX_PULL_NAV_DP\s*=\s*32f"),
+      "gesture-navigation ceiling constant is 32dp")
+pull_pure = re.search(r"internal fun exportFooterPullDp\([\s\S]{0,400}", state_src)
+check(pull_pure is not None, "ExportSheetState declares exportFooterPullDp")
+pull_pure_src = pull_pure.group(0) if pull_pure else ""
+check(has(pull_pure_src, r"navigationBarBottomDp:\s*Float\s*\)\s*:\s*Float\s*=\s*when"),
+      "exportFooterPullDp is a pure Float -> Float helper")
+check(has(pull_pure_src, r"!navigationBarBottomDp\.isFinite\(\)\s*->\s*0f"), "non-finite inset pulls nothing")
+check(has(pull_pure_src, r"navigationBarBottomDp <= 0f\s*->\s*0f"), "zero inset pulls nothing")
+check(has(pull_pure_src, r"navigationBarBottomDp > EXPORT_FOOTER_MAX_PULL_NAV_DP\s*->\s*0f"),
+      "three-button navigation (>= 40dp) is never pulled into the system button bar")
+check(has(pull_pure_src, r"else -> navigationBarBottomDp"), "gesture inset is pulled by exactly its own height")
+pull_mod = re.search(r"internal fun Modifier\.exportFooterPull\([\s\S]{0,700}", compact)
+check(pull_mod is not None, "ExportCompactUi declares Modifier.exportFooterPull")
+pull_mod_src = pull_mod.group(0) if pull_mod else ""
+check(has(pull_mod_src, r"exportFooterPull\(\s*pull:\s*Dp\s*\)\s*:\s*Modifier"), "pull modifier takes a Dp")
+check(has(pull_mod_src, r"if\s*\(\s*pull\s*<=\s*0\.dp\s*\)\s*this"), "zero pull keeps the modifier chain untouched")
+check(has(pull_mod_src, r"layout\s*\{\s*measurable,\s*constraints\s*->"), "pull uses a custom layout modifier")
+check(has(pull_mod_src, r"measurable\.measure\(\s*constraints\s*\)"), "footer is measured with its original constraints")
+check(has(pull_mod_src, r"\(placeable\.height - pullPx\)\.coerceAtLeast\(\s*0\s*\)"),
+      "reported height shrinks by the pull (sheet budget does not grow)")
+check(has(pull_mod_src, r"layout\(\s*placeable\.width\s*,\s*reported\s*\)"), "layout reports the reduced height")
+check(has(pull_mod_src, r"placeable\.place\(\s*0\s*,\s*pullPx\s*\)"), "footer content is placed pull px lower")
+check("graphicsLayer" not in pull_mod_src, "pull must not use graphicsLayer (touch target must move with the content)")
+check("offset(" not in pull_mod_src, "pull must not use Modifier.offset (reported height has to shrink)")
+check(has(sheet_body, r"WindowInsets\.navigationBars\.getBottom\(\s*density\s*\)"),
+      "sheet reads the unconsumed navigation-bar inset outside the BottomSheet content lambda")
+check(has(sheet_body, r"exportFooterPullDp\(\s*navBottomDp\s*\)\.dp"), "pull is derived from the inset by the pure helper")
+check(len(re.findall(r"\.exportFooterPull\(\s*footerPull\s*\)", ui)) == 3,
+      "the three pinned footers (options, EML, preview) are pulled")
+check(len(re.findall(r"footerPull = footerPull", sheet_body)) == 3, "every pinned footer call receives the pull")
+check(len(re.findall(r"weight\(1f, fill = true\)", ui)) >= 5,
+      "scroll bodies above the pulled footers absorb the freed height")
+range_ui = strip_comments(read(os.path.join(d, "ExportRangeUi.kt")))
+check("exportFooterPull" not in range_ui,
+      "full-screen custom range page is outside the BottomSheet and must not be pulled")
+
 # 3. EML explicit-save flow:
 #    - selecting EML never fetches or writes EML
 #    - exactly ONE exportOriginalEml call site in ExportUi.kt, inside startExplicitEmlSave
@@ -284,6 +324,9 @@ check(has(ui, r"onShare\s*=\s*\{\s*\w+\s*->\s*shareOriginalEml\(\s*\w+\s*,\s*\w+
 
 footer_body = body_of(ui, "ExportEmlActionFooter", tokens=["onSaveClick"])
 check(has(footer_body, r"onClick\s*=\s*onSaveClick"), "Save button invokes onSaveClick")
+check(has(footer_body, r"\.exportFooterPull\(\s*footerPull\s*\)\s*\.fillMaxWidth\(\)\s*\.background\("),
+      "EML footer pull wraps the whole footer (background + padding), not just the buttons")
+check(has(footer_body, r"\.padding\(top = 4\.dp, bottom = 8\.dp\)"), "EML footer keeps its 8dp bottom padding")
 check(has(footer_body, r"onClick\s*=\s*onRetry") and has(footer_body, r"onClick\s*=\s*onCancel"),
       "Retry and Cancel buttons wired")
 check("分享" in footer_body and has(footer_body, r"onShare\s*\(\s*\w+\s*\)"), "manual Share button calls onShare(item)")

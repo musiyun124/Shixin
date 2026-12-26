@@ -29,6 +29,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -39,6 +40,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -48,7 +50,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -64,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Popup
 import androidx.compose.ui.window.PopupPositionProvider
 import androidx.compose.ui.window.PopupProperties
+import com.itos.coui.floatingtoolbar.CouiFloatingToolbarDefaults
 import com.itos.coui.floatingtoolbar.CouiFloatingToolbarItem
 import com.itos.coui.floatingtoolbar.FloatingToolbar
 import com.itos.coui.icon.Icon
@@ -215,8 +220,13 @@ internal fun readerReplyForwardIcon(): ImageVector = ImageVector.Builder("Reader
 // edgeInset 6dp, itemHeight 40dp -> capsule width 4*44 + 3*4 + 2*6 = 200dp, slot 0 starts at 6dp.
 private val ReaderSlot0EdgeInset = 6.dp
 private val ReaderSlot0ButtonSize = 44.dp
-private val ReaderBarWidth = 200.dp
 private val ReaderMenuGap = 10.dp
+// Visible capsule width for the four slots (same 4*44 + 3*4 + 2*6 = 200dp geometry).
+private val ReaderBarCapsuleWidth = 200.dp
+// COUI FloatingToolbar paints its 44dp capsule inside a 76dp node, so the node carries
+// (containerHeight - height) / 2 = 16dp of invisible padding above and below the visible capsule.
+private val ReaderBarCapsuleTopInset =
+    (CouiFloatingToolbarDefaults.containerHeight - CouiFloatingToolbarDefaults.height) / 2
 
 @Composable
 internal fun ReaderBottomBar(
@@ -247,11 +257,19 @@ internal fun ReaderBottomBar(
     }
 
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-        // Single aligned Box owns the capsule, the decorative blue disc and the popup,
-        // so the popup anchors to the capsule bounds without storing LayoutCoordinates.
-        Box(Modifier.width(ReaderBarWidth), contentAlignment = Alignment.Center) {
+        // Wrap-content anchor (never a fixed width): COUI FloatingToolbar folds slots 3/4
+        // (delete / translate) into an overflow "⋮" button as soon as the available width cannot
+        // fit all four slots, so the bar is left unconstrained and keeps four inline buttons.
+        // The menu is anchored to the measured capsule node instead of to a fixed width box.
+        val capsuleBounds = remember { mutableStateOf<Rect?>(null) }
+        val density = LocalDensity.current
+        val capsuleTopInsetPx = remember(density) {
+            if (android.os.Build.VERSION.SDK_INT >= 34) with(density) { ReaderBarCapsuleTopInset.roundToPx() } else 0
+        }
+        Box(contentAlignment = Alignment.Center) {
             if (android.os.Build.VERSION.SDK_INT >= 34) {
                 FloatingToolbar(
+                    modifier = Modifier.onGloballyPositioned { capsuleBounds.value = it.boundsInWindow() },
                     items = listOf(
                         // Open state paints the bubble blue; closed state keeps the plain constructor.
                         if (menuOpen && barEnabled) CouiFloatingToolbarItem(0, labels[0], icons[0], barEnabled, iconTint = accent)
@@ -269,6 +287,7 @@ internal fun ReaderBottomBar(
                 // Pre-34: same four-icon capsule (no big text buttons), same slot geometry.
                 Row(
                     Modifier
+                        .onGloballyPositioned { capsuleBounds.value = it.boundsInWindow() }
                         .clip(RoundedCornerShape(50))
                         .background(if (CouiTheme.isDark) colors.card else Color.White)
                         .padding(horizontal = ReaderSlot0EdgeInset, vertical = 6.dp),
@@ -303,21 +322,11 @@ internal fun ReaderBottomBar(
                     }
                 }
             }
-            // Decorative active disc for slot 0: no pointer handlers, touches reach the bar.
-            if (menuOpen && barEnabled) {
-                Box(
-                    Modifier
-                        .align(Alignment.CenterStart)
-                        .padding(start = 10.dp)
-                        .size(36.dp)
-                        .clip(CircleShape)
-                        .background(accent.copy(alpha = .12f))
-                        .clearAndSetSemantics {}
-                )
-            }
             if (menuOpen) {
                 ReaderReplyMenuPopup(
                     itemEnabled = barEnabled,
+                    capsuleBounds = capsuleBounds,
+                    capsuleTopInsetPx = capsuleTopInsetPx,
                     onDismiss = onMenuDismiss,
                     onAction = onMenuAction
                 )
@@ -329,11 +338,13 @@ internal fun ReaderBottomBar(
 @Composable
 private fun ReaderReplyMenuPopup(
     itemEnabled: Boolean,
+    capsuleBounds: State<Rect?>,
+    capsuleTopInsetPx: Int,
     onDismiss: () -> Unit,
-    onAction: (ReaderReplyMode) -> Unit
+    onAction: (ReaderReplyMode) -> Unit,
 ) {
     val density = LocalDensity.current
-    val positionProvider = remember(density) {
+    val positionProvider = remember(density, capsuleBounds, capsuleTopInsetPx) {
         object : PopupPositionProvider {
             override fun calculatePosition(
                 anchorBounds: IntRect,
@@ -341,10 +352,19 @@ private fun ReaderReplyMenuPopup(
                 layoutDirection: LayoutDirection,
                 popupContentSize: IntSize
             ): IntOffset {
-                val edgePx = with(density) { ReaderSlot0EdgeInset.toPx() }.roundToInt()
                 val gapPx = with(density) { ReaderMenuGap.toPx() }.roundToInt()
-                val x = anchorBounds.left + edgePx
-                val y = (anchorBounds.top - gapPx - popupContentSize.height).coerceAtLeast(0)
+                val capsuleWidthPx = with(density) { ReaderBarCapsuleWidth.toPx() }.roundToInt()
+                // Measured capsule node in window coordinates (null before the first layout pass:
+                // fall back to the popup's own anchor bounds, which wrap the same node).
+                val bounds = capsuleBounds.value
+                // The visible capsule is centred in the measured node, so its left edge is
+                // centerX - capsuleWidth / 2 even when COUI keeps extra width around the capsule.
+                val capsuleCenterX = bounds?.center?.x?.roundToInt() ?: anchorBounds.center.x
+                // The visible capsule starts (containerHeight - height) / 2 below the node top,
+                // so anchoring here puts the menu ReaderMenuGap above the visible capsule edge.
+                val capsuleTop = (bounds?.top?.roundToInt() ?: anchorBounds.top) + capsuleTopInsetPx
+                val x = capsuleCenterX - capsuleWidthPx / 2
+                val y = (capsuleTop - gapPx - popupContentSize.height).coerceAtLeast(0)
                 return IntOffset(
                     x.coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0)),
                     y
