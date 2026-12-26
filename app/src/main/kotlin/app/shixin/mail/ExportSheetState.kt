@@ -467,9 +467,9 @@ internal fun exportCompactBudget(
     val navBarAllowanceDp = 24f
     val estimatedTotalDp = fixedTopDp + imageOptionsDp + footerDp + navBarAllowanceDp + scaleExtra
 
-    val base = safeScreen * EXPORT_COMPACT_SHEET_FRACTION
     val maxAllowed = minOf(safeScreen * EXPORT_COMPACT_MAX_FRACTION, (safeScreen - 28f).coerceAtLeast(320f))
-    val target = minOf(maxAllowed, maxOf(base, estimatedTotalDp)).coerceAtLeast(minOf(320f, maxAllowed))
+    // Content-adaptive: never pad the sheet to a fixed fraction of the screen just because it is tall.
+    val target = minOf(maxAllowed, maxOf(320f, estimatedTotalDp)).coerceAtLeast(minOf(320f, maxAllowed))
     return ExportCompactBudget(
         sheetHeightDp = target,
         fixedTopDp = fixedTopDp,
@@ -478,4 +478,24 @@ internal fun exportCompactBudget(
         estimatedTotalDp = estimatedTotalDp,
         screenFraction = target / safeScreen,
     )
+}
+
+/**
+ * Natural height of the original-mail panel (no fixed 73% screen padding).
+ * Header + method cards + local metadata card + footer are measured separately from the
+ * long-image options, so the buttons sit right below the info instead of at the screen bottom.
+ */
+internal fun exportEmlCompactHeightDp(
+    screenHeightDp: Float,
+    fontScale: Float = 1f,
+    phase: EmlPhase = EmlPhase.IDLE,
+): Float {
+    val safeScreen = screenHeightDp.takeIf { it.isFinite() && it > 0f } ?: 915f
+    val scaleExtra = if (fontScale > 1f) (fontScale - 1f).coerceIn(0f, 1.5f) * 180f else 0f
+    val fixedTopDp = 16f + 50f + 46f * 2f + 6f + 4f + 4f
+    val infoDp = if (phase == EmlPhase.WORKING) 250f else 214f
+    val footerDp = if (phase == EmlPhase.IDLE || phase == EmlPhase.WORKING) 106f else 148f
+    val natural = fixedTopDp + infoDp + footerDp + 24f + scaleExtra
+    val maxAllowed = minOf(safeScreen * EXPORT_COMPACT_MAX_FRACTION, (safeScreen - 28f).coerceAtLeast(320f))
+    return minOf(maxAllowed, maxOf(260f, natural))
 }

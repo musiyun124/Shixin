@@ -733,7 +733,7 @@ private fun ExportImageOptionsBody(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .weight(1f, fill = true)
+                .weight(1f, fill = false)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 14.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp),
@@ -1199,9 +1199,12 @@ internal fun MailExportSheet(
             hasBlockNotice = hasBlockNotice,
         )
         val targetHeight = when {
-            isLandscape || screenHeight < 680 -> (screenHeight.coerceAtLeast(1) * 0.92f).coerceAtMost(1200f).dp
+            isLandscape -> (screenHeight.coerceAtLeast(1) * 0.92f).coerceAtMost(1200f).dp
             previewMode || (sheetState.method == ExportMethod.IMAGE && managerState !is ExportState.Idle && managerState !is ExportState.Cancelled) ->
                 maxOf(screenHeight * 0.88f, budget.sheetHeightDp).coerceAtMost(screenHeight * 0.92f).dp
+            sheetState.method == ExportMethod.EML ->
+                exportEmlCompactHeightDp(screenHeight.toFloat(), configuration.fontScale, emlUi.phase).dp
+            screenHeight < 680 -> (screenHeight.coerceAtLeast(1) * 0.92f).coerceAtMost(1200f).dp
             else -> budget.sheetHeightDp.dp
         }
         val palette = CouiTheme.colorScheme
@@ -1302,18 +1305,20 @@ internal fun MailExportSheet(
                         }
 
                         sheetState.method == ExportMethod.EML -> {
-                            val emlInfo = remember(mail.uid, mail.slot, mail.title, mail.from, mail.time) {
+                            val emlInfo = remember(mail.uid, mail.slot, mail.title, mail.from, mail.time, mail.rawSize, mail.rawSizeApprox) {
                                 buildEmlInfo(
                                     subjectRaw = mail.title,
                                     senderDisplay = exportSenderDisplay(mail.from),
                                     timeText = stamp(mail.time),
+                                    sizeBytes = mail.rawSize,
+                                    sizeApprox = mail.rawSizeApprox,
                                 )
                             }
                             Column(modifier = Modifier.fillMaxSize()) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .weight(1f, fill = true)
+                                        .weight(1f, fill = false)
                                         .verticalScroll(rememberScrollState())
                                         .padding(top = 2.dp),
                                 ) {

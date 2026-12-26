@@ -248,8 +248,11 @@ check(has(sheet_body, r"titleContent\s*=\s*null"), "BottomSheet titleContent=nul
 check(has(sheet_body, r"ExportCompactHeader\s*\("), "custom compact header rendered in content")
 check(has(sheet_body, r"exportCompactBudget\s*\(") and has(sheet_body, r"fontScale\s*=\s*configuration\.fontScale"),
       "sheet height budget uses exportCompactBudget with the real fontScale")
-check(has(sheet_body, r"(?:isLandscape\s*\|\|\s*screenHeight\s*<\s*680|screenHeight\s*<\s*680\s*\|\|\s*isLandscape)"),
-      "landscape/small-height expands sheet height rather than clipping")
+check(has(sheet_body, r"isLandscape\s*->") and has(sheet_body, r"screenHeight\s*<\s*680\s*->"),
+      "landscape and small-height modes keep their expanded sheet height fallback")
+check(has(sheet_body, r"exportEmlCompactHeightDp\s*\("), "original-mail sheet uses content-adaptive height")
+check("EXPORT_COMPACT_SHEET_FRACTION" not in state_src.split("internal fun exportCompactBudget", 1)[-1].split("internal fun exportEmlCompactHeightDp", 1)[0],
+      "long-image sheet no longer pads to a fixed 73% screen fraction")
 
 # 3. EML explicit-save flow:
 #    - selecting EML never fetches or writes EML
@@ -304,13 +307,26 @@ info_card = body_of(ui, "ExportEmlInfoCard", tokens=["EML_MAX_SIZE_INFO_NOTICE"]
 for field_label in ["主题", "发件人", "时间", "格式", "大小", "建议文件名"]:
     check(field_label in eml_info_src, "emlInfoRows missing " + field_label)
 check("EML_SIZE_UNKNOWN_LABEL" in eml_info_src and '"保存时获取"' in eml_info_src, "unknown size label is 保存时获取")
-check("sizeBytes" not in eml_info_src and "EmlSizeHintCache" not in ui and "EmlSizeHintCache" not in eml_info_src,
-      "EmlInfo has no size cache / fabricated size")
+check("sizeBytes" in eml_info_src and "sizeApprox" in eml_info_src and "emlSizeLabel" in eml_info_src,
+      "EmlInfo uses synced raw size and labels approximate Gmail estimates")
+check("EmlSizeHintCache" not in ui and "EmlSizeHintCache" not in eml_info_src,
+      "EmlInfo does not introduce a fabricated size cache")
 for token in ["（无主题）", "未知发件人", "时间未知", "EML（message/rfc822）", "emlFileName("]:
     check(token in eml_info_src, "EmlInfo missing local-only fallback/format: " + token)
 check(has(eml_info_src, r"buildEmlInfo\s*\(") and has(eml_info_src, r"emlInfoRows\s*\("),
       "EmlInfo exposes buildEmlInfo/emlInfoRows")
 check(has(sheet_body, r"buildEmlInfo\s*\(") and "mail.title" in sheet_body and "mail.from" in sheet_body and "mail.time" in sheet_body)
+check("mail.rawSize" in sheet_body and "mail.rawSizeApprox" in sheet_body,
+      "original-mail info card uses synced rawSize and approximation flag")
+google_src = strip_comments(read(os.path.join(d, "GoogleMail.kt")))
+qq_src = strip_comments(read(os.path.join(d, "Qq.kt")))
+cache_src = strip_comments(read(os.path.join(d, "Cache.kt")))
+check("sizeEstimate" in google_src and "rawSizeApprox=true" in google_src,
+      "Gmail sync reads sizeEstimate without fetching raw EML")
+check("FetchProfile.Item.SIZE" in qq_src and "msg.size" in qq_src and "rawSizeApprox=false" in qq_src,
+      "IMAP sync reads RFC822.SIZE and marks it exact")
+check("rawSize" in cache_src and "rawSizeApprox" in cache_src,
+      "Letter cache persists synced raw size and approximation flag")
 check("EML_MAX_SIZE_INFO_NOTICE" in info_card, "16 MiB limit notice shown in EML info card")
 
 # EmlData / EmlExport / EmlSource restored to HEAD behavior (existing protections intact, no duplicate size logic).

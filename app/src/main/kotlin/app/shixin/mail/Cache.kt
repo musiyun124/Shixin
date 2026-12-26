@@ -6,7 +6,7 @@ import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.*
 import javax.crypto.spec.GCMParameterSpec
 import org.json.JSONObject
-internal data class Letter(val uid:Long,val from:String,val title:String,val time:Long,val unread:Boolean,val star:Boolean,val body:String?=null,val slot:Int=0,val html:String?=null,val replyTo:String="",val messageId:String=""){val identity get()=uid or (slot.toLong() shl 32)}
+internal data class Letter(val uid:Long,val from:String,val title:String,val time:Long,val unread:Boolean,val star:Boolean,val body:String?=null,val slot:Int=0,val html:String?=null,val replyTo:String="",val messageId:String="",val rawSize:Long?=null,val rawSizeApprox:Boolean=false){val identity get()=uid or (slot.toLong() shl 32)}
 internal class Cache(ctx:Context,val slot:Int){
  companion object {
   private val slotLocks=ConcurrentHashMap<Int,Any>()
@@ -41,7 +41,7 @@ internal class Cache(ctx:Context,val slot:Int){
  private fun storedGoogleMail(uid:Long):Letter? = db.rawQuery("SELECT data FROM entries WHERE id=?",arrayOf(uid.toString())).use{ cur->
   if(!cur.moveToFirst())null else {
    val o=JSONObject(decode(uid,cur.getBlob(0)))
-   Letter(uid,o.getString("f"),o.getString("t"),o.getLong("d"),o.getBoolean("u"),o.getBoolean("s"),if(o.has("b"))o.getString("b") else null,slot,if(o.has("html"))o.getString("html") else null,o.optString("reply"),o.optString("mid"))
+   Letter(uid,o.getString("f"),o.getString("t"),o.getLong("d"),o.getBoolean("u"),o.getBoolean("s"),if(o.has("b"))o.getString("b") else null,slot,if(o.has("html"))o.getString("html") else null,o.optString("reply"),o.optString("mid"),rawSize=o.optLong("rs",-1L).takeIf{it>0L},rawSizeApprox=o.optBoolean("rsa",false))
   }
  }
  fun matchesGoogleSource(mail:Letter):Boolean=synchronized(lock){
@@ -77,7 +77,9 @@ internal class Cache(ctx:Context,val slot:Int){
  private fun saveLocked(x:Letter){
   val previous=storedGoogleMail(x.uid)
   if(previous!=null && googleCacheRef("",previous)!=googleCacheRef("",x))googleOwner()?.let{LocalVault.get(appContext).removeGoogleMail(it,previous)}
-  put(x.uid,JSONObject().put("f",x.from).put("t",x.title).put("d",x.time).put("u",x.unread).put("s",x.star).put("b",x.body).put("html",x.html).put("reply",x.replyTo).put("mid",x.messageId).toString())
+  val data=JSONObject().put("f",x.from).put("t",x.title).put("d",x.time).put("u",x.unread).put("s",x.star).put("b",x.body).put("html",x.html).put("reply",x.replyTo).put("mid",x.messageId)
+  x.rawSize?.takeIf{it>0L}?.let{data.put("rs",it).put("rsa",x.rawSizeApprox)}
+  put(x.uid,data.toString())
  }
  // Single-row lookup without decrypting the whole mailbox; used for flag/body merges.
  fun find(uid:Long):Letter? = synchronized(lock){ if(uid<=0) null else storedGoogleMail(uid) }
@@ -101,5 +103,5 @@ internal class Cache(ctx:Context,val slot:Int){
   }finally{db.endTransaction()}
   if(committed)MailDataBus.bump()
  }}
- fun list():List<Letter> = synchronized(lock){db.rawQuery("SELECT id,data FROM entries WHERE id>0 ORDER BY id DESC",null).use{cur->buildList{while(cur.moveToNext()){val id=cur.getLong(0);val o=JSONObject(decode(id,cur.getBlob(1)));add(Letter(id,o.getString("f"),o.getString("t"),o.getLong("d"),o.getBoolean("u"),o.getBoolean("s"),if(o.has("b"))o.getString("b") else null,html=if(o.has("html"))o.getString("html") else null,replyTo=o.optString("reply"),messageId=o.optString("mid")))}}}}
+ fun list():List<Letter> = synchronized(lock){db.rawQuery("SELECT id,data FROM entries WHERE id>0 ORDER BY id DESC",null).use{cur->buildList{while(cur.moveToNext()){val id=cur.getLong(0);val o=JSONObject(decode(id,cur.getBlob(1)));add(Letter(id,o.getString("f"),o.getString("t"),o.getLong("d"),o.getBoolean("u"),o.getBoolean("s"),if(o.has("b"))o.getString("b") else null,html=if(o.has("html"))o.getString("html") else null,replyTo=o.optString("reply"),messageId=o.optString("mid"),rawSize=o.optLong("rs",-1L).takeIf{it>0L},rawSizeApprox=o.optBoolean("rsa",false)))}}}}
 }

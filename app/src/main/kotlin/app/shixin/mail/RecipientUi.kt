@@ -58,6 +58,7 @@ internal fun RecipientEditor(
     book: ContactBook,
     field: RecipientField,
     vault: LocalVault,
+    compact: Boolean = false,
     change: (String) -> Unit
 ) {
     val tokens = remember(value) { recipientTokens(value) }
@@ -109,6 +110,7 @@ internal fun RecipientEditor(
         tailText = tailText,
         tailPrefix = tailPrefix,
         limit = 4096,
+        compact = compact,
         fieldModifier = Modifier
             .onFocusChanged {
                 focused = it.hasFocus
@@ -141,6 +143,7 @@ internal fun RecipientEditor(
                 text = recipientChipLabel(token, alias),
                 vip = saved?.vip == true,
                 enabled = enabled,
+                compact = compact,
                 remove = { change(removeRecipient(value, index)) }
             )
         },
@@ -187,6 +190,7 @@ private fun RecipientFieldRow(
     tailText: String,
     tailPrefix: String,
     limit: Int,
+    compact: Boolean,
     fieldModifier: Modifier,
     trailing: @Composable () -> Unit,
     chip: @Composable (Int) -> Unit,
@@ -199,11 +203,14 @@ private fun RecipientFieldRow(
     )
     val idleLine = colors.outlineVariant
     val activeLine = colors.accent
+    val rowMinHeight = if (compact) 46.dp else 52.dp
+    val rowPadding = if (compact) 12.dp else 16.dp
+    val rowVerticalPadding = if (compact) 6.dp else 10.dp
     val lineModifier = Modifier.drawBehind {
         val normal = 0.33.dp.toPx().roundToInt().coerceAtLeast(1).toFloat()
         val active = 1.dp.toPx().roundToInt().coerceAtLeast(1).toFloat()
         val thickness = normal + (active - normal) * focusFraction
-        val inset = 16.dp.toPx()
+        val inset = rowPadding.toPx()
         drawRect(
             color = lerp(idleLine, activeLine, focusFraction),
             topLeft = Offset(inset, size.height - thickness),
@@ -211,10 +218,10 @@ private fun RecipientFieldRow(
         )
     }
     Box(Modifier.fillMaxWidth().then(lineModifier)) {
-        // 52dp minimum keeps this row as tall as the neighbouring COUI underlined fields.
+        // 52dp keeps the regular editor aligned with COUI fields; the half-sheet uses 46dp.
         Row(
-            Modifier.fillMaxWidth().defaultMinSize(minHeight = 52.dp)
-                .padding(horizontal = 16.dp, vertical = 10.dp),
+            Modifier.fillMaxWidth().defaultMinSize(minHeight = rowMinHeight)
+                .padding(horizontal = rowPadding, vertical = rowVerticalPadding),
             verticalAlignment = Alignment.CenterVertically
         ) {
             // Child order is fixed: label, one chip per committed token, then the input.
@@ -320,12 +327,12 @@ private fun RecipientFieldRow(
 
 // Compact grey pill: VIP crown, truncated display label and a remove cross.
 @Composable
-private fun RecipientChip(text: String, vip: Boolean, enabled: Boolean, remove: () -> Unit) {
+private fun RecipientChip(text: String, vip: Boolean, enabled: Boolean, compact: Boolean = false, remove: () -> Unit) {
     Row(
         Modifier.clip(RoundedCornerShape(11.dp)).background(colors.outlineVariant)
             .semantics { contentDescription = "移除 $text" }
             .clickable(enabled = enabled, onClick = remove)
-            .padding(horizontal = 10.dp, vertical = 5.dp),
+            .padding(horizontal = 10.dp, vertical = if (compact) 3.dp else 5.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(4.dp)
     ) {

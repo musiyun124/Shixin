@@ -37,7 +37,9 @@ internal fun loadFolderCache(vault: LocalVault, account: Account, tab: MailTab, 
             val mail = Letter(
                 uid, row.getString("from"), row.getString("title"), time,
                 row.optBoolean("unread"), row.optBoolean("star"), body = null,
-                slot = slot, html = null, messageId = row.getString("messageId")
+                slot = slot, html = null, messageId = row.getString("messageId"),
+                rawSize = row.optLong("rs", -1L).takeIf { it > 0L },
+                rawSizeApprox = row.optBoolean("rsa", false)
             )
             items += FolderMessage(mail, ref, row.getString("path"), validity)
         }
@@ -62,6 +64,8 @@ internal fun saveFolderCache(vault: LocalVault, account: Account, tab: MailTab, 
                 .put("star", mail.star)
                 .put("slot", mail.slot)
                 .put("messageId", mail.messageId)
+                .put("rs", mail.rawSize ?: -1L)
+                .put("rsa", mail.rawSizeApprox)
                 .put("ref", item.ref)
                 .put("path", item.path)
                 .put("validity", item.validity.toString()))

@@ -247,6 +247,32 @@ private fun ComposeSendButton(label: String, enabled: Boolean, onClick: () -> Un
 }
 
 @Composable
+private fun ComposeTextButton(label: String, enabled: Boolean, onClick: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    Box(
+        Modifier.height(44.dp).widthIn(min = 58.dp).clip(RoundedCornerShape(10.dp))
+            .semantics { contentDescription = label }
+            .clickable(
+                enabled = enabled,
+                interactionSource = source,
+                indication = null,
+                role = Role.Button,
+                onClick = onClick
+            )
+            .padding(horizontal = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        T(
+            label,
+            16,
+            true,
+            if (enabled) colors.accentOnSurface else colors.onSurface.copy(alpha = .38f),
+            lines = 1
+        )
+    }
+}
+
+@Composable
 private fun SaveDraftDialog(
     onDismiss: () -> Unit,
     onDiscard: () -> Unit,
@@ -278,6 +304,7 @@ internal class MailEditorCloseHandle(
     book: ContactBook,
     accounts: List<Account>,
     embedded: Boolean = false,
+    embeddedTitle: String? = null,
     onEmbeddedCloseHandle: ((MailEditorCloseHandle?) -> Unit)? = null,
     exit: (String) -> Unit
 ) {
@@ -304,9 +331,6 @@ internal class MailEditorCloseHandle(
     var translating by remember { mutableStateOf(false) }
     var askSaveDraft by remember { mutableStateOf(false) }
     val baseline = remember { readerDraftBaseline(start.draft) }
-    // Embedded (reader reply/forward) starts with empty Cc/Bcc folded away so the half
-    // sheet shows recipients, subject and body first. Any content keeps them visible.
-    var expandedCcBcc by remember { mutableStateOf(false) }
     var storedFiles by remember { mutableStateOf(start.draft.files) }
     var pendingFiles by remember { mutableStateOf(emptyList<MailFile>()) }
     var stored by remember { mutableStateOf(false) }
@@ -742,6 +766,13 @@ internal class MailEditorCloseHandle(
     val canSwitch = accounts.size > 1 && !sending && !translating && !switching &&
         review == null && awaiting == null && current != null
 
+    val openReview: () -> Unit = {
+        message = ""
+        review = runCatching { d.checked() }.getOrElse {
+            message = "请填写有效且不重复的收件地址，并填写正文或添加附件。多人用逗号分隔。"
+            null
+        }
+    }
     Column(
         Modifier.fillMaxSize()
             // Embedded sheet already applies the IME inset once; only the standalone
@@ -749,121 +780,112 @@ internal class MailEditorCloseHandle(
             .then(if (embedded) Modifier else Modifier.safeDrawingPadding().imePadding())
             .padding(vertical = if (embedded) 0.dp else 8.dp)
     ) {
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                ComposeCloseButton(!sending && !switching && current != null) { requestClose() }
+        if (embedded) {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    ComposeTextButton("取消", !sending && !switching && current != null) { requestClose() }
+                }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    T(embeddedTitle ?: "回复", 18, true, colors.onSurface, lines = 1)
+                }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    ComposeTextButton(
+                        if (sending || switching) "处理中…" else "发送",
+                        inputsEnabled && !translating
+                    ) { openReview() }
+                }
             }
-            Box(Modifier.weight(2f), contentAlignment = Alignment.Center) {
-                SenderAccountMenu(
-                    accounts = accounts,
-                    current = acc,
-                    enabled = canSwitch,
-                    onChoose = { chooseAccount(it) }
-                )
-            }
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
-                ComposeSendButton(
-                    if (sending || switching) "处理中…" else "发送",
-                    inputsEnabled && !translating
-                ) {
-                    message = ""
-                    review = runCatching { d.checked() }.getOrElse {
-                        message = "请填写有效且不重复的收件地址，并填写正文或添加附件。多人用逗号分隔。"
-                        null
-                    }
+        } else {
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    ComposeCloseButton(!sending && !switching && current != null) { requestClose() }
+                }
+                Box(Modifier.weight(2f), contentAlignment = Alignment.Center) {
+                    SenderAccountMenu(
+                        accounts = accounts,
+                        current = acc,
+                        enabled = canSwitch,
+                        onChoose = { chooseAccount(it) }
+                    )
+                }
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) {
+                    ComposeSendButton(
+                        if (sending || switching) "处理中…" else "发送",
+                        inputsEnabled && !translating
+                    ) { openReview() }
                 }
             }
         }
         if (message.isNotBlank()) T(message, 14, m = Modifier.padding(horizontal = 16.dp), lines = 4)
-        Column(
-            Modifier.fillMaxWidth()
-                .then(if (embedded) Modifier.weight(1f) else Modifier)
-                .verticalScroll(rememberScrollState())
-                .padding(bottom = if (embedded) 8.dp else 16.dp)
-        ) {
-            MailForm(footer = if (d.uncertain) "此前尝试过发送，请先核对邮箱，避免重复发送。" else null) {
+        if (embedded) {
+            Column(
+                Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 8.dp)
+            ) {
+                if (d.uncertain) {
+                    T("此前尝试过发送，请先核对邮箱，避免重复发送。", 12, c = colors.onSurfaceVariant,
+                        m = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), lines = 2)
+                }
                 RecipientEditor(
                     "收件人", d.to, inputsEnabled, book,
-                    RecipientField.TO, vault
+                    RecipientField.TO, vault, compact = true
                 ) { d = d.copy(to = it) }
-                val ccBccFilled = d.cc.isNotBlank() || d.bcc.isNotBlank()
-                val showCcBcc = !embedded || ccBccFilled || expandedCcBcc
-                if (!showCcBcc) {
-                    // Folded only while both fields are empty; any content keeps them on screen.
-                    val foldSource = remember { MutableInteractionSource() }
-                    Row(
-                        Modifier.fillMaxWidth()
-                            .heightIn(min = 44.dp)
-                            .semantics { contentDescription = "展开抄送和密送" }
-                            .clickable(
-                                enabled = inputsEnabled,
-                                interactionSource = foldSource,
-                                indication = null,
-                                role = Role.Button
-                            ) { if (inputsEnabled) expandedCcBcc = true }
-                            .padding(horizontal = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        T("添加抄送 / 密送", 14, false, colors.accentOnSurface, lines = 1)
-                    }
+                ComposeFieldRow("主题", d.subject, inputsEnabled, compact = true, limit = 300) {
+                    d = d.copy(subject = it)
                 }
-                if (showCcBcc) {
+                ComposeFieldRow(
+                    "正文", d.body, bodyEnabled, multiline = true, compact = true, limit = 140000
+                ) { d = d.copy(body = it) }
+            }
+        } else {
+            Column(
+                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)
+            ) {
+                MailForm(footer = if (d.uncertain) "此前尝试过发送，请先核对邮箱，避免重复发送。" else null) {
+                    RecipientEditor(
+                        "收件人", d.to, inputsEnabled, book,
+                        RecipientField.TO, vault
+                    ) { d = d.copy(to = it) }
                     RecipientEditor("抄送", d.cc, inputsEnabled, book, RecipientField.CC, vault) {
                         d = d.copy(cc = it)
                     }
                     RecipientEditor("密送", d.bcc, inputsEnabled, book, RecipientField.BCC, vault) {
                         d = d.copy(bcc = it)
                     }
-                    if (embedded && !ccBccFilled) {
-                        val collapseSource = remember { MutableInteractionSource() }
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .heightIn(min = 44.dp)
-                                .semantics { contentDescription = "收起空的抄送和密送" }
-                                .clickable(
-                                    enabled = inputsEnabled,
-                                    interactionSource = collapseSource,
-                                    indication = null,
-                                    role = Role.Button
-                                ) { if (inputsEnabled) expandedCcBcc = false }
-                                .padding(horizontal = 16.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            T("收起抄送 / 密送", 14, false, colors.onSurfaceVariant, lines = 1)
-                        }
+                }
+                MailForm {
+                    ComposeFieldRow("主题", d.subject, inputsEnabled, limit = 300) { d = d.copy(subject = it) }
+                    ComposeFieldRow(
+                        "正文", d.body, bodyEnabled, multiline = true, limit = 140000
+                    ) { d = d.copy(body = it) }
+                }
+                MailGroup {
+                    DraftFileRows(
+                        files = d.files, enabled = bodyEnabled,
+                        add = {
+                            runCatching { picker.launch(arrayOf("*/*")) }
+                                .onFailure { message = "无法打开系统文件选择器" }
+                        },
+                        remove = { changeFiles(remove = it) }
+                    )
+                    if (d.body.isNotBlank()) {
+                        Action(
+                            if (translating) "关闭翻译" else "翻译正文",
+                            !sending && !switching && current != null
+                        ) { translating = !translating }
                     }
+                    if (translating) TranslationPanel(vault, acc, d.body, null, 17, "英语", applyDraft = { value ->
+                        if (value.length <= 140000) {
+                            d = d.copy(body = value)
+                            translating = false
+                        } else message = "译文过长，未替换正文"
+                    })
                 }
-            }
-            MailForm {
-                ComposeFieldRow("主题", d.subject, inputsEnabled, limit = 300) { d = d.copy(subject = it) }
-                ComposeFieldRow(
-                    "正文", d.body, bodyEnabled, multiline = true, limit = 140000
-                ) { d = d.copy(body = it) }
-            }
-            MailGroup {
-                DraftFileRows(
-                    files = d.files, enabled = bodyEnabled,
-                    add = {
-                        runCatching { picker.launch(arrayOf("*/*")) }
-                            .onFailure { message = "无法打开系统文件选择器" }
-                    },
-                    remove = { changeFiles(remove = it) }
-                )
-                if (d.body.isNotBlank()) {
-                    Action(
-                        if (translating) "关闭翻译" else "翻译正文",
-                        !sending && !switching && current != null
-                    ) { translating = !translating }
-                }
-                if (translating) TranslationPanel(vault, acc, d.body, null, 17, "英语", applyDraft = { value ->
-                    if (value.length <= 140000) {
-                        d = d.copy(body = value)
-                        translating = false
-                    } else message = "译文过长，未替换正文"
-                })
             }
         }
     }

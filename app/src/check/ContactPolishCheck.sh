@@ -1165,7 +1165,7 @@ require("RecipientUi", recipient_text, r"placeRelative\s*\(", "wrapped items pla
 require("RecipientUi", recipient_text, r"animateFloatAsState\s*\(", "focus underline animation")
 require("RecipientUi", recipient_text, r"tween\s*\(\s*durationMillis\s*=\s*250\s*\)", "250ms underline animation")
 require("RecipientUi", recipient_text, r"drawBehind\s*\{", "focus underline draw")
-require("RecipientUi", recipient_text, r"16\s*\.\s*dp\s*\.\s*toPx\s*\(\s*\)", "underline 16dp inset")
+require("RecipientUi", recipient_text, r"val\s+rowPadding\s*=\s*if\s*\(\s*compact\s*\)\s*12\s*\.\s*dp\s*else\s*16\s*\.\s*dp", "underline row inset supports compact 12dp / regular 16dp")
 require("RecipientUi", recipient_text, r"0\s*\.\s*33\s*\.\s*dp\s*\.\s*toPx\s*\(\s*\)", "idle underline 0.33dp")
 require("RecipientUi", recipient_text, r"onFocusChanged\s*\{", "focus state kept")
 require("RecipientUi", recipient_text, r"contentDescription\s*=\s*label", "field semantics kept")
@@ -1228,8 +1228,8 @@ forbid(
 require(
     "RecipientFieldRow",
     row_text,
-    r"padding\s*\(\s*horizontal\s*=\s*16\s*\.\s*dp\s*,\s*vertical\s*=\s*10\s*\.\s*dp\s*\)",
-    "recipient row keeps its 16dp horizontal padding",
+    r"val\s+rowPadding\s*=\s*if\s*\(\s*compact\s*\)\s*12\s*\.\s*dp\s*else\s*16\s*\.\s*dp",
+    "recipient row keeps regular 16dp and compact 12dp horizontal padding",
 )
 require(
     "RecipientUi",
@@ -1243,17 +1243,17 @@ book_slot = re.search(
 )
 book_icon = re.search(r"iconSize\s*=\s*(\d+(?:\.\d+)?)\s*\.\s*dp", recipient_editor)
 row_padding = re.search(
-    r"padding\s*\(\s*horizontal\s*=\s*(\d+(?:\.\d+)?)\s*\.\s*dp\s*,\s*vertical\s*=\s*(\d+(?:\.\d+)?)\s*\.\s*dp\s*\)",
+    r"val\s+rowPadding\s*=\s*if\s*\(\s*compact\s*\)\s*12\s*\.\s*dp\s*else\s*(\d+(?:\.\d+)?)\s*\.\s*dp",
     row_text,
 )
-line_inset = re.search(r"val\s+inset\s*=\s*(\d+(?:\.\d+)?)\s*\.\s*dp\s*\.\s*toPx\s*\(\s*\)", row_text)
+line_inset = re.search(r"val\s+inset\s*=\s*rowPadding\s*\.\s*toPx\s*\(\s*\)", row_text)
 if not (book_slot and book_icon and row_padding and line_inset):
     fail("RecipientUi address book slot geometry not found")
 slot_width = float(book_slot.group(1))
 slot_shift = float(book_slot.group(2))
 glyph_size = float(book_icon.group(1))
 row_end_padding = float(row_padding.group(1))
-underline_inset = float(line_inset.group(1))
+underline_inset = row_end_padding
 icon_right_gap = row_end_padding + (slot_width - glyph_size) / 2.0 - slot_shift
 if icon_right_gap > underline_inset + 3.0:
     fail(

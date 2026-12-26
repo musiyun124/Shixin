@@ -1,6 +1,8 @@
 package app.shixin.mail
 
 import org.jsoup.Jsoup
+import org.jsoup.nodes.Element
+import org.jsoup.nodes.Node
 import org.jsoup.nodes.TextNode
 import java.net.URI
 
@@ -119,9 +121,57 @@ internal fun domTextNodes(root:org.jsoup.nodes.Element):List<TextNode>{
     walk(root)
     return out
 }
+private val MAIL_ZERO_VALUE = Regex("[+-]?(?:0+(?:\\.0*)?|\\.0+)(?:px|em|rem|%|pt)?")
+private val MAIL_IMPORTANT_SUFFIX = Regex("(?i)!\\s*important\\s*$")
+
+/** Explicit hiding declarations only; never guess from a class name or a zero font-size on a layout parent. */
+internal fun mailStyleExplicitlyHidden(raw: String, leaf: Boolean = false): Boolean {
+    if (raw.isBlank()) return false
+    val declarations = raw.split(';').mapNotNull { declaration ->
+        val colon = declaration.indexOf(':')
+        if (colon <= 0) null else {
+            val property = declaration.substring(0, colon).trim().lowercase()
+            val value = declaration.substring(colon + 1).replace(MAIL_IMPORTANT_SUFFIX, "").trim().lowercase()
+            property to value
+        }
+    }
+    fun zero(value: String) = MAIL_ZERO_VALUE.matches(value)
+    return declarations.any { (property, value) ->
+        when (property) {
+            "display" -> value == "none"
+            "visibility" -> value == "hidden" || value == "collapse"
+            "content-visibility" -> value == "hidden"
+            "opacity" -> zero(value)
+            "mso-hide" -> value == "all"
+            "width", "height", "max-width", "max-height" -> zero(value)
+            // Zero font-size is a common layout wrapper (e.g. Patreon table cells); only hide a text leaf.
+            "font-size" -> leaf && zero(value)
+            "clip" -> value.matches(Regex("rect\\(\\s*0(?:px)?(?:[ ,]+0(?:px)?){3}\\s*\\)"))
+            "clip-path" -> value.replace(" ", "") in setOf("inset(50%)", "inset(100%)")
+            "left", "top", "text-indent" -> value.matches(Regex("-[1-9][0-9]{2,}(?:px|em|rem|pt)"))
+            else -> false
+        }
+    }
+}
+
+internal fun mailNodeExplicitlyHidden(node: Node): Boolean {
+    var current: Node? = node
+    while (current != null) {
+        if (current is Element) {
+            val leaf = current.children().isEmpty()
+            if (current.hasAttr("hidden") || current.attr("aria-hidden").equals("true", true) ||
+                mailStyleExplicitlyHidden(current.attr("style"), leaf)) return true
+            if (current.normalName() == "body") break
+        }
+        current = current.parent()
+    }
+    return false
+}
+
 internal class TextPlan private constructor(
     val originals:List<String>,private val sourceHtml:String?,private val nodeIndices:List<Int>,
-    val domNodeCount:Int?=null,val incrementalNodeIndices:List<Int>?=null
+    val domNodeCount:Int?=null,val incrementalNodeIndices:List<Int>?=null,
+    val hiddenNodeIndices:Set<Int> = emptySet()
 ) {
     companion object {
         private fun nodes(root:org.jsoup.nodes.Element) = root.getAllElements().flatMap{ it.textNodes() }
@@ -140,7 +190,8 @@ internal class TextPlan private constructor(
                     dom.forEachIndexed{i,node->positions[node]=i}
                     val mapped=indices.map{positions[all[it]]}
                     val incremental=if(mapped.all{it!=null})mapped.map{it!!} else null
-                    return TextPlan(indices.map { all[it].wholeText },html,indices,dom.size,incremental)
+                    val hidden=indices.indices.filter { mailNodeExplicitlyHidden(all[indices[it]]) }.toSet()
+                    return TextPlan(indices.map { all[it].wholeText },html,indices,dom.size,incremental,hidden)
                 }
             }
             val parts=mutableListOf<String>()
@@ -167,7 +218,7 @@ internal class TextPlan private constructor(
     fun batches():List<List<Int>> {
         val batches=mutableListOf<List<Int>>();val group=mutableListOf<Int>();var count=0
         masked.forEachIndexed { i,line ->
-            if(line.isBlank() || !marker.replace(line,"").any{it.isLetter()})return@forEachIndexed
+            if(i in hiddenNodeIndices || line.isBlank() || !marker.replace(line,"").any{it.isLetter()})return@forEachIndexed
             if(group.isNotEmpty() && (count+line.length>3200 || group.size>=30)){
                 batches.add(group.toList());group.clear();count=0
             }
@@ -194,6 +245,7 @@ internal class TextPlan private constructor(
         doc.outputSettings().prettyPrint(false)
         val all=nodes(doc.body())
         for((i,j) in nodeIndices.withIndex()){
+            if(i in hiddenNodeIndices)continue
             val node=all[j]; val old=node.wholeText
             if(values[i].trim()==old.trim())continue
             val text=old.takeWhile{it.isWhitespace()}+values[i].trim()+old.takeLastWhile{it.isWhitespace()}

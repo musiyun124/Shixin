@@ -5,7 +5,6 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -99,7 +98,14 @@ internal fun readerReplyReady(
 ): Boolean =
     routeIsTop && bodyLoaded && accountPresent && (!busy || activeKind == 2) && !sheetOpen
 
-internal fun readerRespondDraft(mail: Letter, forward: Boolean): Draft = respond(mail, forward)
+internal fun readerRespondDraft(mail: Letter, forward: Boolean): Draft =
+    if (forward) respond(mail, true)
+    else Draft(
+        to = replyAddress(mail.replyTo.ifBlank { mail.from }),
+        subject = subjectFor(mail.title, false),
+        body = "",
+        parent = mail.messageId
+    )
 
 internal data class ReaderDraftBaseline(
     val to: String,
@@ -209,6 +215,7 @@ internal fun readerReplyForwardIcon(): ImageVector = ImageVector.Builder("Reader
 // edgeInset 6dp, itemHeight 40dp -> capsule width 4*44 + 3*4 + 2*6 = 200dp, slot 0 starts at 6dp.
 private val ReaderSlot0EdgeInset = 6.dp
 private val ReaderSlot0ButtonSize = 44.dp
+private val ReaderBarWidth = 200.dp
 private val ReaderMenuGap = 10.dp
 
 @Composable
@@ -242,7 +249,7 @@ internal fun ReaderBottomBar(
     Box(modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
         // Single aligned Box owns the capsule, the decorative blue disc and the popup,
         // so the popup anchors to the capsule bounds without storing LayoutCoordinates.
-        Box(contentAlignment = Alignment.Center) {
+        Box(Modifier.width(ReaderBarWidth), contentAlignment = Alignment.Center) {
             if (android.os.Build.VERSION.SDK_INT >= 34) {
                 FloatingToolbar(
                     items = listOf(
@@ -470,27 +477,19 @@ internal fun ReaderReplySheetHost(
 ) {
     if (request == null) return
     key(request.sessionId) {
-        var detent by remember { mutableStateOf(ReaderSheetDetent.HALF) }
         var handle by remember { mutableStateOf<MailEditorCloseHandle?>(null) }
         val latestHandle = rememberUpdatedState(handle)
         val latestOnCloseRequest = rememberUpdatedState(onCloseRequest)
         val latestOnCloseController = rememberUpdatedState(onCloseController)
         val density = LocalDensity.current
-        // Keyboard open: the panel takes the full height that is left above the IME
-        // instead of shrinking to half of the remaining viewport. The IME inset is
-        // consumed once by the sheet container below; the editor does not repeat it.
+        // The sheet is half-height by default and follows the IME automatically:
+        // opening the keyboard expands it, closing the keyboard restores half-height.
         val keyboardOpen = WindowInsets.ime.getBottom(density) > 0
-        val targetFraction = when {
-            detent == ReaderSheetDetent.FULL -> 1f
-            keyboardOpen -> 1f
-            else -> ReaderSheetHalfFraction
-        }
+        val targetFraction = if (keyboardOpen) 1f else ReaderSheetHalfFraction
         val progress = remember { Animatable(0f) }
         LaunchedEffect(targetFraction) {
-            // First frame starts at 0 so the sheet briefly rises from the bottom edge.
-            progress.animateTo(targetFraction, animationSpec = tween(durationMillis = 240, easing = FastOutSlowInEasing))
+            progress.animateTo(targetFraction, animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing))
         }
-        val dragThresholdPx = remember(density) { with(density) { 48.dp.toPx() } }
 
         // Single exit funnel: every close path goes through the editor's guarded close
         // callback (save/discard/cancel protection), never straight to a destructive path.
@@ -498,11 +497,7 @@ internal fun ReaderReplySheetHost(
             val h = latestHandle.value
             if (h != null) h.requestClose() else latestOnCloseRequest.value()
         }
-        // Compose closures captured by pointerInput/BackHandler/DisposableEffect read
-        // these holders instead of a stale recomposition value.
         val closeHolder = rememberUpdatedState<() -> Unit>(requestUnifiedClose)
-        val detentHolder = rememberUpdatedState(detent)
-        val handleHolder = rememberUpdatedState(handle)
 
         androidx.activity.compose.BackHandler(enabled = true) { closeHolder.value() }
         DisposableEffect(request.sessionId) {
@@ -526,8 +521,7 @@ internal fun ReaderReplySheetHost(
                 Modifier
                     .fillMaxSize()
                     // One place owns the insets: safeDrawing covers status bar / nav bar /
-                    // cutout / IME; imePadding is the same idempotent convention the app
-                    // already uses. MailEditor(embedded) adds none of its own.
+                    // cutout / IME; MailEditor(embedded) adds none of its own.
                     .safeDrawingPadding()
                     .imePadding(),
                 contentAlignment = Alignment.BottomCenter
@@ -538,8 +532,8 @@ internal fun ReaderReplySheetHost(
                         .fillMaxWidth()
                         // Hit blocker only: the node stays a hit target for the whole panel so
                         // blank taps are never dispatched to the scrim behind it (which would
-                        // close the sheet). It never consumes a change, so scrolling, the drag
-                        // handle, text selection and clicks inside the editor are untouched.
+                        // close the sheet). It never consumes a change, so scrolling, text
+                        // selection and clicks inside the editor are untouched.
                         .pointerInput(Unit) {
                             awaitPointerEventScope {
                                 while (true) {
@@ -558,83 +552,6 @@ internal fun ReaderReplySheetHost(
                         .clip(sheetShape)
                         .background(colors.surface)
                 ) {
-                    // The Column above owns the hit blocker (no consumption); MailEditor below
-                    // owns close/send/sender row.
-                    Row(
-                        Modifier
-                            .fillMaxWidth()
-                            .height(40.dp)
-                            .pointerInput(dragThresholdPx) {
-                                var totalY = 0f
-                                detectVerticalDragGestures(
-                                    onDragStart = { totalY = 0f },
-                                    onDragCancel = { totalY = 0f },
-                                    onDragEnd = {
-                                        val cur = detentHolder.value
-                                        val h = handleHolder.value
-                                        if (h?.canInteract?.invoke() == false) {
-                                            totalY = 0f
-                                            return@detectVerticalDragGestures
-                                        }
-                                        val next = nextReaderSheetDetent(cur, totalY, dragThresholdPx)
-                                        totalY = 0f
-                                        if (next == null) {
-                                            if (h?.canDismissSheet?.invoke() != false) closeHolder.value()
-                                        } else if (next != cur) {
-                                            detent = next
-                                        }
-                                    }
-                                ) { change, dragAmount ->
-                                    change.consume()
-                                    totalY += dragAmount
-                                }
-                            }
-                            .padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(Modifier.width(56.dp), contentAlignment = Alignment.CenterStart) {
-                            val canToggle = handle?.canInteract?.invoke() != false
-                            val detentLabel = if (detent == ReaderSheetDetent.HALF) "展开全屏写信" else "收起为半屏"
-                            Box(
-                                Modifier
-                                    .heightIn(min = 30.dp)
-                                    .clip(RoundedCornerShape(15.dp))
-                                    .semantics {
-                                        contentDescription = detentLabel
-                                        stateDescription = if (detent == ReaderSheetDetent.HALF) "半屏" else "全屏"
-                                    }
-                                    .clickable(enabled = canToggle, role = Role.Button) {
-                                        if (handleHolder.value?.canInteract?.invoke() != false) {
-                                            detent = nextReaderSheetDetentToggle(detentHolder.value)
-                                        }
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                T(if (detent == ReaderSheetDetent.HALF) "展开" else "半屏", 12, false, colors.onSurfaceVariant, lines = 1)
-                            }
-                        }
-                        Box(
-                            Modifier
-                                .weight(1f)
-                                .fillMaxSize()
-                                .semantics { contentDescription = request.mode.title + "标题，可上下拖动调整面板高度" },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Column(
-                                Modifier.fillMaxSize(),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
-                            ) {
-                                Box(
-                                    Modifier.width(36.dp).height(4.dp).clip(CircleShape)
-                                        .background(colors.onSurface.copy(alpha = .22f))
-                                )
-                                T(request.mode.title, 12, true, colors.onSurfaceVariant, lines = 1)
-                            }
-                        }
-                        Box(Modifier.width(56.dp))
-                    }
                     Box(Modifier.fillMaxWidth().weight(1f)) {
                         key(request.start.draft.id) {
                             MailEditor(
@@ -645,6 +562,7 @@ internal fun ReaderReplySheetHost(
                                 book = contactBook,
                                 accounts = accounts,
                                 embedded = true,
+                                embeddedTitle = request.mode.title,
                                 onEmbeddedCloseHandle = { handle = it },
                                 exit = onEditorFinished
                             )

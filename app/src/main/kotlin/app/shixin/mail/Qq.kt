@@ -72,12 +72,14 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
     val msg=f.getMessageByUID(one)?:error("missing")
     val content=text(msg)
     if(content==null||(content.plain.isBlank()&&!hasRenderableMailHtml(content.html)))return@withInbox 1
-    val base=row?:Letter(one,
+    val knownSize=msg.size.takeIf{it>0}?.toLong()
+    val base=row?.let{it.copy(rawSize=it.rawSize?:knownSize)}?:Letter(one,
       msg.from?.firstOrNull()?.let{(it as? javax.mail.internet.InternetAddress)?.toUnicodeString()?:it.toString()}?:"未知发件人",
       msg.subject?:"无主题",msg.sentDate?.time?:0,!msg.isSet(Flags.Flag.SEEN),msg.isSet(Flags.Flag.FLAGGED),
       slot=db.slot,
       replyTo=runCatching{(msg.replyTo?.singleOrNull() as? javax.mail.internet.InternetAddress)?.address}.getOrNull().orEmpty(),
-      messageId=(msg as? com.sun.mail.imap.IMAPMessage)?.messageID.orEmpty())
+      messageId=(msg as? com.sun.mail.imap.IMAPMessage)?.messageID.orEmpty(),
+      rawSize=knownSize,rawSizeApprox=false)
     if(mark)msg.setFlag(Flags.Flag.SEEN,true)
     db.saveFor(ident,base.copy(body=content.plain,html=content.html,unread=base.unread&&!mark));return@withInbox 0
    }
@@ -93,7 +95,7 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
      if(fetched==null)skipped++
      fetched
     }else null
-    Letter(id,m.from?.firstOrNull()?.let{(it as? javax.mail.internet.InternetAddress)?.toUnicodeString()?:it.toString()}?:"未知发件人",m.subject?:"无主题",m.sentDate?.time?:0,!m.isSet(Flags.Flag.SEEN),m.isSet(Flags.Flag.FLAGGED),body?.plain,html=body?.html,replyTo=runCatching{(m.replyTo?.singleOrNull() as? javax.mail.internet.InternetAddress)?.address}.getOrNull().orEmpty(),messageId=(m as? com.sun.mail.imap.IMAPMessage)?.messageID.orEmpty())
+    Letter(id,m.from?.firstOrNull()?.let{(it as? javax.mail.internet.InternetAddress)?.toUnicodeString()?:it.toString()}?:"未知发件人",m.subject?:"无主题",m.sentDate?.time?:0,!m.isSet(Flags.Flag.SEEN),m.isSet(Flags.Flag.FLAGGED),body?.plain,html=body?.html,replyTo=runCatching{(m.replyTo?.singleOrNull() as? javax.mail.internet.InternetAddress)?.address}.getOrNull().orEmpty(),messageId=(m as? com.sun.mail.imap.IMAPMessage)?.messageID.orEmpty(),rawSize=m.size.takeIf{it>0}?.toLong(),rawSizeApprox=false)
    }
    val synced=JSONObject().put("v",validity)
    if(anchor==null)synced.put("last",System.currentTimeMillis())
@@ -107,7 +109,7 @@ internal fun IMAPFolder.envelopePage(anchor:Long?,limit:Int):Pair<Array<Message>
  require(end>=0)
  val start=maxOf(1,end-limit+1)
  val messages=if(end==0) emptyArray<Message>() else getMessages(start,end)
- if(messages.isNotEmpty())fetch(messages,FetchProfile().apply{add(FetchProfile.Item.ENVELOPE);add(FetchProfile.Item.FLAGS);add(UIDFolder.FetchProfileItem.UID)})
+ if(messages.isNotEmpty())fetch(messages,FetchProfile().apply{add(FetchProfile.Item.ENVELOPE);add(FetchProfile.Item.FLAGS);add(FetchProfile.Item.SIZE);add(UIDFolder.FetchProfileItem.UID)})
  return messages to start
 }
 private fun IMAPFolder.beforeUid(anchor: Long): Int {

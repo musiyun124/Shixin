@@ -95,7 +95,9 @@ private fun Message.folderLetter(tab: MailTab, slot: Int, uid: Long): Letter {
     val display = (address as? InternetAddress)?.toUnicodeString() ?: address?.toString()
     return Letter(uid, display ?: if (outgoing) "未填写收件人" else "未知发件人",
         subject?.takeIf { it.isNotBlank() } ?: "无主题", sentDate?.time ?: receivedDate?.time ?: 0L,
-        !isSet(Flags.Flag.SEEN), isSet(Flags.Flag.FLAGGED), slot = slot, messageId = (this as? IMAPMessage)?.messageID.orEmpty())
+        !isSet(Flags.Flag.SEEN), isSet(Flags.Flag.FLAGGED), slot = slot,
+        messageId = (this as? IMAPMessage)?.messageID.orEmpty(),
+        rawSize = size.toLong().takeIf { it > 0L }, rawSizeApprox = false)
 }
 
 internal fun loadFolderPage(ctx: Context, cache: Cache, account: Account, tab: MailTab, limit: Int, cursor: String?): FolderPage {

@@ -217,7 +217,7 @@ internal class GoogleMail(private val bearer:String){
   val fields=(addresses+listOf("Subject","Message-ID")).joinToString(""){"&metadataHeaders=$it"}
   val rows=(0 until refs.length()).mapNotNull { i ->
    val gid=refs.getJSONObject(i).getString("id")
-   val msg=get("${messagePath(gid)}?format=metadata$fields&fields=id,labelIds,internalDate,payload(headers)")
+   val msg=get("${messagePath(gid)}?format=metadata$fields&fields=id,labelIds,internalDate,sizeEstimate,payload(headers)")
    val flags=messageLabels(msg,gid).orEmpty()
    if(!inFolder(flags,label))return@mapNotNull null
    val headers=msg.optJSONObject("payload")?.optJSONArray("headers")?:org.json.JSONArray()
@@ -226,7 +226,8 @@ internal class GoogleMail(private val bearer:String){
    // The server ID lives in FolderMessage.ref. Never allocate an INBOX mapping for a label view.
    gid to Letter(0L,display?.let(::decodedHeader)?:if(outgoing)"未填写收件人" else "未知发件人",
     h["subject"]?.let(::decodedHeader)?.ifBlank{null}?:"无主题",msg.optLong("internalDate"),
-    "UNREAD" in flags,"STARRED" in flags,slot=slot,messageId=h["message-id"].orEmpty())
+    "UNREAD" in flags,"STARRED" in flags,slot=slot,messageId=h["message-id"].orEmpty(),
+    rawSize=msg.optLong("sizeEstimate",-1L).takeIf{it>0L},rawSizeApprox=true)
   }
   return rows to page.optString("nextPageToken").takeIf{it.isNotBlank() && it!=token}
  }
@@ -328,12 +329,12 @@ internal class GoogleMail(private val bearer:String){
   val rows=(0 until refs.length()).map{i->
    val gid=refs.getJSONObject(i).getString("id")
    val uid=reverse[gid]?: (++counter).also{require(it<=0xffffffffL);ids.put(it.toString(),gid)}
-   val prior=old[uid];val msg=get("messages/${Uri.encode(gid)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Reply-To&metadataHeaders=Message-ID")
+   val prior=old[uid];val msg=get("messages/${Uri.encode(gid)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Reply-To&metadataHeaders=Message-ID&fields=id,labelIds,internalDate,sizeEstimate,payload(headers)")
    val headers=msg.optJSONObject("payload")?.optJSONArray("headers")?:org.json.JSONArray()
    val h=(0 until headers.length()).map{headers.getJSONObject(it)}.associate{it.optString("name").lowercase() to it.optString("value")}
    val flags=messageLabels(msg,gid).orEmpty()
    val text=prior?.cached()?:if(eager)read(gid).also{if(it==null)skipped++} else null
-   Letter(uid,h["from"]?:"未知发件人",h["subject"]?:"无主题",msg.optLong("internalDate"),"UNREAD" in flags,"STARRED" in flags,text?.plain,html=text?.html,replyTo=h["reply-to"].orEmpty(),messageId=h["message-id"].orEmpty())
+   Letter(uid,h["from"]?:"未知发件人",h["subject"]?:"无主题",msg.optLong("internalDate"),"UNREAD" in flags,"STARRED" in flags,text?.plain,html=text?.html,replyTo=h["reply-to"].orEmpty(),messageId=h["message-id"].orEmpty(),rawSize=msg.optLong("sizeEstimate",-1L).takeIf{it>0L},rawSizeApprox=true)
   }
   val synced=JSONObject().put("seq",counter).put("ids",ids)
   if(!older)synced.put("last",System.currentTimeMillis())

@@ -397,6 +397,36 @@ fun main() {
     expectBi(googleBilingualDocumentHtml(partialTableHtml, ptPlan, ptRes) == null,
         { "unpairable inline piece in table must fail closed instead of returning partial bilingual" })
 
+    // Hidden preheaders (the kind Patreon puts before the hero image) must not be sent to AI
+    // and must never get a visible sibling translation in bilingual mode.
+    val hiddenHtml = "<span style=\"width:0;opacity:0;max-height:0;mso-hide:all;overflow:hidden;float:left;display:none !important;\">Preview summary text</span>" +
+        "<span style=\"display:none;max-height:0;overflow:hidden\">filler</span>" +
+        "<div><p>Title</p><p>First body</p></div>"
+    val hiddenPlan = TextPlan.make("Preview summary text filler Title First body", hiddenHtml)
+    expectBi("Preview summary text" in hiddenPlan.originals)
+    expectBi(hiddenPlan.batches().flatten().none { hiddenPlan.originals[it].contains("Preview") })
+    expectBi(hiddenPlan.batches().flatten().any { hiddenPlan.originals[it] == "First body" })
+    val hiddenValues = hiddenPlan.originals.map {
+        when {
+            it.contains("Preview") -> "摘要译文"
+            it == "Title" -> "标题译文"
+            it == "First body" -> "正文译文"
+            else -> it
+        }
+    }
+    val hiddenBi = aiBilingualDocumentHtml(hiddenHtml, hiddenPlan, hiddenValues)
+    expectBi(hiddenBi != null)
+    val hiddenDoc = Jsoup.parseBodyFragment(hiddenBi!!)
+    expectBi(hiddenDoc.select("span").firstOrNull()?.text() == "Preview summary text")
+    expectBi(hiddenDoc.select(".sx-bi-t").none { it.text().contains("摘要译文") })
+    expectBi(hiddenDoc.select("[data-sx-pair]").size == 2)
+    expectBi(hiddenDoc.select(".sx-bi-t").any { it.text() == "标题译文" } &&
+        hiddenDoc.select(".sx-bi-t").any { it.text() == "正文译文" })
+    // Zero font-size layout parents must not hide visible children that restore their own size.
+    val zeroFontLayout = "<table><tr><td style=\"font-size:0;padding:0\"><p style=\"font-size:16px\">Visible body</p></td></tr></table>"
+    val zeroPlan = TextPlan.make("Visible body", zeroFontLayout)
+    expectBi(zeroPlan.batches().flatten().size == 1 && zeroPlan.originals[zeroPlan.batches().flatten().single()] == "Visible body")
+
     println("BilingualCheck OK: $biAssertCount assertions passed")
 }
 

@@ -91,6 +91,7 @@ internal fun ComposeFieldRow(
     enabled: Boolean = true,
     fieldModifier: Modifier = Modifier,
     multiline: Boolean = false,
+    compact: Boolean = false,
     limit: Int = 4096,
     keyboard: KeyboardType = KeyboardType.Text,
     visualTransformation: VisualTransformation = VisualTransformation.None,
@@ -111,13 +112,13 @@ internal fun ComposeFieldRow(
     val idleLine = colors.outlineVariant
     val activeLine = colors.accent
     val labelText: (@Composable () -> Unit)? = if (multiline) null else {
-        { T(label, 16, false, colors.onSurfaceVariant, lines = 1) }
+        { T(label, if (compact) 15 else 16, false, colors.onSurfaceVariant, lines = 1) }
     }
     val lineModifier = if (multiline) Modifier else Modifier.drawBehind {
         val normal = 0.33.dp.toPx().roundToInt().coerceAtLeast(1).toFloat()
         val active = 1.dp.toPx().roundToInt().coerceAtLeast(1).toFloat()
         val thickness = normal + (active - normal) * focusFraction
-        val inset = 16.dp.toPx()
+        val inset = (if (compact) 12.dp else 16.dp).toPx()
         drawRect(
             color = lerp(idleLine, activeLine, focusFraction),
             topLeft = Offset(inset, size.height - thickness),

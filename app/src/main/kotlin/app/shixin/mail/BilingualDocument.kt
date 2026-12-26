@@ -89,6 +89,7 @@ private val PAIR_RUN_BREAK_TAGS = setOf(
 
 private fun isInlineRunBreak(node: Node): Boolean {
     if (node !is Element) return false
+    if (mailNodeExplicitlyHidden(node)) return true
     if (node.tag().isBlock || node.normalName() in PAIR_RUN_BREAK_TAGS) return true
     return node.getAllElements().any { it !== node && it.tag().isBlock }
 }
@@ -204,9 +205,18 @@ private fun emitHtmlPairs(
     doc.select("[$SX_BI_ROLE_ATTR]").forEach { it.removeAttr(SX_BI_ROLE_ATTR) }
     doc.outputSettings().prettyPrint(false)
 
+    // Hidden preheaders and similar DOM nodes must never get a visible sibling translation,
+    // even when an older cache still contains a translated value for them.
+    val visibleItems = items.filter { item ->
+        item.nodeIndices.isNotEmpty() && item.nodeIndices.all { idx ->
+            idx in nodes.indices && !mailNodeExplicitlyHidden(nodes[idx])
+        }
+    }
+    if (visibleItems.isEmpty()) return null
+
     // 1. Resolve each item's target (leaf block or direct inline run); refuse partial pairing on failure.
     val byTarget = LinkedHashMap<PairTarget, MutableList<BilingualPieceItem>>()
-    for (item in items) {
+    for (item in visibleItems) {
         if (item.nodeIndices.isEmpty()) return null
         val target = pairTargetForNodes(item.nodeIndices, nodes, body) ?: return null
         if (target is PairTarget.InlineRun &&
@@ -520,6 +530,7 @@ internal fun aiBilingualDocumentHtml(
         if (orig.isEmpty()) continue
         val parentTag = node.parent()?.normalName()
         if (parentTag == "pre" || parentTag == "code" || bilingualIsLiteralOnly(orig)) continue
+        if (mailNodeExplicitlyHidden(node)) continue
         if (value.isEmpty()) return null
         if (value == orig) continue // untranslated echo is never fabricated into a pair
         items.add(BilingualPieceItem(listOf(mapping[i]), value))
