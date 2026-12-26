@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 161
-  versionName = "0.6.141-reader-export-polish"
+  versionCode = 162
+  versionName = "0.6.142-export-sheet-fix"
  }
  buildFeatures { compose = true }
  packaging {

@@ -37,7 +37,6 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.PlatformTextStyle
@@ -77,7 +76,6 @@ private val compactEmlIcon by lazy {
 }
 private val compactCheckIcon by lazy { compactStrokeIcon("CompactCheck", "M7.5 12.4L10.6 15.4L16.8 9.2", 2.2f) }
 private val compactChevronIcon by lazy { compactStrokeIcon("CompactChevron", "M9.5 5.5L16 12L9.5 18.5", 2f) }
-private val compactCloseIcon by lazy { compactStrokeIcon("CompactClose", "M6.5 6.5L17.5 17.5 M17.5 6.5L6.5 17.5", 2f) }
 private val compactDownloadIcon by lazy { compactStrokeIcon("CompactDownload", "M12 4V15 M7.5 10.5L12 15L16.5 10.5 M5 19.5H19", 2f) }
 private val compactInfoIcon by lazy {
     compactStrokeIcon("CompactInfo", "M12 3A9 9 0 1 1 12 21A9 9 0 1 1 12 3Z M12 11V16.5 M12 7.4V7.6", 1.9f)
@@ -103,25 +101,29 @@ internal fun compactExportTextStyle(
 )
 
 internal fun exportCompactCustomHeaderHeightDp(): Int = 50
-internal fun exportCompactCloseTouchDp(): Int = 38
 internal fun exportCompactMethodCardHeightDp(): Int = 46
 internal fun exportCompactQualityHeightDp(): Int = 30
 
+/**
+ * Compact sheet header: title + optional subtitle only.
+ *
+ * v0.6.142: the top-right × close button was removed on user request. Dismissal stays available
+ * through the COUI BottomSheet itself (tap outside -> onDismissRequest = dismissSheet) and the
+ * system back gesture, so no replacement button is rendered here. With the 38dp close box gone the
+ * row is symmetric again (14dp start / 14dp end).
+ */
 @Composable
 internal fun ExportCompactHeader(
     title: String,
     subtitle: String?,
-    onClose: () -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true,
 ) {
     val palette = CouiTheme.colorScheme
-    val source = remember { MutableInteractionSource() }
     Row(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = exportCompactCustomHeaderHeightDp().dp)
-            .padding(start = 14.dp, end = 8.dp, top = 1.dp, bottom = 6.dp),
+            .padding(start = 14.dp, end = 14.dp, top = 1.dp, bottom = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Column(Modifier.weight(1f)) {
@@ -140,28 +142,6 @@ internal fun ExportCompactHeader(
                     overflow = TextOverflow.Ellipsis,
                 )
             }
-        }
-        Spacer(Modifier.width(8.dp))
-        Box(
-            modifier = Modifier
-                .size(exportCompactCloseTouchDp().dp)
-                .clip(CircleShape)
-                .clickable(
-                    enabled = enabled,
-                    interactionSource = source,
-                    indication = null,
-                    role = Role.Button,
-                    onClick = onClose,
-                )
-                .semantics { contentDescription = "关闭导出面板" },
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = compactCloseIcon,
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                tint = if (enabled) palette.onSurfaceVariant else palette.onSurfaceVariant.copy(alpha = .38f),
-            )
         }
     }
 }
@@ -213,7 +193,7 @@ internal fun ExportCompactMethodCards(
                 )
                 .semantics {
                     stateDescription = when {
-                        target == ExportMethod.EML && selected -> "已选择原始邮件，仅显示信息，点击保存后下载"
+                        target == ExportMethod.EML && selected -> "已选择原始邮件，仅显示信息，点击「下载」后获取"
                         target == ExportMethod.EML -> "选择原始邮件，仅显示邮件信息，不会立即下载"
                         selected -> "已选择长图导出"
                         else -> "选择长图导出"
@@ -300,7 +280,7 @@ internal fun ExportCompactMethodCards(
         Card(
             target = ExportMethod.EML,
             title = "原始邮件",
-            summary = "完整 EML 原件 · 先查看信息，确认后再保存",
+            summary = "完整 EML 原件 · 先查看信息，确认后再下载",
             icon = compactEmlIcon,
         )
     }

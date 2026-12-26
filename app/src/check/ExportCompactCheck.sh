@@ -203,10 +203,22 @@ check(has(compact, r"heightIn\(\s*min\s*=\s*44\.dp\s*\)") and
       "compact buttons budget COUI defaultMinSize(44dp) and explicit contentPadding")
 check(has(compact, r"import androidx\.compose\.foundation\.layout\.PaddingValues"),
       "PaddingValues import present for button contentPadding")
-# Compact header close button must call its own onClose parameter (never an undeclared onClick).
+# v0.6.142: the compact header carries NO top-right × close button (user request). Dismissal stays
+# with the COUI BottomSheet itself (tap outside -> onDismissRequest = dismissSheet) and the back
+# gesture, so the header only renders the title + optional subtitle with symmetric 14dp padding.
 header_body = extract_fn(compact, "ExportCompactHeader")
-check(has(header_body, r"onClose\s*:\s*\(\s*\)\s*->\s*Unit"), "compact header declares onClose parameter")
-check(has(header_body, r"onClick\s*=\s*onClose"), "compact header close button calls onClose")
+check(header_body is not None, "ExportCompactHeader still exists")
+check("onClose" not in header_body, "compact header must not declare or call onClose any more")
+check("Icon(" not in header_body and "IconButton(" not in header_body and "clickable(" not in header_body,
+      "compact header must not render a close button/icon")
+check("关闭导出面板" not in header_body, "compact header no longer carries a close contentDescription")
+check("exportCompactCloseTouchDp" not in compact and "compactCloseIcon" not in compact,
+      "close-button dp helper and icon vector are deleted from ExportCompactUi")
+check(has(header_body, r"padding\(\s*start\s*=\s*14\.dp\s*,\s*end\s*=\s*14\.dp\s*,\s*top\s*=\s*1\.dp\s*,\s*bottom\s*=\s*6\.dp\s*\)"),
+      "compact header padding is symmetric again (14dp / 14dp)")
+check("BasicText(" in header_body and has(header_body, r"text\s*=\s*title"),
+      "compact header still renders its title")
+check(has(header_body, r"if\s*\(\s*subtitle != null\s*\)"), "compact header still renders the optional subtitle")
 check("onClick = onClick" not in header_body, "compact header must not reference undeclared onClick")
 check(has(compact, r"onClick\s*=\s*onClick") and
       has(extract_fn(compact, "ExportCompactPrimaryButton"), r"onClick\s*=\s*onClick"),
@@ -246,6 +258,14 @@ check('"取消"' in working_card and has(working_card, r"onClick\s*=\s*onCancel"
 sheet_body = body_of(ui, "MailExportSheet", tokens=["titleContent = null", "exportCompactBudget("])
 check(has(sheet_body, r"titleContent\s*=\s*null"), "BottomSheet titleContent=null avoids COUI SheetToolbar 11+24+50dp spacing")
 check(has(sheet_body, r"ExportCompactHeader\s*\("), "custom compact header rendered in content")
+# v0.6.142: the sheet must call the header without any close callback, and the only remaining
+# `onClose = dismissSheet` in MailExportSheet belongs to the preview (ExportDoneContent).
+check(not has(sheet_body, r"ExportCompactHeader\([^)]*onClose"),
+      "sheet calls ExportCompactHeader without onClose")
+check(sheet_body.count("onClose = dismissSheet") == 1,
+      "only the preview 完成 action still passes onClose = dismissSheet")
+check(len(re.findall(r"ExportCompactHeader\s*\(", ui)) == 1 and len(re.findall(r"ExportCompactHeader\s*\(", compact)) == 1,
+      "ExportCompactHeader has exactly one definition and one call site")
 check(has(sheet_body, r"exportCompactBudget\s*\(") and has(sheet_body, r"fontScale\s*=\s*configuration\.fontScale"),
       "sheet height budget uses exportCompactBudget with the real fontScale")
 check(has(sheet_body, r"isLandscape\s*->") and has(sheet_body, r"screenHeight\s*<\s*680\s*->"),
@@ -318,10 +338,12 @@ check(has(sheet_body, r"exportSheetHeightDp\(\s*exportEmlCompactHeightDp\([^;]{0
       "original-mail panel height subtracts the footer pull")
 check(has(sheet_body, r"exportSheetHeightDp\(\s*\(screenHeight\.coerceAtLeast\(1\) \* 0\.92f\)\.coerceAtMost\(1200f\)\s*,\s*footerPull\.value\s*\)"),
       "small-screen 92% fallback subtracts the footer pull")
-check(has(sheet_body, r"else exportSheetHeightDp\(\s*budget\.sheetHeightDp\s*,\s*footerPull\.value\s*\)\)\.dp"),
+check(has(sheet_body, r"else\s*->\s*exportSheetHeightDp\(\s*budget\.sheetHeightDp\s*,\s*footerPull\.value\s*\)\.dp"),
       "long-image options panel height subtracts the footer pull")
-check(sheet_body.count("if (measuredHeightDp > 0f) measuredHeightDp") == 3,
-      "all three content-adaptive branches prefer the runtime-measured height")
+# v0.6.142: the three content-adaptive branches use the calibrated static budget directly again;
+# no measured* value may feed targetHeight (v0.6.141's positive feedback loop).
+check("measuredHeightDp" not in sheet_body and "if (measuredHeightDp > 0f)" not in sheet_body,
+      "content-adaptive branches no longer prefer a runtime-measured height")
 landscape_branch = re.search(r"isLandscape -> [^\n]*", sheet_body)
 check(landscape_branch is not None and "exportSheetHeightDp" not in landscape_branch.group(0),
       "landscape panel keeps its fixed fraction (no pulled footer)")
@@ -391,9 +413,13 @@ check(has(footer_body, r"EmlPhase\.FAILED, EmlPhase\.CANCELLED ->\s*\n\s*ExportC
 for phrase in ["已下载到 Download/拾信", "已取消下载，可点击重试下载", "先查看邮件信息，确认后再下载",
                "点击「下载」后才会下载并写入 Download/拾信", "正在下载完整原始邮件（上限 16 MiB）…"]:
     check(phrase in ui or phrase in state_src, "EML wording must say 下载: " + phrase)
+# v0.6.142: the last two EML 「保存」 leftovers in the compact panel.
+for phrase in ["完整 EML 原件 · 先查看信息，确认后再下载", "已选择原始邮件，仅显示信息，点击「下载」后获取"]:
+    check(phrase in compact, "compact panel EML wording must say 下载: " + phrase)
 for stale in ["已保存到 Download/拾信", "取消保存", "重试保存", "已取消保存", "不保存并关闭",
-              "确认后再保存", "点击「保存」后才会下载", "正在下载并保存完整原始邮件", "保存时获取"]:
-    check(stale not in ui and stale not in state_src and stale not in eml_info_src,
+              "确认后再保存", "点击「保存」后才会下载", "正在下载并保存完整原始邮件", "保存时获取",
+              "点击保存后下载"]:
+    check(stale not in ui and stale not in state_src and stale not in eml_info_src and stale not in compact,
           "stale EML wording must be gone: " + stale)
 # Tap outside dismisses (onDismissRequest = dismissSheet) and the 长图导出 card returns to the image panel.
 check(has(sheet_body, r"onDismissRequest\s*=\s*dismissSheet"), "tapping outside dismisses the export sheet")
@@ -426,16 +452,35 @@ size_fn = google_size.split("internal suspend fun sizeEstimate", 1)[-1].split("i
 check("format=minimal" in size_fn and "sizeEstimate" in size_fn and "format=raw" not in size_fn,
       "Gmail size probe reads sizeEstimate only")
 
-# v0.6.141: panel height follows the measured content instead of the static budget.
-check("exportMeasuredSheetHeightDp" in ui and "exportMeasuredSheetHeightDp" in state_src,
-      "sheet height uses the runtime-measured content height")
-check("measuredTopDp" in sheet_body and "measuredBodyDp" in sheet_body and "measuredFooterDp" in sheet_body,
-      "header block, body and footer heights are measured")
-check(sheet_body.count(".onSizeChanged {") >= 2, "onSizeChanged feeds the measured heights")
-check(has(state_src, r"val imageOptionsDp = 310f"), "image options budget calibrated to the measured 310dp")
-check(has(state_src, r"val infoDp = if \(phase == EmlPhase\.WORKING\) 218f else 182f"), "original-mail info budget calibrated to the measured 182dp")
+# v0.6.142: the runtime height feedback is gone. v0.6.141 fed onSizeChanged heights of the header
+# block, the scroll body (a weight(1f, fill = true) VIEWPORT, not the natural content height) and
+# the footer back into sheetHeight, which pushed both content-adaptive panels to the 878dp screen
+# cap and left a 302dp / 448dp hole above the pinned footer.
+check("exportMeasuredSheetHeightDp" not in ui and "exportMeasuredSheetHeightDp" not in state_src,
+      "runtime-measured sheet height helper must be deleted")
+for gone in ["measuredTopDp", "measuredBodyDp", "measuredFooterDp", "measuredHeightDp"]:
+    check(gone not in ui and gone not in state_src, "measured height feedback must be gone: " + gone)
+check("onSizeChanged" not in ui, "MailExportSheet must not hook onSizeChanged any more")
+check("onBodyHeightPx" not in ui and "onFooterHeightPx" not in ui, "measurement callbacks must be deleted")
+check(has(ui, r"exportSheetHeightDp\(\s*exportEmlCompactHeightDp\("),
+      "original-mail panel uses the calibrated budget + footerPull")
+check(has(ui, r"else\s*->\s*exportSheetHeightDp\(\s*budget\.sheetHeightDp\s*,\s*footerPull\.value\s*\)\.dp"),
+      "long-image panel uses the calibrated budget + footerPull")
+check(has(ui, r"screenHeight\s*<\s*680\s*->\s*exportSheetHeightDp\(\s*\(screenHeight\.coerceAtLeast\(1\) \* 0\.92f\)\.coerceAtMost\(1200f\)\s*,\s*footerPull\.value\s*\)"),
+      "small-screen branch keeps the 92% cap minus the pull")
+check(has(state_src, r"val imageOptionsDp = 319f"), "image options budget calibrated to 319dp")
+check(has(state_src, r"val infoDp = if \(phase == EmlPhase\.WORKING\) 242f else 206f"),
+      "original-mail info budget calibrated to 242/206dp")
 check(has(state_src, r"val footerDp = if \(phase == EmlPhase\.IDLE \|\| phase == EmlPhase\.WORKING\) 56f else 77f"),
       "single-button footer budget is 56dp / 77dp")
+check(has(state_src, r"val footerDp = \(if \(hasBlockNotice\) 110f else 89f\)"),
+      "long-image footer budget stays 110dp / 89dp")
+check(has(state_src, r"EXPORT_SHEET_MIN_HEIGHT_DP\s*=\s*260f") and has(state_src, r"EXPORT_COMPACT_MAX_FRACTION\s*=\s*0\.94f"),
+      "sheet floor and screen cap stay unchanged")
+check("exportMeasuredSheetHeightDp(" not in sheet_check, "ExportSheetCheck no longer calls the measured helper")
+for token in ["imageOptionsDp == 319f", "242f else 206f", "exportSheetHeightDp(normalBudget.sheetHeightDp, 24f) == 580f",
+              "exportSheetHeightDp(emlIdle, 24f) == 434f", "onSizeChanged", "measuredLongImageContentDp", "measuredEmlContentDp"]:
+    check(token in sheet_check, "ExportSheetCheck missing v0.6.142 calibration assertion: " + token)
 
 back_img = body_of(ui, "backToImageKeepingConfig", tokens=["ExportMethod.IMAGE"])
 check(has(back_img, r"leaveEmlState\s*\(\s*\)") and "ExportMethod.IMAGE" in back_img,

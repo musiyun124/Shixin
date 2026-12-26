@@ -362,42 +362,101 @@ fun main() {
     expectSheet(exportSheetHeightDp(516f, -5f) == 516f)
     expectSheet(exportSheetHeightDp(Float.NaN, 24f) == 0f)
     expectSheet(exportSheetHeightDp(0f, 24f) == 0f)
-    // Original-mail panel at 915dp/1x: natural height 172+182+56+24 = 434dp -> 410dp after a 24dp pull.
-    // (v0.6.141: the info card really renders ~182dp, not 214dp, and the footer is now a single
-    // 44dp primary button, so 56dp instead of 106dp; the old budget left dead space under the card.)
-    expectSheet(emlIdle == 434f, { "exportEmlCompactHeightDp(915f, 1f, IDLE) expected 434dp, got $emlIdle" })
+    // Original-mail panel at 915dp/1x: natural height 172+206+56+24 = 458dp -> 434dp after a 24dp pull.
+    // (v0.6.142 calibration from the real 1264x2780 / density 2.9744 screenshot 130389: the last
+    // info ink ends 378.2dp below the panel top, the single-button footer is 4+44+8 = 56dp and COUI
+    // reserves 24dp for the navigation bar, so the panel that fits the content is 458dp -> 434dp.)
+    expectSheet(emlIdle == 458f, { "exportEmlCompactHeightDp(915f, 1f, IDLE) expected 458dp, got $emlIdle" })
+    expectSheet(exportSheetHeightDp(emlIdle, 24f) == 434f, { "pulled original-mail panel must be 434dp" })
     expectSheet(exportSheetHeightDp(emlIdle, 24f) == emlIdle - 24f)
-    expectSheet(normalBudget.imageOptionsDp == 310f, { "image options budget must be the measured 310dp, got ${normalBudget.imageOptionsDp}" })
-    expectSheet(exportEmlCompactHeightDp(915f, 1f, EmlPhase.WORKING) == 172f + 218f + 56f + 24f)
-    expectSheet(exportEmlCompactHeightDp(915f, 1f, EmlPhase.DONE) == 172f + 182f + 77f + 24f)
-    expectSheet(exportEmlCompactHeightDp(915f, 1f, EmlPhase.FAILED) == 172f + 182f + 77f + 24f)
-    // Long-image options panel at 915dp/1x without a block notice: 172+310+89+24 = 595dp -> 571dp.
-    expectSheet(normalBudget.sheetHeightDp == 595f, { "exportCompactBudget(915f, 1f, false) expected 595dp, got ${normalBudget.sheetHeightDp}" })
+    expectSheet(normalBudget.imageOptionsDp == 319f, { "image options budget must be the calibrated 319dp, got ${normalBudget.imageOptionsDp}" })
+    expectSheet(exportEmlCompactHeightDp(915f, 1f, EmlPhase.WORKING) == 172f + 242f + 56f + 24f)
+    expectSheet(exportEmlCompactHeightDp(915f, 1f, EmlPhase.DONE) == 172f + 206f + 77f + 24f)
+    expectSheet(exportEmlCompactHeightDp(915f, 1f, EmlPhase.FAILED) == 172f + 206f + 77f + 24f)
+    expectSheet(exportEmlCompactHeightDp(915f, 1f, EmlPhase.CANCELLED) == 172f + 206f + 77f + 24f)
+    // Long-image options panel at 915dp/1x without a block notice: 172+319+89+24 = 604dp -> 580dp.
+    expectSheet(normalBudget.sheetHeightDp == 604f, { "exportCompactBudget(915f, 1f, false) expected 604dp, got ${normalBudget.sheetHeightDp}" })
+    expectSheet(normalBlockBudget.sheetHeightDp == 625f, { "block notice adds the 21dp reason line: expected 625dp, got ${normalBlockBudget.sheetHeightDp}" })
+    expectSheet(normalBudget.footerDp == 89f && normalBlockBudget.footerDp == 110f, { "footer budget stays 89dp / 110dp" })
+    expectSheet(exportSheetHeightDp(normalBudget.sheetHeightDp, 24f) == 580f, { "pulled long-image panel must be 580dp" })
     expectSheet(exportSheetHeightDp(normalBudget.sheetHeightDp, 24f) == normalBudget.sheetHeightDp - 24f)
     expectSheet(normalBudget.sheetHeightDp - 24f >= EXPORT_SHEET_MIN_HEIGHT_DP)
 
-    // ⑧ Runtime-measured height (v0.6.141): the panel is built from the measured header block,
-    // the natural content height inside verticalScroll and the true footer height, so whatever
-    // the static budget over- or under-estimates disappears. The nav-bar inset is the real one
-    // COUI reserves inside sheetHeight, and the pull is applied exactly like exportSheetHeightDp.
-    // Measured 172dp header + 310dp options + 89dp footer + 24dp nav = 595dp -> 571dp after pull.
+    // ⑧ v0.6.142 calibration against the real regression screenshots (130388 long-image options,
+    // 130389 original mail; 1264x2780 at density 2.9744, panel top 168px = 56.5dp). v0.6.141 let
+    // the panel grow to the 878dp screen cap with a 302dp / 448dp hole above the pinned footer, so
+    // the static budget now has to match the measured content + footer + nav allowance again.
+    val measuredLongImageContentDp = 490.5f // last options ink (switch row) 547.0dp - panel top 56.5dp
+    val measuredLongImageFooterDp = 89.3f   // 4dp top + 27dp banner + 6dp gap + 44dp button + 8dp bottom
+    val measuredEmlContentDp = 378.2f       // last notice ink 434.7dp - panel top 56.5dp
+    val measuredEmlFooterDp = 56f           // 4dp top + 44dp button + 8dp bottom
     expectSheet(
-        exportMeasuredSheetHeightDp(172f, 310f, 89f, 24f, 915f, 24f) == 571f,
-        { "measured panel must be content+footer+nav-pull, got ${exportMeasuredSheetHeightDp(172f, 310f, 89f, 24f, 915f, 24f)}" },
+        kotlin.math.abs(normalBudget.sheetHeightDp - (measuredLongImageContentDp + measuredLongImageFooterDp + 24f)) <= 1f,
+        { "long-image budget must match the measured content+footer+nav, got ${normalBudget.sheetHeightDp}" },
     )
-    expectSheet(exportMeasuredSheetHeightDp(172f, 310f, 89f, 24f, 915f, 0f) == 595f, { "three-button nav keeps the full inset" })
-    expectSheet(exportMeasuredSheetHeightDp(172f, 182f, 56f, 24f, 915f, 24f) == 410f, { "measured original-mail panel" })
-    // Real inset is used instead of the 24dp guess: a 40dp three-button inset grows the sheet.
-    expectSheet(exportMeasuredSheetHeightDp(172f, 310f, 89f, 40f, 915f, 0f) == 611f)
-    // Missing / invalid measurements keep the static budget (returns 0).
-    expectSheet(exportMeasuredSheetHeightDp(0f, 310f, 89f, 24f, 915f, 24f) == 0f)
-    expectSheet(exportMeasuredSheetHeightDp(172f, 0f, 89f, 24f, 915f, 24f) == 0f)
-    expectSheet(exportMeasuredSheetHeightDp(172f, 310f, 0f, 24f, 915f, 24f) == 0f)
-    expectSheet(exportMeasuredSheetHeightDp(Float.NaN, 310f, 89f, 24f, 915f, 24f) == 0f)
-    // Tall content stays capped at the screen limit (scroll fallback) and short content floors at 320dp.
-    expectSheet(exportMeasuredSheetHeightDp(172f, 2000f, 89f, 24f, 915f, 0f) <= 915f * EXPORT_COMPACT_MAX_FRACTION + 0.01f)
-    expectSheet(exportMeasuredSheetHeightDp(172f, 10f, 10f, 24f, 915f, 0f) == 320f)
-    expectSheet(exportMeasuredSheetHeightDp(172f, 310f, 89f, 24f, Float.NaN, 24f) == 571f, { "non-finite screen falls back to 915dp" })
+    expectSheet(
+        kotlin.math.abs(emlIdle - (measuredEmlContentDp + measuredEmlFooterDp + 24f)) <= 1f,
+        { "original-mail budget must match the measured content+footer+nav, got $emlIdle" },
+    )
+    // Both panels stay compact: 580dp / 434dp, far below the 878dp screen cap of the regression.
+    expectSheet(
+        exportSheetHeightDp(normalBudget.sheetHeightDp, 24f) < 915f * EXPORT_COMPACT_MAX_FRACTION - 200f,
+        { "long-image panel must not be pushed to the screen cap again" },
+    )
+    expectSheet(
+        exportSheetHeightDp(emlIdle, 24f) < 915f * EXPORT_COMPACT_MAX_FRACTION - 300f,
+        { "original-mail panel must not be pushed to the screen cap again" },
+    )
+    // Footer geometry after the pull: 580dp = 24dp nav + 172dp top + 319dp options + 65dp reported
+    // footer (89dp real - 24dp pull); 434dp = 24dp nav + 172dp top + 206dp info + 32dp reported
+    // footer (56dp real - 24dp pull). The footer's own 8dp padding still lands 8dp above the screen.
+    expectSheet(580f - 24f - 172f - 319f == 65f && 89f - 24f == 65f)
+    expectSheet(434f - 24f - 172f - 206f == 32f && 56f - 24f == 32f)
+    expectSheet(24f + 8f - exportFooterPullDp(24f) == 8f)
+
+    // ⑨ v0.6.142: no runtime height feedback anywhere in the export sheet. v0.6.141 fed
+    // onSizeChanged heights of the header block, the scroll body and the footer back into
+    // sheetHeight; the body is `Modifier.weight(1f, fill = true)`, so what it reported was the
+    // VIEWPORT (which grows with the sheet) and the two fed each other until the panel hit the cap.
+    val uiSource = java.io.File("app/src/main/kotlin/app/shixin/mail/ExportUi.kt")
+        .takeIf { it.exists() }?.readText()?.let { stripKotlinCommentsForSheet(it) }
+    val stateSource = java.io.File("app/src/main/kotlin/app/shixin/mail/ExportSheetState.kt")
+        .takeIf { it.exists() }?.readText()?.let { stripKotlinCommentsForSheet(it) }
+    if (uiSource != null) {
+        expectSheet("onSizeChanged" !in uiSource, { "MailExportSheet must not feed onSizeChanged heights back" })
+        expectSheet(
+            "measuredTopDp" !in uiSource && "measuredBodyDp" !in uiSource && "measuredFooterDp" !in uiSource,
+            { "measured* height states must stay deleted" },
+        )
+        expectSheet("exportMeasuredSheetHeightDp" !in uiSource, { "measured height helper must not be called" })
+        expectSheet("onFooterHeightPx" !in uiSource && "onBodyHeightPx" !in uiSource, { "measurement callbacks must stay deleted" })
+        expectSheet(
+            Regex("exportSheetHeightDp\\(\\s*exportEmlCompactHeightDp\\(").containsMatchIn(uiSource),
+            { "original-mail panel must use the calibrated budget + footerPull" },
+        )
+        expectSheet(
+            Regex("else\\s*->\\s*exportSheetHeightDp\\(\\s*budget\\.sheetHeightDp\\s*,\\s*footerPull\\.value\\s*\\)\\.dp").containsMatchIn(uiSource),
+            { "long-image panel must use the calibrated budget + footerPull" },
+        )
+        expectSheet(
+            Regex("exportSheetHeightDp\\(\\s*\\(screenHeight\\.coerceAtLeast\\(1\\) \\* 0\\.92f\\)\\.coerceAtMost\\(1200f\\)\\s*,\\s*footerPull\\.value\\s*\\)")
+                .containsMatchIn(uiSource),
+            { "small-screen branch must keep the 92% cap minus the pull" },
+        )
+        expectSheet(
+            Regex("if\\s*\\(\\s*measuredHeightDp").containsMatchIn(uiSource).not(),
+            { "targetHeight must not prefer a measured height over the budget" },
+        )
+    }
+    if (stateSource != null) {
+        expectSheet("exportMeasuredSheetHeightDp" !in stateSource, { "measured height helper must be gone from ExportSheetState" })
+        expectSheet("val imageOptionsDp = 319f" in stateSource, { "imageOptionsDp must be calibrated to 319dp" })
+        expectSheet("val infoDp = if (phase == EmlPhase.WORKING) 242f else 206f" in stateSource, { "infoDp must be calibrated to 242/206dp" })
+    }
 
     println("ExportSheetCheck OK: $sheetAssertCount assertions passed")
 }
+
+/** Strips // and /* */ comments so source assertions only look at real code. */
+private fun stripKotlinCommentsForSheet(src: String): String =
+    src.replace(Regex("/\\*.*?\\*/", RegexOption.DOT_MATCHES_ALL), "").replace(Regex("//[^\n]*"), "")

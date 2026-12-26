@@ -52,7 +52,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -372,7 +371,6 @@ private fun ExportEmlActionFooter(
     onRetry: () -> Unit,
     onShare: (EmlSaved) -> Unit,
     footerPull: Dp = 0.dp,
-    onFooterHeightPx: (Int) -> Unit = {},
 ) {
     val palette = CouiTheme.colorScheme
     val errorColor = CouiDialogDefaults.colors(CouiTheme.isDark).destructive
@@ -382,8 +380,6 @@ private fun ExportEmlActionFooter(
 
     Column(
         modifier = Modifier
-            // Measured outside the pull: reported height + footerPull is the real footer height.
-            .onSizeChanged { onFooterHeightPx(it.height) }
             // Sits in COUI BottomSheet's reserved navigation-bar strip, ~8dp above the screen edge.
             .exportFooterPull(footerPull)
             .fillMaxWidth()
@@ -664,8 +660,6 @@ private fun ExportImageOptionsBody(
     onRetryImage: () -> Unit,
     onBackToEdit: () -> Unit,
     footerPull: Dp = 0.dp,
-    onBodyHeightPx: (Int) -> Unit = {},
-    onFooterHeightPx: (Int) -> Unit = {},
 ) {
     val palette = CouiTheme.colorScheme
     val errorColor = CouiDialogDefaults.colors(CouiTheme.isDark).destructive
@@ -731,7 +725,6 @@ private fun ExportImageOptionsBody(
                 // absorbs the freed space instead of leaving a gap under the buttons.
                 .weight(1f, fill = true)
                 .verticalScroll(rememberScrollState())
-                .onSizeChanged { onBodyHeightPx(it.height) }
                 .padding(horizontal = 14.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
@@ -814,8 +807,6 @@ private fun ExportImageOptionsBody(
 
         Column(
             modifier = Modifier
-                // Measured outside the pull: reported height + footerPull is the real footer height.
-                .onSizeChanged { onFooterHeightPx(it.height) }
                 // Sits in COUI BottomSheet's reserved navigation-bar strip, ~8dp above the screen edge.
                 .exportFooterPull(footerPull)
                 .fillMaxWidth()
@@ -1259,21 +1250,14 @@ internal fun MailExportSheet(
         val density = LocalDensity.current
         val navBottomDp = with(density) { WindowInsets.navigationBars.getBottom(density).toDp().value }
         val footerPull = exportFooterPullDp(navBottomDp).dp
-        // Runtime measurements of the content-adaptive panels (header+cards block, natural body
-        // height inside verticalScroll, true pinned footer height). 0 until the first layout, so the
-        // static budget above is used for the first frame and the sheet then snaps to the real
-        // content height instead of leaving the weight(1f) body stretched with dead space.
-        var measuredTopDp by remember(mail.identity, sheetState.method) { mutableStateOf(0f) }
-        var measuredBodyDp by remember(mail.identity, sheetState.method) { mutableStateOf(0f) }
-        var measuredFooterDp by remember(mail.identity, sheetState.method) { mutableStateOf(0f) }
-        val measuredHeightDp = exportMeasuredSheetHeightDp(
-            measuredTopDp = measuredTopDp,
-            measuredBodyDp = measuredBodyDp,
-            measuredFooterDp = measuredFooterDp,
-            navBarInsetDp = navBottomDp,
-            screenHeightDp = screenHeight.toFloat(),
-            footerPullDp = footerPull.value,
-        )
+        // v0.6.142: NO runtime height feedback here. v0.6.141 measured the header block, the
+        // scroll body and the footer with onSizeChanged and fed the sum back into sheetHeight, but
+        // the body sits in `Modifier.weight(1f, fill = true)`, so its reported size was the
+        // VIEWPORT height (which grows with the sheet) instead of the natural content height. That
+        // positive feedback drove both content-adaptive panels to the screen cap (878dp) and left a
+        // 302dp / 448dp hole between the content and the pinned footer. The calibrated static
+        // budgets below are used directly again; the body still scrolls if the content ever exceeds
+        // them, and footerPull keeps the lowest button ~8dp above the screen bottom.
         val targetHeight = when {
             // Fixed-fraction panels: no pulled footer (landscape) or a weight(1f, fill = true) body
             // that already fills the panel (preview / working / failed) -> keep the fraction as is.
@@ -1281,15 +1265,12 @@ internal fun MailExportSheet(
             previewMode || (sheetState.method == ExportMethod.IMAGE && managerState !is ExportState.Idle && managerState !is ExportState.Cancelled) ->
                 maxOf(screenHeight * 0.88f, budget.sheetHeightDp).coerceAtMost(screenHeight * 0.92f).dp
             // Content-adaptive panels with a pinned footer: shrink by the pull so the panel stays
-            // compact and the buttons still end ~8dp above the screen bottom. Once the real content
-            // has been measured the measured height wins over the static budget.
+            // compact and the buttons still end ~8dp above the screen bottom.
             sheetState.method == ExportMethod.EML ->
-                (if (measuredHeightDp > 0f) measuredHeightDp
-                else exportSheetHeightDp(exportEmlCompactHeightDp(screenHeight.toFloat(), configuration.fontScale, emlUi.phase), footerPull.value)).dp
-            screenHeight < 680 -> (if (measuredHeightDp > 0f) measuredHeightDp
-                else exportSheetHeightDp((screenHeight.coerceAtLeast(1) * 0.92f).coerceAtMost(1200f), footerPull.value)).dp
-            else -> (if (measuredHeightDp > 0f) measuredHeightDp
-                else exportSheetHeightDp(budget.sheetHeightDp, footerPull.value)).dp
+                exportSheetHeightDp(exportEmlCompactHeightDp(screenHeight.toFloat(), configuration.fontScale, emlUi.phase), footerPull.value).dp
+            screenHeight < 680 ->
+                exportSheetHeightDp((screenHeight.coerceAtLeast(1) * 0.92f).coerceAtMost(1200f), footerPull.value).dp
+            else -> exportSheetHeightDp(budget.sheetHeightDp, footerPull.value).dp
         }
         val palette = CouiTheme.colorScheme
         val sheetColors = CouiDialogDefaults.themeColors(dark).let { base ->
@@ -1314,8 +1295,9 @@ internal fun MailExportSheet(
         ) {
             // Custom compact header in content: avoids COUI SheetToolbar 50dp + 11dp top + 24dp vpad.
             Column(modifier = Modifier.fillMaxWidth().weight(1f, fill = true)) {
-                // Measured header + method-cards block; exportMeasuredSheetHeightDp() needs its real height.
-                Column(modifier = Modifier.fillMaxWidth().onSizeChanged { measuredTopDp = with(density) { it.height.toDp().value } }) {
+                // v0.6.142: the header no longer carries a top-right close button (the user asked to
+                // drop it); tapping outside (onDismissRequest = dismissSheet) and the system back
+                // gesture still close the panel.
                 ExportCompactHeader(
                     title = when {
                         previewMode -> "长图预览"
@@ -1329,7 +1311,6 @@ internal fun MailExportSheet(
                         managerState is ExportState.Working -> null
                         else -> "选择导出方式"
                     },
-                    onClose = dismissSheet,
                 )
                 if (!previewMode && managerState !is ExportState.Working) {
                     ExportMethodCards(
@@ -1345,7 +1326,6 @@ internal fun MailExportSheet(
                         },
                     )
                     Spacer(Modifier.height(4.dp))
-                }
                 }
                 Box(modifier = Modifier.fillMaxWidth().weight(1f, fill = true)) {
                     when {
@@ -1414,8 +1394,6 @@ internal fun MailExportSheet(
                                         // body above absorbs the freed space instead of leaving a gap.
                                         .weight(1f, fill = true)
                                         .verticalScroll(rememberScrollState())
-                                        // Natural info-card height for exportMeasuredSheetHeightDp().
-                                        .onSizeChanged { measuredBodyDp = with(density) { it.height.toDp().value } }
                                         .padding(top = 2.dp),
                                 ) {
                                     ExportEmlInfoCard(info = emlInfo, phase = emlUi.phase, sizeLoading = emlSizeUi.loading)
@@ -1428,9 +1406,6 @@ internal fun MailExportSheet(
                                     onRetry = { startExplicitEmlSave() },
                                     onShare = { saved -> shareOriginalEml(ctx, saved) },
                                     footerPull = footerPull,
-                                    onFooterHeightPx = { px ->
-                                        measuredFooterDp = with(density) { px.toDp().value } + footerPull.value
-                                    },
                                 )
                             }
                         }
@@ -1523,12 +1498,6 @@ internal fun MailExportSheet(
                                 },
                                 onBackToEdit = { manager.reset() },
                                 footerPull = footerPull,
-                                onBodyHeightPx = { px ->
-                                    measuredBodyDp = with(density) { px.toDp().value }
-                                },
-                                onFooterHeightPx = { px ->
-                                    measuredFooterDp = with(density) { px.toDp().value } + footerPull.value
-                                },
                             )
                         }
                     }

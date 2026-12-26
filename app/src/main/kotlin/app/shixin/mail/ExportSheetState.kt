@@ -516,17 +516,20 @@ internal fun exportCompactBudget(
     val safeScreen = screenHeightDp.takeIf { it.isFinite() && it > 0f } ?: 915f
     val scaleExtra = if (fontScale > 1f) (fontScale - 1f).coerceIn(0f, 1.5f) * 180f else 0f
     val handleDp = 16f
-    val customHeaderDp = 50f // max(25+2+14=41 text col, 38 close btn) + 1 top + 6 bottom padding
+    val customHeaderDp = 50f // max(25+2+14=41 text col) + 1 top + 6 bottom padding, floored by heightIn(min = 50dp)
     val methodBlockDp = 46f * 2f + 6f + 4f + 4f // two 46dp cards + 6dp gap + 4dp card pad + 4dp spacer = 106dp
     val fixedTopDp = handleDp + customHeaderDp + methodBlockDp // 172dp
 
     // Middle (vertically scrollable if ever needed): label(4+16+5=25) + content pills 34 + hint(4+15+3=22)
     // + divider(4+1+6=11) + label 21 + 3 scope rows (3*36=108) + divider 11 + label 21 + quality 34 + switch row 48 + bottom 4.
-    // The component sum is 339dp, but the real rendered middle block on the test device
-    // (1264x2780, density 2.9744) measures ~310dp: the old budget over-reserved ~29dp, which the
-    // weight(1f, fill = true) body showed as empty space between the content and the pinned footer.
-    // exportMeasuredSheetHeightDp() replaces this estimate with the measured content height at runtime.
-    val imageOptionsDp = 310f
+    // Component sum 339dp; on the test device (1264x2780, density 2.9744) the last visible ink of the
+    // block ends 490.5dp below the panel top, i.e. 318.5dp below the 172dp top block (the remaining
+    // ~20dp are the 48dp switch row's own padding under its 24dp switch and the trailing 4dp spacer).
+    // v0.6.142 calibration: 319dp makes the panel (with the 24dp navigation-bar allowance and a 24dp
+    // gesture pull) land its content exactly on the pinned footer, so no dead strip appears above the
+    // buttons; when a larger font or tighter metrics push the block past the viewport it simply
+    // scrolls (weight(1f, fill = true) + verticalScroll), never clipped invisibly.
+    val imageOptionsDp = 319f
     // Footer pinned outside scroll: vpad 12 + gaps + (optional 15dp reason) + 27dp banner + 44dp CTA.
     val footerDp = (if (hasBlockNotice) 110f else 89f)
     val navBarAllowanceDp = 24f
@@ -547,7 +550,7 @@ internal fun exportCompactBudget(
 
 /**
  * Natural height of the original-mail panel (no fixed 73% screen padding).
- * Header + method cards + local metadata card + footer are measured separately from the
+ * Header + method cards + local metadata card + footer are budgeted separately from the
  * long-image options, so the buttons sit right below the info instead of at the screen bottom.
  */
 internal fun exportEmlCompactHeightDp(
@@ -558,45 +561,17 @@ internal fun exportEmlCompactHeightDp(
     val safeScreen = screenHeightDp.takeIf { it.isFinite() && it > 0f } ?: 915f
     val scaleExtra = if (fontScale > 1f) (fontScale - 1f).coerceIn(0f, 1.5f) * 180f else 0f
     val fixedTopDp = 16f + 50f + 46f * 2f + 6f + 4f + 4f
-    // Info card measured ~182dp on the test device (the old 214dp left ~32dp of empty space under
-    // the card); WORKING adds the "正在下载…" line + progress bar (~36dp).
-    val infoDp = if (phase == EmlPhase.WORKING) 218f else 182f
+    // v0.6.142 calibration: the info block (section label + 6-row card + the two 15dp notices) really
+    // renders 216dp; on the test device the last notice's ink ends 378.2dp below the panel top, i.e.
+    // 210.2dp below the 172dp top block. 206dp puts that ink flush on the pinned footer.
+    // WORKING adds the "正在下载…" line + progress bar (~36dp).
+    val infoDp = if (phase == EmlPhase.WORKING) 242f else 206f
     // Single-button footer: 4dp top + 44dp button + 8dp bottom = 56dp. DONE / FAILED / CANCELLED
     // add one 15dp notice line plus a 6dp gap = 77dp.
     val footerDp = if (phase == EmlPhase.IDLE || phase == EmlPhase.WORKING) 56f else 77f
     val natural = fixedTopDp + infoDp + footerDp + 24f + scaleExtra
     val maxAllowed = minOf(safeScreen * EXPORT_COMPACT_MAX_FRACTION, (safeScreen - 28f).coerceAtLeast(320f))
     return minOf(maxAllowed, maxOf(260f, natural))
-}
-
-/**
- * Content-adaptive sheet height built from runtime-measured heights instead of the static budget.
- *
- * [measuredTopDp] is the compact header + method cards block, [measuredBodyDp] the natural height
- * of the scrollable options/info body (measured inside `verticalScroll`, so it is the full content
- * height and not the viewport) and [measuredFooterDp] the true pinned footer height (the reported
- * height plus the footer pull). COUI's BottomSheet reserves [navBarInsetDp] inside `sheetHeight`.
- *
- * Returns 0f while any measurement is missing/invalid so callers keep the static budget for the
- * first frame and never oscillate: the measured body height does not depend on the sheet height,
- * and when the content is taller than the screen cap the sheet simply stays capped and scrolls.
- */
-internal fun exportMeasuredSheetHeightDp(
-    measuredTopDp: Float,
-    measuredBodyDp: Float,
-    measuredFooterDp: Float,
-    navBarInsetDp: Float,
-    screenHeightDp: Float,
-    footerPullDp: Float = 0f,
-): Float {
-    if (!measuredTopDp.isFinite() || !measuredBodyDp.isFinite() || !measuredFooterDp.isFinite()) return 0f
-    if (measuredTopDp <= 0f || measuredBodyDp <= 0f || measuredFooterDp <= 0f) return 0f
-    val safeScreen = screenHeightDp.takeIf { it.isFinite() && it > 0f } ?: 915f
-    val nav = if (navBarInsetDp.isFinite() && navBarInsetDp > 0f) navBarInsetDp else 24f
-    val natural = measuredTopDp + measuredBodyDp + measuredFooterDp + nav
-    val maxAllowed = minOf(safeScreen * EXPORT_COMPACT_MAX_FRACTION, (safeScreen - 28f).coerceAtLeast(320f))
-    val base = minOf(maxAllowed, maxOf(320f, natural))
-    return exportSheetHeightDp(base, footerPullDp)
 }
 
 /**
