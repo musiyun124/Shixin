@@ -650,13 +650,28 @@ class MainActivity: ComponentActivity(){
     return true
    }
    var pendingRefresh by remember{mutableIntStateOf(0)}
+   var readerReplySession by remember { mutableStateOf<ReaderReplyRequest?>(null) }
+   var readerReplyMenuOpen by remember { mutableStateOf(false) }
+   var readerReplySeq by remember { mutableLongStateOf(0L) }
+   var readerCloseRequester by remember { mutableStateOf<(() -> Unit)?>(null) }
+   fun clearReaderReplySession(){
+       readerReplySession=null
+       readerReplyMenuOpen=false
+       readerCloseRequester=null
+   }
    val pendingOpenSlot = pendingOpen.value
-   LaunchedEffect(pendingOpenSlot, ready, busy, stack.lastOrNull()){
+   LaunchedEffect(pendingOpenSlot, ready, busy, stack.lastOrNull(), readerReplySession, readerReplyMenuOpen){
        val slot=pendingOpenSlot?:return@LaunchedEffect
        if(!ready || busy)return@LaunchedEffect
        // Never tear down an open compose page from a notification tap; wait until the
        // editor exits through its own save/discard flow (or until the user leaves it).
        if(stack.lastOrNull()=="editor")return@LaunchedEffect
+       if(readerReplySession!=null || readerReplyMenuOpen){
+           val requester=readerCloseRequester
+           if(requester!=null){ requester.invoke(); return@LaunchedEffect }
+           if(readerReplySession==null){ readerReplyMenuOpen=false }
+           return@LaunchedEffect
+       }
        pendingOpen.value=null
        if(accounts.any{it.slot==slot}){
            choose(slot)
@@ -735,10 +750,16 @@ class MainActivity: ComponentActivity(){
    val folderItem=feed.current
    val folderResults=remember(feed.pages,search){folderResults(feed.pages.values,search)}
    fun backFrom(top:String){
+       if(top=="reader" && stack.lastOrNull()=="reader" && (readerReplySession!=null || readerReplyMenuOpen)){
+           val requester=readerCloseRequester
+           if(requester!=null){ requester.invoke() }
+           else { readerReplyMenuOpen=false }
+           return
+       }
        if(!busy)note=""
        pop()
        when(top){
-        "reader"->open=0L
+        "reader"->{ open=0L; clearReaderReplySession() }
         "thread"->threadKey=null
         "folder"->feed.current=null
         "editor"->editor=null
@@ -836,6 +857,10 @@ class MainActivity: ComponentActivity(){
        push("mailboxes")
    }
    fun openCompose(to:String, closeOrigin:()->Unit):Boolean{
+       if(readerReplySession!=null || readerReplyMenuOpen){
+           toast.show("请先完成或关闭当前回复")
+           return false
+       }
        interruptSync(true)
        if(busy){
            val message="正在处理其他操作，请稍后重试"
@@ -856,6 +881,12 @@ class MainActivity: ComponentActivity(){
    }
    fun write(to:String=""):Boolean=openCompose(to){}
    fun openMail(x:Letter){
+       if(readerReplySession!=null){
+           val requester=readerCloseRequester
+           if(requester!=null)requester.invoke()
+           return
+       }
+       if(readerReplyMenuOpen)readerReplyMenuOpen=false
        interruptSync(true)
        note=""
        open=x.identity
@@ -1510,7 +1541,7 @@ class MainActivity: ComponentActivity(){
        val latestMailList=rememberUpdatedState(mailList)
        val latestOpen=rememberUpdatedState(open)
        val startIndex=mailList.indexOfFirst{it.identity==open}
-       if(open==0L || startIndex<0){LaunchedEffect(stack.lastOrNull()){if(stack.lastOrNull()=="reader")backFrom("reader")}}
+       if(open==0L || startIndex<0){LaunchedEffect(stack.lastOrNull(),readerReplySession==null){if(stack.lastOrNull()=="reader" && readerReplySession==null)backFrom("reader")}}
        else {
         val pagerState=rememberPagerState(initialPage=startIndex,pageCount={latestMailList.value.size})
         // Keep the open mail pinned when the underlying list membership/order shifts;
@@ -1554,22 +1585,52 @@ class MainActivity: ComponentActivity(){
         }
         val current=mailList.getOrNull(pagerState.currentPage) ?: mailList.getOrNull(startIndex) ?: mailList.first()
         val acc=accounts.firstOrNull{it.slot==current.slot}
-        if(acc==null){LaunchedEffect(stack.lastOrNull()){if(stack.lastOrNull()=="reader")backFrom("reader")}}
+        if(acc==null){LaunchedEffect(stack.lastOrNull(),readerReplySession==null){if(stack.lastOrNull()=="reader" && readerReplySession==null)backFrom("reader")}}
         else {
          val exportVisible=remember(current.identity){mutableStateOf(false)}
          var exportMemory by remember(current.identity){mutableStateOf<ExportTranslationMemory?>(null)}
          var exportLiveVersion by remember(current.identity){mutableStateOf("")}
          val readerPrefs=androidx.compose.ui.platform.LocalContext.current.applicationContext.getSharedPreferences("sample",0)
          var readerBilingualMode by remember{mutableStateOf(readerPrefs.getBoolean("reader_bilingual_mode",false))}
+         // Local display/completion keys scoped to mail identity + language + engine; never persisted as preferences.
+         val readerOriginalModeKeys=remember{mutableStateListOf<String>()}
+         val readerCompletedKeys=remember{mutableStateListOf<String>()}
+         val currentModeKey="${current.identity}|$translationLanguage|${readerTranslationEngine.orEmpty()}"
+         // Mode keys are scoped to one mail/language/engine; drop stale keys when any of them changes.
+         LaunchedEffect(currentModeKey){
+             readerOriginalModeKeys.removeAll{it!=currentModeKey}
+             readerCompletedKeys.removeAll{it!=currentModeKey}
+         }
          val translating=current.identity in translatingIds
-         val labels=listOf("转发",if(current.star)"取消收藏" else "收藏","删除",if(translating)"原文" else "翻译")
-         val icons=remember(current.star,translating){listOf(readerForwardIcon,readerIcon(1,current.star),readerTrashIcon,readerIcon(2,false))}
-         val itemEnabled:(Int)->Boolean={ i->(!busy || activeKind==2) && (current.body!=null||i==1||i==2) }
+         val currentOriginalMode=translating && currentModeKey in readerOriginalModeKeys
+         val translationComplete=translating && (currentModeKey in readerCompletedKeys || currentOriginalMode)
+         val labels=listOf("回复 / 转发",if(current.star)"取消收藏" else "收藏","删除",if(translationComplete){if(currentOriginalMode)"译文" else "原文"}else "翻译")
+         val readerBubbleMenuIcon = remember { readerBubbleMenuIcon() }
+         val icons=remember(current.star,translationComplete,readerBubbleMenuIcon){listOf(readerBubbleMenuIcon,readerIcon(1,current.star),readerTrashIcon,readerIcon(2,false))}
+         val itemEnabled:(Int)->Boolean={ i->if(i==0)(readerReplyReady(stack.lastOrNull()=="reader",current.body!=null,true,busy,activeKind,readerReplySession!=null) || (readerReplyMenuOpen && stack.lastOrNull()=="reader")) else (!busy || activeKind==2) && (current.body!=null||i==1||i==2) }
+         fun startReaderReply(forward:Boolean){
+          if(readerReplySession!=null)return
+          if(!readerReplyReady(stack.lastOrNull()=="reader",current.body!=null,true,busy,activeKind,false)){ if(current.body==null)note="请先下载正文"; return }
+          readerReplyMenuOpen=false
+          if(!busy)note=""
+          readerReplySeq++
+          val mode=if(forward)ReaderReplyMode.FORWARD else ReaderReplyMode.REPLY
+          // The MailEditor inside the sheet shows 收件人 / 主题 / 正文 first; an empty draft keeps
+          // Cc/Bcc folded, and switching the mode later never reuses the stale request account.
+          readerReplySession=ReaderReplyRequest(readerReplySeq,current.identity,mode,EditDraft(acc,readerRespondDraft(current,forward)))
+         }
+         val toggleReaderReplyMenu:()->Unit={ if(readerReplyMenuOpen)readerReplyMenuOpen=false else if(itemEnabled(0))readerReplyMenuOpen=true }
+         val dismissReaderReplyMenu:()->Unit={ readerReplyMenuOpen=false }
          val runAction:(Int)->Unit={i->when(i){
-          0->if(current.body!=null){editor=EditDraft(acc,respond(current,true));push("editor")} else note="请先下载正文"
+          0->if(readerReplyMenuOpen)readerReplyMenuOpen=false else if(itemEnabled(0))readerReplyMenuOpen=true
           1->update(current.copy(star=!current.star))
           2->if(!busy || activeKind==2)toTrash=listOf(current)
-          3->if(!busy){if(current.identity in translatingIds)translatingIds.remove(current.identity) else translatingIds.add(current.identity)}
+          3->if(!busy){when{
+           translationComplete && currentOriginalMode->readerOriginalModeKeys.remove(currentModeKey)
+           translationComplete->if(currentModeKey !in readerOriginalModeKeys)readerOriginalModeKeys.add(currentModeKey)
+           current.identity in translatingIds->{readerOriginalModeKeys.remove(currentModeKey);readerCompletedKeys.remove(currentModeKey);translatingIds.remove(current.identity)}
+           else->{readerOriginalModeKeys.remove(currentModeKey);readerCompletedKeys.remove(currentModeKey);translatingIds.add(current.identity)}
+          }}
          }}
          val readerBarScroll=rememberBottomBarScroll(autoHideBar,{barVisible=false},{barVisible=true})
          val readerBarOffset=bottomBarOffset(barVisible)
@@ -1587,15 +1648,20 @@ class MainActivity: ComponentActivity(){
            colors=com.itos.coui.topappbar.CouiTopAppBarDefaults.colors(backgroundColor=Color.Transparent),
            navigationIcon={RoundBack{backFrom("reader")}},
            actions={
-            TopIconAction(readerDownloadIcon,"导出邮件",true,colors.accentOnSurface){exportVisible.value=true}
-            TopIconAction(readerPencilIcon,"回复",!busy && current.body!=null){editor=EditDraft(acc,respond(current,false));push("editor")}
+            TopIconAction(readerDownloadIcon,"导出邮件",true,colors.onSurface){dismissReaderReplyMenu();exportVisible.value=true}
            })},
           bottomBar={
-           Row(Modifier.offset{readerBarOffset}.fillMaxWidth().navigationBarsPadding().padding(10.dp),horizontalArrangement=Arrangement.Center){
-            if(android.os.Build.VERSION.SDK_INT>=34){
-             com.itos.coui.floatingtoolbar.FloatingToolbar(items=labels.mapIndexed{i,s->com.itos.coui.floatingtoolbar.CouiFloatingToolbarItem(i,s,icons[i],itemEnabled(i))},onItemClick={ i->if(itemEnabled(i))runAction(i) })
-            }else labels.forEachIndexed{i,s->Action(s,itemEnabled(i)){runAction(i)}}
-           }
+           ReaderBottomBar(
+            labels=labels,
+            icons=icons,
+            itemEnabled=itemEnabled,
+            menuOpen=readerReplyMenuOpen,
+            onMenuToggle={ toggleReaderReplyMenu() },
+            onMenuDismiss={ dismissReaderReplyMenu() },
+            onMenuAction={ mode-> startReaderReply(mode.forward) },
+            onRunAction={ i-> if(i==0)runAction(0) else if(itemEnabled(i))runAction(i) },
+            modifier=Modifier.offset{readerBarOffset}.fillMaxWidth().navigationBarsPadding().padding(10.dp)
+           )
           }
          ){pad->
           // Pre-compose adjacent pages so their WebViews finish layout before the swipe reaches them.
@@ -1611,6 +1677,10 @@ class MainActivity: ComponentActivity(){
             val googlePageActive=googleReaderPageActive(stack.lastOrNull(),pagerState.settledPage,page)
             val googleState=remember(pageAcc.owner,mail.identity,mail.messageId,mail.title,mail.body,mail.html,translationLanguage){GoogleReaderState()}
             val aiState=remember(pageAcc.owner,mail.identity,mail.messageId,mail.title,mail.body,mail.html,translationLanguage){AiReaderState()}
+            val pageModeKey="${mail.identity}|$translationLanguage|${readerTranslationEngine.orEmpty()}"
+            val pageOriginalMode=pageTranslating && pageModeKey in readerOriginalModeKeys
+            val googleTranslated=googleActive && !pageOriginalMode
+            val aiTranslated=aiActive && !pageOriginalMode
             SideEffect {
              if(page==pagerState.settledPage && mail.identity==current.identity){
               exportMemory=ExportTranslationMemory(engine = readerTranslationEngine ?: "google", aiPlan = aiState.plan, aiValues = aiState.values, aiComplete = aiState.complete, language = translationLanguage)
@@ -1621,7 +1691,7 @@ class MainActivity: ComponentActivity(){
              }
             }
             Column(Modifier.fillMaxSize().verticalScroll(readerScroll).padding(start=12.dp,end=12.dp,top=pad.calculateTopPadding()+8.dp,bottom=pad.calculateBottomPadding()+16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
-             T(if(googleActive)googleDisplaySubject(mail.title,googleState.plan,googleState.result) else mail.title,22,true,m=Modifier.animateContentSize(),lines=10)
+             T(if(googleTranslated)googleDisplaySubject(mail.title,googleState.plan,googleState.result) else mail.title,22,true,m=Modifier.animateContentSize(),lines=10)
              val shown=contactDisplay(mail.from,senderLabel(mail.from),contactBook,ownAddresses)
              Row(verticalAlignment=Alignment.CenterVertically){
               Row(Modifier.weight(1f).then(if(shown.contact!=null) Modifier.clickable{ contactOverlay=shown.contact } else Modifier),
@@ -1642,41 +1712,34 @@ class MainActivity: ComponentActivity(){
               }else note="复制失败，请长按正文手动选择"
              }
              if(note.isNotEmpty())T(note,14,c=muted,lines=3)
-             val googleBarVisible=(googleActive || aiActive) && googlePageActive
-             val liveGoogleStatus=if(googleBarVisible){
+             // freshSuccess is true only for a real freshly completed run (never full cache hits).
+             // Mode switches do not restart this 2s delay because the keys exclude the display mode.
+             val freshTranslationSuccess=(aiActive && aiState.freshSuccess) || (googleActive && googleState.freshSuccess)
+             var successExpired by remember(googleState,aiState,freshTranslationSuccess){mutableStateOf(false)}
+             LaunchedEffect(googleState,aiState,freshTranslationSuccess){
+                 if(freshTranslationSuccess){ delay(2000L); successExpired=true }
+             }
+             val pageTranslationComplete=(googleActive && googleState.result?.complete==true && googleState.localError.isEmpty()) ||
+                 (aiActive && aiState.complete && aiState.localError.isEmpty())
+             SideEffect {
+                 if(pageTranslationComplete){ if(pageModeKey !in readerCompletedKeys)readerCompletedKeys.add(pageModeKey) }
+                 else readerCompletedKeys.remove(pageModeKey)
+             }
+             val pageStatusActive=(googleActive || aiActive) && googlePageActive
+             val liveGoogleStatus=if(pageStatusActive){
                  if(aiActive)aiStatusModel(aiState.running,aiState.complete,aiState.completed,aiState.total,aiState.localError,aiState.requested,aiState.skipped,translationLanguage)
                  else googleStatusModel(googleState.running,googleState.result,googleState.localError,googleState.requested,googleState.consent)
              }else null
-             var frozenGoogleStatus by remember(mail.identity){mutableStateOf<GoogleStatusModel?>(null) }
+             val googleBarVisible=pageStatusActive && liveGoogleStatus!=null &&
+                 (liveGoogleStatus.phase!=GoogleStatusPhase.COMPLETE || (freshTranslationSuccess && !successExpired))
+             var frozenGoogleStatus by remember(mail.identity,translationLanguage,readerTranslationEngine){mutableStateOf<GoogleStatusModel?>(null) }
              SideEffect { if(liveGoogleStatus!=null)frozenGoogleStatus=liveGoogleStatus }
-             AnimatedVisibility(
-                 visible=googleBarVisible,
-                 enter=expandVertically(animationSpec=tween(220))+fadeIn(tween(180)),
-                 exit=shrinkVertically(animationSpec=tween(180))+fadeOut(tween(120))
-             ){
-                 val statusModel=liveGoogleStatus ?: frozenGoogleStatus
-                 if(statusModel!=null)GoogleTranslationStatusBar(statusModel){ phase->
-                     if(aiActive){
-                         when(phase){
-                             GoogleStatusPhase.TRANSLATING->aiState.onCancel?.invoke()
-                             GoogleStatusPhase.COMPLETE->aiState.onOriginal?.invoke()
-                             GoogleStatusPhase.FAILED,GoogleStatusPhase.PAUSED->aiState.onRetry?.invoke()
-                         }
-                     }else{
-                         when(phase){
-                             GoogleStatusPhase.TRANSLATING->googleState.onCancel?.invoke()
-                             GoogleStatusPhase.COMPLETE->googleState.onOriginal?.invoke()
-                             GoogleStatusPhase.FAILED,GoogleStatusPhase.PAUSED->googleState.onRetry?.invoke()
-                         }
-                     }
-                 }
-             }
-             // Reader-only local bilingual toggle: independent of panel settings and translation jobs.
-             // Only shown while translation remains active (查看原文 removes it from translatingIds).
-             val snapGPlan=if(googleActive)googleState.plan else null
-             val snapGResult=if(googleActive)googleState.result else null
-             val snapAiPlan=if(aiActive)aiState.plan else null
-             val snapAiValues=if(aiActive)aiState.values else null
+             // Reader-only local display mode; original mode never touches translation jobs or preference.
+             // Language/engine still read from live state so cached complete segments stay eligible in original mode.
+             val snapGPlan=googleState.plan
+             val snapGResult=googleState.result
+             val snapAiPlan=aiState.plan
+             val snapAiValues=aiState.values
              val biSwitchAvailable=remember(
                  googlePageActive,mail.body!=null,googleActive,aiActive,
                  System.identityHashCode(snapGPlan),System.identityHashCode(snapGResult),
@@ -1698,19 +1761,49 @@ class MainActivity: ComponentActivity(){
                      aiError=aiState.localError,
                  )
              }
-             val biSelected=readerBilingualMode && biSwitchAvailable
-             if(biSwitchAvailable){
-              Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
-               MailSegments(listOf("仅译文","双语对照"),if(biSelected)1 else 0){ idx->
-                val next=idx==1
-                readerBilingualMode=next
-                readerPrefs.edit().putBoolean("reader_bilingual_mode",next).apply()
+             val readerSegmentSelected=if(pageOriginalMode)0 else if(readerBilingualMode && biSwitchAvailable)2 else 1
+             val biSelected=readerSegmentSelected==2 && biSwitchAvailable
+             // Keep status bar and segment control in one Column so hiding the bar leaves no extra spacedBy(10.dp) gap.
+             if(pageStatusActive || biSwitchAvailable){
+              Column(Modifier.fillMaxWidth()){
+              AnimatedVisibility(
+                  visible=googleBarVisible,
+                  enter=expandVertically(animationSpec=tween(220))+fadeIn(tween(180)),
+                  exit=shrinkVertically(animationSpec=tween(180))+fadeOut(tween(120))
+              ){
+                  Column(Modifier.fillMaxWidth()){
+                   val statusModel=liveGoogleStatus ?: frozenGoogleStatus
+                   if(statusModel!=null){
+                    GoogleTranslationStatusBar(statusModel){ phase->
+                        when(phase){
+                            GoogleStatusPhase.COMPLETE->Unit
+                            GoogleStatusPhase.SKIPPED->(if(aiActive)aiState.onOriginal else googleState.onOriginal)?.invoke()
+                            GoogleStatusPhase.TRANSLATING->(if(aiActive)aiState.onCancel else googleState.onCancel)?.invoke()
+                            GoogleStatusPhase.FAILED,GoogleStatusPhase.PAUSED->(if(aiActive)aiState.onRetry else googleState.onRetry)?.invoke()
+                        }
+                    }
+                    if(biSwitchAvailable)Spacer(Modifier.height(10.dp))
+                   }
+                  }
+              }
+              if(biSwitchAvailable){
+               MailSegments(listOf("原文","译文","双语"),readerSegmentSelected){ idx->
+                when(idx){
+                 0->if(pageModeKey !in readerOriginalModeKeys)readerOriginalModeKeys.add(pageModeKey)
+                 else->{
+                  readerOriginalModeKeys.remove(pageModeKey)
+                  if(idx==1){readerBilingualMode=false;readerPrefs.edit().putBoolean("reader_bilingual_mode",false).apply()}
+                  else{readerBilingualMode=true;readerPrefs.edit().putBoolean("reader_bilingual_mode",true).apply()}
+                 }
+                }
                }
               }
              }
+            }
              val markup=mail.html
              val downloading=busy && note=="下载正文…"
-             val aiPlainMode=aiActive && aiState.plan!=null && !aiState.plan!!.rich
+             // Original mode restores rich HTML even when AI was rendering a plain-text plan.
+             val aiPlainMode=aiTranslated && aiState.plan!=null && !aiState.plan!!.rich
              val plainRenderBranch=markup.isNullOrBlank() || aiPlainMode
              // Snapshot Compose states on main thread; coroutine only touches immutable local snapshots.
              val plainBodySnap=mail.body.orEmpty()
@@ -1741,12 +1834,12 @@ class MainActivity: ComponentActivity(){
               // Engine loading, Google and AI modes share this HtmlReader call site, so resolving
               // the engine or receiving translation chunks never disposes or recreates the WebView.
               if(!markup.isNullOrBlank() && !aiPlainMode)HtmlReader(markup,size,pageAcc.owner,vault,
-                  if(googleActive)googleState.plan else null,
-                  if(googleActive)googleState.result else null,
-                  aiPlan=if(aiActive)aiState.plan else null,
-                  aiValues=if(aiActive)aiState.values else null,
-                  aiComplete=aiActive && aiState.complete,
-                  aiFailed=aiActive && aiState.localError.isNotEmpty(),
+                  if(googleTranslated)googleState.plan else null,
+                  if(googleTranslated)googleState.result else null,
+                  aiPlan=if(aiTranslated)aiState.plan else null,
+                  aiValues=if(aiTranslated)aiState.values else null,
+                  aiComplete=aiTranslated && aiState.complete,
+                  aiFailed=aiTranslated && aiState.localError.isNotEmpty(),
                   fallbackContent=mail.body,
                   onRedownload={sync(id=mail.uid)},
                   bilingual=biSelected){ }
@@ -1758,19 +1851,19 @@ class MainActivity: ComponentActivity(){
                }else{
                 if(showUnpaired)T("原文与译文暂无法可靠配对，当前仍显示译文",13,c=muted,lines=3)
                 androidx.compose.foundation.text.selection.SelectionContainer{T(when{
-                    googleActive->googleDisplayPlain(mail.body,googleState.plan,googleState.result)
-                    aiActive->aiDisplayPlain(mail.body,aiState.plan,aiState.values)
+                    googleTranslated->googleDisplayPlain(mail.body,googleState.plan,googleState.result)
+                    aiTranslated->aiDisplayPlain(mail.body,aiState.plan,aiState.values)
                     else->mail.body
                 },size,lines=Int.MAX_VALUE)}
                }
               }
               if(googleActive)GoogleReaderTranslation(vault,stores.db(pageAcc.slot),pageAcc,mail,
                   active=googlePageActive,
-                  onOriginal={translatingIds.remove(mail.identity)},state=googleState,
+                  onOriginal={readerOriginalModeKeys.remove(pageModeKey);readerCompletedKeys.remove(pageModeKey);translatingIds.remove(mail.identity)},state=googleState,
                   languageCode=googleLanguageCode(translationLanguage))
               if(aiActive)AiReaderTranslation(vault,pageAcc,mail,
                   active=googlePageActive,
-                  onOriginal={translatingIds.remove(mail.identity)},state=aiState,
+                  onOriginal={readerOriginalModeKeys.remove(pageModeKey);readerCompletedKeys.remove(pageModeKey);translatingIds.remove(mail.identity)},state=aiState,
                   language=translationLanguage)
              }
              IncomingFiles(pageAcc,mail,stores,!busy && page==pagerState.settledPage)
@@ -1779,6 +1872,17 @@ class MainActivity: ComponentActivity(){
           }
          }
          MailExportSheet(exportVisible,current,acc,vault,translationLanguage,readerTranslationEngine ?: "google",exportMemory,stores=stores,contentVersion=exportLiveVersion)
+         LaunchedEffect(current.identity,stack.lastOrNull()){
+          if(readerReplyMenuOpen)readerReplyMenuOpen=false
+          val req=readerReplySession
+          if(req!=null && (req.mailIdentity!=current.identity || stack.lastOrNull()!="reader")){
+           val r=readerCloseRequester
+           if(r!=null)r.invoke() else clearReaderReplySession()
+          }
+         }
+         DisposableEffect(Unit){
+          onDispose{ readerReplyMenuOpen=false }
+         }
          MailChoices(languagePicker && (readerTranslationEngine=="ai" || readerTranslationEngine=="google"),"翻译语言",TRANSLATION_LANGUAGES,TRANSLATION_LANGUAGES.indexOf(translationLanguage),{languagePicker=false}){ idx->
           val picked=TRANSLATION_LANGUAGES[idx]
           translationLanguage=picked;languagePicker=false
@@ -1786,6 +1890,19 @@ class MainActivity: ComponentActivity(){
          }
         }
        }
+       // Single sheet host for this reader route: kept outside the acc/startIndex branches so a
+       // mail removed in the background cannot drop the live compose session (draft stays editable).
+       ReaderReplySheetHost(
+        request=readerReplySession,
+        accounts=accounts,
+        contactBook=contactBook,
+        stores=stores,
+        vault=vault,
+        activity=this@MainActivity,
+        onCloseRequest={ clearReaderReplySession() },
+        onEditorFinished={ warning-> note=warning; clearReaderReplySession() },
+        onCloseController={ readerCloseRequester=it }
+       )
       }
       "thread" -> {
        if (threadRows.isEmpty()) {
@@ -1877,6 +1994,7 @@ class MainActivity: ComponentActivity(){
    )
    com.itos.coui.navigation3.PredictiveBackNavDisplay(
        entries=navEntries,
+       backHandlerEnabled=readerReplySession==null && !readerReplyMenuOpen,
        preset=if(backPreset=="aosp") com.itos.coui.navigation3.CouiBackPreset.AOSP else com.itos.coui.navigation3.CouiBackPreset.CHATGPT,
        usePredictiveTransition={ _, _ -> predictiveBack },
        onBack={backFrom(stack.lastOrNull()?:"home")}
@@ -2108,9 +2226,7 @@ internal fun readerIcon(i:Int,star:Boolean):ImageVector{
 private fun readerStroke(name:String,path:String,width:Float=1.85f)=ImageVector.Builder(name,24.dp,24.dp,24f,24f).addPath(
  pathData=androidx.compose.ui.graphics.vector.PathParser().parsePathString(path).toNodes(),
  stroke=SolidColor(Color.Black),strokeLineWidth=width,strokeLineCap=StrokeCap.Round,strokeLineJoin=StrokeJoin.Round).build()
-private val readerPencilIcon by lazy{readerStroke("ReplyPencil","M4 20L4 16L15 5L19 9L8 20Z M13.5 6.5L17.5 10.5")}
 private val readerDownloadIcon by lazy{readerStroke("Download","M12 4V15 M7.5 10.5L12 15L16.5 10.5 M5 19.5H19")}
-private val readerForwardIcon by lazy{readerStroke("Forward","M14 5L21 11L14 17V13Q6 13 3 20Q3 9 14 9Z")}
 private val readerTrashIcon by lazy{readerStroke("ReaderTrash","M3 6H21 M9 6V3H15V6 M5 6L6 20Q6 21 8 21H16Q18 21 18 20L19 6 M10 10V17 M14 10V17")}
 private val selectAllIcon by lazy{
  ImageVector.Builder("SelectAll",24.dp,24.dp,24f,24f)

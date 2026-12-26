@@ -305,5 +305,25 @@ fun main() {
         exportImageStartBlockReason(initial, ctxOrig, mailBodyLoaded = true, checkingTranslation = true, contentWarning = "正在检查译文…") == null
     )
 
+    // ⑤ Compact sheet budget: default portrait ~915dp lands near 73%, untranslated hint fits without scroll,
+    // small screens never exceed max fraction, large font / extra notices expand moderately rather than clip.
+    val normalBudget = exportCompactBudget(915f, fontScale = 1f, hasBlockNotice = false)
+    expectSheet(normalBudget.sheetHeightDp >= 915f * 0.70f && normalBudget.sheetHeightDp <= 915f * 0.77f)
+    expectSheet(normalBudget.estimatedTotalDp <= normalBudget.sheetHeightDp)
+    val normalBlockBudget = exportCompactBudget(915f, fontScale = 1f, hasBlockNotice = true)
+    expectSheet(normalBlockBudget.sheetHeightDp >= normalBudget.sheetHeightDp)
+    expectSheet(normalBlockBudget.estimatedTotalDp <= normalBlockBudget.sheetHeightDp)
+    // 410x915dp device: untranslated notice present -> still one-screen (<= 78% of screen height).
+    expectSheet(normalBlockBudget.sheetHeightDp <= 915f * 0.78f)
+    val smallScreenBudget = exportCompactBudget(640f, fontScale = 1f, hasBlockNotice = true)
+    expectSheet(smallScreenBudget.sheetHeightDp <= 640f * EXPORT_COMPACT_MAX_FRACTION + 0.01f)
+    expectSheet(smallScreenBudget.sheetHeightDp <= 640f - 28f + 0.01f)
+    val largeFontBudget = exportCompactBudget(915f, fontScale = 1.5f, hasBlockNotice = true)
+    expectSheet(largeFontBudget.sheetHeightDp >= largeFontBudget.estimatedTotalDp || largeFontBudget.sheetHeightDp >= 915f * EXPORT_COMPACT_MAX_FRACTION - 0.5f)
+    expectSheet(largeFontBudget.estimatedTotalDp > normalBlockBudget.estimatedTotalDp)
+    val tinyScreenBudget = exportCompactBudget(300f, fontScale = 1.3f, hasBlockNotice = true)
+    expectSheet(tinyScreenBudget.sheetHeightDp.isFinite() && tinyScreenBudget.sheetHeightDp <= 300f)
+    expectSheet(exportCompactBudget(Float.NaN).sheetHeightDp.isFinite())
+
     println("ExportSheetCheck OK: $sheetAssertCount assertions passed")
 }

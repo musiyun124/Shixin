@@ -53,7 +53,6 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -71,6 +70,7 @@ import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
@@ -149,14 +149,13 @@ private fun ExportPreviewImage(
 
     Column(
         modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         if (total > 1) {
-            CouiText(
+            BasicText(
                 text = "第 ${index + 1} / $total 张",
-                kind = CouiTextKind.ItemSummary,
-                color = CouiTheme.colorScheme.onSurfaceVariant,
+                style = compactExportTextStyle(CouiTheme.colorScheme.onSurfaceVariant, 11, 15),
             )
         }
         val bmp = preview?.bitmap
@@ -167,32 +166,31 @@ private fun ExportPreviewImage(
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(bmp.width.toFloat() / bmp.height.coerceAtLeast(1).toFloat())
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .background(CouiTheme.colorScheme.surface),
                 contentScale = ContentScale.Fit,
             )
 
             preview?.failed == true -> Box(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp)
-                    .clip(RoundedCornerShape(12.dp)).background(CouiTheme.colorScheme.card),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp)
+                    .clip(RoundedCornerShape(10.dp)).background(CouiTheme.colorScheme.card),
                 contentAlignment = Alignment.Center,
             ) {
-                CouiText(
+                BasicText(
                     text = "预览加载失败，可尝试保存或分享",
-                    kind = CouiTextKind.ItemSummary,
-                    color = CouiTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(16.dp),
+                    style = compactExportTextStyle(CouiTheme.colorScheme.onSurfaceVariant, 12, 16),
+                    modifier = Modifier.padding(14.dp),
                 )
             }
 
             else -> Box(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 140.dp)
-                    .clip(RoundedCornerShape(12.dp)).background(CouiTheme.colorScheme.card),
+                modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp)
+                    .clip(RoundedCornerShape(10.dp)).background(CouiTheme.colorScheme.card),
                 contentAlignment = Alignment.Center,
             ) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(28.dp),
-                    strokeWidth = 2.5.dp,
+                    modifier = Modifier.size(24.dp),
+                    strokeWidth = 2.dp,
                     color = CouiTheme.colorScheme.accent,
                     trackColor = Color.Transparent,
                 )
@@ -208,14 +206,7 @@ private fun ExportPrimaryButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    Button(
-        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp),
-        onClick = onClick,
-        enabled = enabled,
-        style = CouiButtonStyle.Primary,
-    ) {
-        CouiText(text = text, kind = CouiTextKind.Button)
-    }
+    ExportCompactPrimaryButton(text = text, enabled = enabled, onClick = onClick, modifier = modifier, icon = null)
 }
 
 @Composable
@@ -225,14 +216,14 @@ private fun ExportSecondaryButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
 ) {
-    Button(
-        modifier = modifier.fillMaxWidth().heightIn(min = 48.dp),
-        onClick = onClick,
+    ExportCompactPrimaryButton(
+        text = text,
         enabled = enabled,
+        onClick = onClick,
+        modifier = modifier,
+        icon = null,
         style = CouiButtonStyle.Secondary,
-    ) {
-        CouiText(text = text, kind = CouiTextKind.Button)
-    }
+    )
 }
 
 @Composable
@@ -246,15 +237,13 @@ private fun ExportWorkingCard(
     val palette = CouiTheme.colorScheme
     Group(modifier = modifier, title = title) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            CouiText(
+            BasicText(
                 text = step.ifBlank { "正在处理…" },
-                kind = CouiTextKind.ItemTitle,
-                color = palette.onSurface,
-                textAlign = TextAlign.Center,
+                style = compactExportTextStyle(palette.onSurface, 14, 20, FontWeight.Medium),
                 maxLines = 4,
             )
             val p = progress?.takeIf { it.isFinite() }?.coerceIn(0f, 1f)
@@ -282,18 +271,97 @@ private fun ExportWorkingCard(
     if (onCancel != null) {
         ExportSecondaryButton(
             text = "取消",
-            modifier = Modifier.padding(horizontal = 16.dp),
+            modifier = Modifier.padding(horizontal = 14.dp),
             onClick = onCancel,
         )
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(8.dp))
     }
 }
 
 @Composable
-private fun ExportEmlContent(
+private fun ExportEmlInfoCard(
+    info: EmlInfo,
     phase: EmlPhase,
-    saved: EmlSaved?,
-    failure: String?,
+) {
+    val palette = CouiTheme.colorScheme
+    val errorColor = CouiDialogDefaults.colors(CouiTheme.isDark).destructive
+
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        ExportCompactSectionLabel("原始邮件信息", Modifier.padding(horizontal = 14.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(if (CouiTheme.isDark) palette.onSurface.copy(alpha = .05f) else palette.card)
+                .padding(horizontal = 12.dp, vertical = 9.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            emlInfoRows(info).forEach { (label, value) ->
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
+                    BasicText(
+                        text = label,
+                        style = compactExportTextStyle(palette.onSurfaceVariant, 12, 16),
+                        modifier = Modifier.width(66.dp),
+                    )
+                    BasicText(
+                        text = value,
+                        style = compactExportTextStyle(palette.onSurface, 12, 16, FontWeight.Medium),
+                        modifier = Modifier.weight(1f),
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+        }
+        BasicText(
+            text = EML_MAX_SIZE_INFO_NOTICE,
+            style = compactExportTextStyle(palette.onSurfaceVariant, 11, 15),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+            maxLines = 2,
+        )
+
+        when (phase) {
+            EmlPhase.IDLE -> {
+                BasicText(
+                    text = EML_MANUAL_SAVE_INFO_NOTICE,
+                    style = compactExportTextStyle(palette.accentOnSurface, 11, 15),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                    maxLines = 2,
+                )
+            }
+
+            EmlPhase.WORKING -> {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    BasicText(
+                        text = "正在下载并保存完整原始邮件（上限 16 MiB）…",
+                        style = compactExportTextStyle(palette.onSurface, 12, 16, FontWeight.Medium),
+                        maxLines = 2,
+                    )
+                    LinearProgressIndicator(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(50)),
+                        color = palette.accent,
+                        trackColor = palette.outlineVariant,
+                    )
+                }
+            }
+
+            else -> Unit
+        }
+    }
+}
+
+@Composable
+private fun ExportEmlActionFooter(
+    state: EmlSaveUiState,
+    savedItem: EmlSaved?,
+    onSaveClick: () -> Unit,
     onCancel: () -> Unit,
     onRetry: () -> Unit,
     onShare: (EmlSaved) -> Unit,
@@ -303,113 +371,119 @@ private fun ExportEmlContent(
     val palette = CouiTheme.colorScheme
     val errorColor = CouiDialogDefaults.colors(CouiTheme.isDark).destructive
     val scope = rememberCoroutineScope()
-    var actionNotice by remember(phase, saved) { mutableStateOf<String?>(null) }
-    var sharingBusy by remember(phase, saved) { mutableStateOf(false) }
+    var manualShareNotice by remember(state.phase, state.savedName) { mutableStateOf<String?>(null) }
+    var manualSharing by remember(state.phase, state.savedName) { mutableStateOf(false) }
 
     Column(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(palette.surface)
+            .padding(horizontal = 14.dp)
+            .padding(top = 4.dp, bottom = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
     ) {
-        when (phase) {
-            EmlPhase.WORKING -> {
-                ExportWorkingCard(
-                    title = "正在导出原始邮件",
-                    step = "正在获取服务器完整 RFC822 原始邮件并保存到 Download/拾信（上限 16 MiB）…",
-                    progress = null,
-                    onCancel = onCancel,
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                )
-                ExportSecondaryButton(
-                    text = "返回长图（保留配置）",
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    onClick = onBackToImage,
+        when (state.phase) {
+            EmlPhase.IDLE, EmlPhase.WORKING -> Unit
+            EmlPhase.DONE -> {
+                BasicText(
+                    text = "已保存到 Download/拾信：" + (state.savedName ?: savedItem?.name.orEmpty()) +
+                        (state.savedBytes?.let { "（${formatExportFileSize(it)}）" } ?: ""),
+                    style = compactExportTextStyle(palette.accentOnSurface, 11, 15, FontWeight.Medium),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
                 )
             }
 
+            EmlPhase.FAILED, EmlPhase.CANCELLED -> {
+                BasicText(
+                    text = state.error?.takeIf { it.isNotBlank() }
+                        ?: if (state.phase == EmlPhase.CANCELLED) "已取消保存，可点击重试保存" else "原始邮件下载失败，请稍后重试",
+                    style = compactExportTextStyle(
+                        if (state.phase == EmlPhase.CANCELLED) palette.onSurface else errorColor,
+                        11,
+                        15,
+                    ),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+
+        if (!manualShareNotice.isNullOrBlank()) {
+            BasicText(
+                text = manualShareNotice.orEmpty(),
+                style = compactExportTextStyle(errorColor, 11, 15),
+                maxLines = 2,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+
+        when (state.phase) {
+            EmlPhase.IDLE -> {
+                ExportCompactPrimaryButton(text = "保存", enabled = true, onClick = onSaveClick)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ExportSecondaryButton(
+                        text = "返回长图",
+                        modifier = Modifier.weight(1f),
+                        onClick = onBackToImage,
+                    )
+                    ExportSecondaryButton(
+                        text = "不保存并关闭",
+                        modifier = Modifier.weight(1f),
+                        onClick = onClose,
+                    )
+                }
+            }
+
+            EmlPhase.WORKING -> {
+                ExportSecondaryButton(text = "取消保存", onClick = onCancel)
+                ExportSecondaryButton(text = "返回长图", onClick = onBackToImage)
+            }
+
             EmlPhase.DONE -> {
-                Group(modifier = Modifier.padding(horizontal = 16.dp), title = "原始邮件已保存") {
-                    Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CouiText(text = saved?.name.orEmpty(), kind = CouiTextKind.ItemTitle, color = palette.onSurface, maxLines = 3)
-                        CouiText(
-                            text = "大小：${formatExportFileSize(saved?.bytes ?: 0L)} · 位置：Download/拾信",
-                            kind = CouiTextKind.ItemSummary,
-                            color = palette.onSurfaceVariant,
-                            maxLines = 3,
-                        )
-                    }
-                }
-                actionNotice?.let {
-                    CouiText(
-                        text = it,
-                        kind = CouiTextKind.ItemSummary,
-                        color = errorColor,
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp),
-                        maxLines = 3,
-                    )
-                }
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    ExportPrimaryButton(
-                        text = if (sharingBusy) "正在打开分享…" else "分享",
-                        enabled = !sharingBusy && saved != null,
-                        onClick = {
-                            val item = saved ?: return@ExportPrimaryButton
-                            if (sharingBusy) return@ExportPrimaryButton
-                            sharingBusy = true
-                            actionNotice = null
-                            scope.launch {
-                                try {
-                                    withContext(Dispatchers.Main) { onShare(item) }
-                                } catch (ce: CancellationException) {
-                                    throw ce
-                                } catch (e: Exception) {
-                                    actionNotice = "分享失败：" + emlFailureMessage(e)
-                                }
-                                delay(1200L)
-                                sharingBusy = false
+                ExportSecondaryButton(
+                    text = if (manualSharing) "正在打开分享…" else "分享",
+                    enabled = savedItem != null && !manualSharing,
+                    onClick = {
+                        val item = savedItem ?: return@ExportSecondaryButton
+                        if (manualSharing || state.phase != EmlPhase.DONE) return@ExportSecondaryButton
+                        manualSharing = true
+                        manualShareNotice = null
+                        scope.launch {
+                            try {
+                                withContext(Dispatchers.Main) { onShare(item) }
+                            } catch (ce: CancellationException) {
+                                throw ce
+                            } catch (e: Exception) {
+                                manualShareNotice = "分享失败：" + emlFailureMessage(e)
                             }
-                        },
-                    )
-                    ExportSecondaryButton(text = "返回长图（保留配置）", onClick = onBackToImage)
-                    ExportSecondaryButton(text = "完成并关闭", onClick = onClose)
+                            delay(1200L)
+                            manualSharing = false
+                        }
+                    },
+                )
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ExportSecondaryButton(text = "返回长图", modifier = Modifier.weight(1f), onClick = onBackToImage)
+                    ExportSecondaryButton(text = "完成", modifier = Modifier.weight(1f), onClick = onClose)
                 }
             }
 
             EmlPhase.FAILED, EmlPhase.CANCELLED -> {
-                Group(
-                    modifier = Modifier.padding(horizontal = 16.dp),
-                    title = if (phase == EmlPhase.CANCELLED) "已取消下载" else "下载失败",
-                ) {
-                    Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CouiText(
-                            text = failure?.takeIf { it.isNotBlank() } ?: "原始邮件下载失败，请稍后重试",
-                            kind = CouiTextKind.ItemTitle,
-                            color = if (phase == EmlPhase.CANCELLED) palette.onSurface else errorColor,
-                            maxLines = 6,
-                        )
-                        CouiText(
-                            text = "提示：单封原始邮件大小上限为 16 MiB，超大附件邮件请前往网页邮箱下载。",
-                            kind = CouiTextKind.ItemSummary,
-                            color = palette.onSurfaceVariant,
-                            maxLines = 3,
-                        )
-                    }
-                }
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    ExportPrimaryButton(text = "重试", onClick = onRetry)
-                    ExportSecondaryButton(text = "返回长图（保留配置）", onClick = onBackToImage)
-                    ExportSecondaryButton(text = "关闭", onClick = onClose)
+                ExportCompactPrimaryButton(text = "重试保存", enabled = true, onClick = onRetry)
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ExportSecondaryButton(text = "返回长图", modifier = Modifier.weight(1f), onClick = onBackToImage)
+                    ExportSecondaryButton(text = "关闭", modifier = Modifier.weight(1f), onClick = onClose)
                 }
             }
-
-            EmlPhase.IDLE -> Unit
         }
     }
+}
+
+@Composable
+private fun compactPreviewDownloadIcon(): androidx.compose.ui.graphics.vector.ImageVector {
+    return exportDownloadActionIcon
 }
 
 @Composable
@@ -422,6 +496,7 @@ private fun ExportDoneContent(
 ) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
+    val palette = CouiTheme.colorScheme
     val errorColor = CouiDialogDefaults.colors(CouiTheme.isDark).destructive
     val warningColor = if (CouiTheme.isDark) Color(0xFFFFC069) else Color(0xFF9A5B00)
     var saving by remember(done.files) { mutableStateOf(false) }
@@ -435,48 +510,44 @@ private fun ExportDoneContent(
         if (regenerating && manager.state !is ExportState.Done) regenerating = false
     }
 
-    Column(modifier = modifier.fillMaxWidth()) {
+    Column(modifier = modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = true)
                 .verticalScroll(scrollState)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+                .padding(horizontal = 14.dp, vertical = 4.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            CouiText(
+            BasicText(
                 text = if (done.files.size > 1) "共生成 ${done.files.size} 张长图，可保存到相册或分享"
                 else "长图已生成，可保存到相册或分享",
-                kind = CouiTextKind.ItemSummary,
-                color = CouiTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center,
+                style = compactExportTextStyle(palette.onSurfaceVariant, 12, 16),
                 modifier = Modifier.fillMaxWidth(),
-                maxLines = 3,
+                maxLines = 2,
             )
             if (!done.warning.isNullOrBlank()) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
+                        .clip(RoundedCornerShape(10.dp))
                         .background(warningColor.copy(alpha = .13f))
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
-                    CouiText(
+                    BasicText(
                         text = "提示：" + done.warning!!,
-                        kind = CouiTextKind.ItemSummary,
-                        color = warningColor,
-                        maxLines = 5,
+                        style = compactExportTextStyle(warningColor, 11, 15),
+                        maxLines = 4,
                         modifier = Modifier.weight(1f),
                     )
                 }
             }
             if (done.files.isEmpty()) {
-                CouiText(
-                    text = "没有可预览的图片",
-                    kind = CouiTextKind.ItemSummary,
-                    color = CouiTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.fillMaxWidth().padding(24.dp),
+                BasicText(
+                    text = "没有可预览的图片，可点击下方「重新生成」或「关闭」。",
+                    style = compactExportTextStyle(palette.onSurfaceVariant, 12, 16),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 14.dp),
                 )
             }
             done.files.forEachIndexed { index, file ->
@@ -486,46 +557,42 @@ private fun ExportDoneContent(
             }
         }
 
-        actionError?.let { err ->
-            CouiText(
-                text = err,
-                kind = CouiTextKind.ItemSummary,
-                color = errorColor,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
-                maxLines = 4,
-            )
-        }
-        actionNotice?.let { notice ->
-            CouiText(
-                text = notice,
-                kind = CouiTextKind.ItemSummary,
-                color = CouiTheme.colorScheme.accentOnSurface,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 4.dp),
-                maxLines = 3,
-            )
-        }
-
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(top = 6.dp, bottom = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp),
+                .background(palette.surface)
+                .padding(horizontal = 14.dp)
+                .padding(top = 4.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
-            ExportPrimaryButton(
+            actionError?.let { err ->
+                BasicText(
+                    text = err,
+                    style = compactExportTextStyle(errorColor, 11, 15),
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 3,
+                )
+            }
+            actionNotice?.let { notice ->
+                BasicText(
+                    text = notice,
+                    style = compactExportTextStyle(palette.accentOnSurface, 11, 15),
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 2,
+                )
+            }
+
+            ExportCompactPrimaryButton(
                 text = if (saving) "正在保存…" else "保存到相册",
                 enabled = !saving && !sharing && done.files.isNotEmpty(),
+                icon = compactPreviewDownloadIcon(),
                 onClick = {
-                    if (saving || sharing) return@ExportPrimaryButton
+                    if (saving || sharing) return@ExportCompactPrimaryButton
                     saving = true
                     actionError = null
                     actionNotice = null
                     scope.launch {
-                        val result = runCatching {
-                            withContext(Dispatchers.IO) { manager.saveToGallery() }
-                        }
+                        val result = runCatching { manager.saveToGallery() }
                         saving = false
                         result.onSuccess {
                             actionNotice = "已保存到相册"
@@ -538,7 +605,7 @@ private fun ExportDoneContent(
                     }
                 },
             )
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 ExportSecondaryButton(
                     text = "分享",
                     modifier = Modifier.weight(1f),
@@ -573,8 +640,13 @@ private fun ExportDoneContent(
                         onRegenerate()
                     },
                 )
+                ExportSecondaryButton(
+                    text = "完成",
+                    modifier = Modifier.weight(1f),
+                    enabled = !saving,
+                    onClick = onClose,
+                )
             }
-            ExportSecondaryButton(text = "关闭", enabled = !saving, onClick = onClose)
         }
     }
 }
@@ -591,7 +663,6 @@ private fun ExportImageOptionsBody(
     translationAvailable: Boolean,
     translationReason: String?,
     startBlockReason: String?,
-    onMethodEml: () -> Unit,
     onContentChange: (ExportContent) -> Unit,
     onFixedScope: (ExportScope) -> Unit,
     onCustomClick: () -> Unit,
@@ -608,14 +679,14 @@ private fun ExportImageOptionsBody(
     when (managerState) {
         is ExportState.Working -> {
             Column(
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 24.dp),
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 6.dp, bottom = 12.dp),
             ) {
                 ExportWorkingCard(
                     title = "正在生成长图",
                     step = managerState.step,
                     progress = managerState.progress,
                     onCancel = onCancelImage,
-                    modifier = Modifier.padding(horizontal = 16.dp),
+                    modifier = Modifier.padding(horizontal = 14.dp),
                 )
             }
             return
@@ -623,30 +694,28 @@ private fun ExportImageOptionsBody(
 
         is ExportState.Failed -> {
             Column(
-                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 22.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Group(modifier = Modifier.padding(horizontal = 16.dp), title = "生成失败") {
-                    Column(Modifier.fillMaxWidth().padding(20.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        CouiText(
+                Group(modifier = Modifier.padding(horizontal = 14.dp), title = "生成失败") {
+                    Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        BasicText(
                             text = managerState.message.ifBlank { "长图生成失败，请稍后重试" },
-                            kind = CouiTextKind.ItemTitle,
-                            color = errorColor,
+                            style = compactExportTextStyle(errorColor, 13, 18, FontWeight.Medium),
                             maxLines = 6,
                         )
                         if (managerState.message.contains("重新选择") || managerState.message.contains("范围")) {
-                            CouiText(
+                            BasicText(
                                 text = "若导出内容或语言已变化，请返回修改重新选择范围。",
-                                kind = CouiTextKind.ItemSummary,
-                                color = palette.onSurfaceVariant,
+                                style = compactExportTextStyle(palette.onSurfaceVariant, 11, 15),
                                 maxLines = 3,
                             )
                         }
                     }
                 }
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
                 ) {
                     ExportPrimaryButton(text = "重试", onClick = onRetryImage)
                     ExportSecondaryButton(text = "返回修改", onClick = onBackToEdit)
@@ -659,27 +728,17 @@ private fun ExportImageOptionsBody(
         ExportState.Idle, ExportState.Cancelled -> Unit
     }
 
-    // Fixed header/footer layout: middle scrolls; summary banner + CTA always pinned outside scroll.
+    // Compact fixed footer outside scroll; body falls back to verticalScroll on small/large-font/landscape.
     Column(modifier = Modifier.fillMaxSize()) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = true)
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp),
+                .padding(horizontal = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
         ) {
-            Spacer(Modifier.height(6.dp))
-            ExportMethodCards(
-                method = sheetState.method,
-                enabled = true,
-                onMethodChange = { target ->
-                    if (target == ExportMethod.EML) onMethodEml()
-                },
-            )
-
-            Divider(modifier = Modifier.padding(top = 16.dp, bottom = 14.dp), color = palette.outlineVariant)
-
-            ExportSectionLabel("导出内容")
+            ExportSectionLabel("导出内容", Modifier.padding(top = 4.dp))
             ExportContentSelector(
                 content = sheetState.config.content,
                 translationAvailable = translationAvailable,
@@ -687,24 +746,22 @@ private fun ExportImageOptionsBody(
                 enabled = true,
                 onSelect = onContentChange,
             )
+            // Always reserve one compact hint line so untranslated state fits without shifting layout.
             val contentHint = when {
                 checkingTranslation -> "正在检查已有译文（不会重新发起翻译）…"
-                !translationAvailable -> translationReason
-                sheetState.config.content == ExportContent.BILINGUAL ->
-                    "双语按段落配对原文与译文；若配对失败会提示，不会静默回退原文"
-                else -> null
+                !translationAvailable -> (translationReason ?: EXPORT_NO_TRANSLATION_REASON)
+                sheetState.config.content == ExportContent.BILINGUAL -> "双语按段配对，失败会提示，不回退原文"
+                else -> "可切换原文、译文或双语导出"
             }
-            if (contentHint != null) {
-                CouiText(
-                    text = contentHint,
-                    kind = CouiTextKind.ItemSummary,
-                    color = palette.onSurfaceVariant,
-                    maxLines = 4,
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                )
-            }
+            BasicText(
+                text = contentHint,
+                style = compactExportTextStyle(palette.onSurfaceVariant, 11, 15),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 3.dp),
+            )
 
-            Divider(modifier = Modifier.padding(top = 14.dp, bottom = 14.dp), color = palette.outlineVariant)
+            Divider(modifier = Modifier.padding(top = 4.dp, bottom = 6.dp), color = palette.outlineVariant)
 
             ExportSectionLabel("导出范围")
             val customBlockReason = exportCustomContentBlockReason(
@@ -724,16 +781,15 @@ private fun ExportImageOptionsBody(
                 onCustomClick = onCustomClick,
             )
             if (customBlockReason != null && customBlockReason != sheetState.selectionNotice) {
-                CouiText(
+                BasicText(
                     text = customBlockReason,
-                    kind = CouiTextKind.ItemSummary,
-                    color = palette.onSurfaceVariant,
-                    maxLines = 3,
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                    style = compactExportTextStyle(palette.onSurfaceVariant, 11, 15),
+                    maxLines = 2,
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
                 )
             }
 
-            Divider(modifier = Modifier.padding(top = 14.dp, bottom = 14.dp), color = palette.outlineVariant)
+            Divider(modifier = Modifier.padding(top = 4.dp, bottom = 6.dp), color = palette.outlineVariant)
 
             ExportSectionLabel("图片质量")
             ExportQualitySelector(
@@ -742,8 +798,6 @@ private fun ExportImageOptionsBody(
                 onQualityChange = onQualityChange,
             )
 
-            Divider(modifier = Modifier.padding(top = 14.dp, bottom = 6.dp), color = palette.outlineVariant)
-
             ExportLogoSwitchRow(
                 showLogo = sheetState.config.showLogo,
                 enabled = true,
@@ -751,34 +805,36 @@ private fun ExportImageOptionsBody(
             )
 
             if (managerState is ExportState.Cancelled) {
-                CouiText(
+                BasicText(
                     text = "已取消上次导出，可调整配置后重新生成",
-                    kind = CouiTextKind.ItemSummary,
-                    color = palette.onSurfaceVariant,
+                    style = compactExportTextStyle(palette.onSurfaceVariant, 11, 15),
                     maxLines = 2,
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 2.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 4.dp),
                 )
             }
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(4.dp))
         }
 
-        // Fixed bottom summary + action bar (compact height, outside verticalScroll).
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(palette.surface)
-                .padding(horizontal = 16.dp)
-                .padding(top = 6.dp, bottom = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 14.dp)
+                .padding(top = 4.dp, bottom = 8.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             if (startBlockReason != null && startBlockReason != sheetState.selectionNotice) {
-                CouiText(
+                BasicText(
                     text = startBlockReason,
-                    kind = CouiTextKind.ItemSummary,
-                    color = if (startBlockReason == EXPORT_NO_TRANSLATION_REASON ||
-                        startBlockReason == translationReason ||
-                        startBlockReason == "正在检查译文…") palette.onSurfaceVariant else errorColor,
-                    maxLines = 3,
+                    style = compactExportTextStyle(
+                        if (startBlockReason == EXPORT_NO_TRANSLATION_REASON ||
+                            startBlockReason == translationReason ||
+                            startBlockReason == "正在检查译文…") palette.onSurfaceVariant else errorColor,
+                        11,
+                        15,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.fillMaxWidth(),
                 )
             }
@@ -968,72 +1024,97 @@ internal fun MailExportSheet(
 
     val selectionUsable = exportCustomSelectionUsable(sheetState, currentContext)
 
-    // EML export state (kept separate from image config; survives switching back to long-image panel).
-    var emlPhase by remember(mail.identity, account.generation) { mutableStateOf(EmlPhase.IDLE) }
-    var emlSaved by remember(mail.identity, account.generation) { mutableStateOf<EmlSaved?>(null) }
-    var emlError by remember(mail.identity, account.generation) { mutableStateOf<String?>(null) }
+    // EML export state: explicit-save only. Selecting EML never downloads or writes files.
+    val emlController = remember(mail.identity, account.generation) { EmlSaveController() }
+    var emlUi by remember(mail.identity, account.generation) { mutableStateOf(EmlSaveUiState()) }
+    var emlSavedItem by remember(mail.identity, account.generation) { mutableStateOf<EmlSaved?>(null) }
     val emlHolder = remember(mail.identity, account.generation) { EmlJobHolder() }
-    val emlGate = remember(mail.identity, account.generation) { ExportRequestGate() }
     val emlStores by rememberUpdatedState(accounts)
 
-    fun cancelEmlRequest(resetToIdle: Boolean) {
-        emlGate.invalidate()
-        val activeJob = emlHolder.job?.isActive == true
+    fun syncEmlState() {
+        emlUi = emlController.state
+    }
+
+    fun cancelEmlJobOnly() {
         emlHolder.job?.cancel()
         emlHolder.job = null
-        val nextPhase = exportEmlPhaseAfterCancel(emlPhase, resetToIdle, activeJob)
-        emlPhase = nextPhase
-        if (nextPhase == EmlPhase.CANCELLED) {
-            emlError = "已取消下载"
-        } else if (resetToIdle) {
-            emlError = null
-            emlSaved = null
-        }
     }
 
-    DisposableEffect(mail.identity, emlGate) {
+    fun cancelEmlRequest(userRequested: Boolean) {
+        cancelEmlJobOnly()
+        emlController.cancel(userRequested = userRequested)
+        if (!userRequested) emlSavedItem = null
+        syncEmlState()
+    }
+
+    fun leaveEmlState() {
+        cancelEmlJobOnly()
+        emlController.leaveEml()
+        emlSavedItem = null
+        syncEmlState()
+    }
+
+    DisposableEffect(mail.identity, account.generation, emlController) {
         onDispose {
-            emlGate.invalidate()
-            emlHolder.job?.cancel()
-            emlHolder.job = null
+            cancelEmlJobOnly()
+            emlController.leaveEml()
         }
     }
 
-    fun startEmlExport() {
+    // Only selects the EML method and shows local metadata info. NEVER fetches or saves EML here.
+    fun selectEmlMethod() {
+        if (draft != null) return
+        if (sheetState.method != ExportMethod.EML) {
+            leaveEmlState()
+            sheetState = sheetState.copy(method = ExportMethod.EML)
+        }
+    }
+
+    // The ONLY entry point that fetches and writes original EML to Download/拾信. Requires explicit button click.
+    fun startExplicitEmlSave() {
+        if (!visible.value || draft != null || sheetState.method != ExportMethod.EML) return
         if (emlHolder.job?.isActive == true) return
-        val token = emlGate.next()
-        emlSaved = null
-        emlError = null
-        emlPhase = EmlPhase.WORKING
-        sheetState = sheetState.copy(method = ExportMethod.EML)
+        val token = emlController.beginExplicitSave(explicitSaveClicked = true) ?: return
+        emlSavedItem = null
+        syncEmlState()
         val targetMail = mail
         val targetAccount = account
+        val targetIdentity = mail.identity
+        val targetGeneration = account.generation
         emlHolder.job = scope.launch {
+            val myJob = kotlinx.coroutines.currentCoroutineContext().job
             try {
                 val savedResult = exportOriginalEml(appContext, emlStores, targetAccount, targetMail)
-                if (!emlGate.isCurrent(token) || !visible.value || !isActive) return@launch
-                emlSaved = savedResult
-                emlPhase = EmlPhase.DONE
+                val stillHere = isActive && emlController.state.token == token
+                if (!emlController.onSuccess(token, savedResult.name, savedResult.bytes)) return@launch
+                val canDeliver = stillHere && visible.value &&
+                    sheetState.method == ExportMethod.EML && draft == null &&
+                    latestMail.identity == targetIdentity && latestAccount.generation == targetGeneration
+                if (canDeliver) {
+                    // Save completed: NEVER auto-share. Sharing only happens from explicit manual Share click.
+                    emlSavedItem = savedResult
+                    syncEmlState()
+                }
             } catch (ce: CancellationException) {
-                if (emlGate.isCurrent(token) && visible.value) {
-                    emlPhase = EmlPhase.CANCELLED
-                    emlError = "已取消下载"
+                if (emlController.onFailure(token, "已取消保存，可点击重试保存", cancelled = true)) {
+                    emlSavedItem = null
+                    syncEmlState()
                 }
                 throw ce
             } catch (e: Exception) {
-                if (emlGate.isCurrent(token) && visible.value) {
-                    emlPhase = EmlPhase.FAILED
-                    emlError = emlFailureMessage(e)
+                if (emlController.onFailure(token, emlFailureMessage(e), cancelled = false)) {
+                    emlSavedItem = null
+                    syncEmlState()
                 }
             } finally {
-                if (emlGate.isCurrent(token)) emlHolder.job = null
+                if (emlHolder.job === myJob) emlHolder.job = null
             }
         }
     }
 
     fun backToImageKeepingConfig() {
-        // Switching back preserves sheet config; any in-flight EML is cancelled cleanly with rollback.
-        cancelEmlRequest(resetToIdle = true)
+        // Switching back preserves long-image config/selection and cancels any in-flight EML cleanly.
+        leaveEmlState()
         sheetState = sheetState.copy(method = ExportMethod.IMAGE)
     }
 
@@ -1079,23 +1160,23 @@ internal fun MailExportSheet(
     // manager.reset() and option-state reset until exit animation ends, auto-cancelled on re-open.
     LaunchedEffect(visible.value, manager, mail.identity) {
         if (visible.value) {
-            // Sheet was reopened before exit finished: cancel nothing else, delayed reset never runs.
             return@LaunchedEffect
         }
-        cancelEmlRequest(resetToIdle = false)
+        cancelEmlRequest(userRequested = false)
         if (manager.state is ExportState.Working) manager.cancel()
         draft = null
         delay(380L)
         if (!visible.value) {
             manager.reset()
             sheetState = ExportSheetUiState()
-            emlPhase = EmlPhase.IDLE
-            emlError = null
-            emlSaved = null
+            emlSavedItem = null
+            emlController.reset()
+            emlUi = EmlSaveUiState()
         }
     }
 
     val dismissSheet: () -> Unit = {
+        cancelEmlRequest(userRequested = false)
         onDismiss()
         visible.value = false
     }
@@ -1107,8 +1188,22 @@ internal fun MailExportSheet(
         val doneState = managerState as? ExportState.Done
         val previewMode = doneState != null && sheetState.method != ExportMethod.EML
         val dark = CouiTheme.isDark
-        val screenHeight = LocalConfiguration.current.screenHeightDp
-        val targetHeight = (screenHeight * 0.92f).coerceIn(340f, 1200f).dp
+        val configuration = LocalConfiguration.current
+        val screenHeight = configuration.screenHeightDp
+        val isLandscape = configuration.screenWidthDp > configuration.screenHeightDp
+        val hasBlockNotice = !previewMode && sheetState.method == ExportMethod.IMAGE &&
+            startBlockReason != null && startBlockReason != sheetState.selectionNotice
+        val budget = exportCompactBudget(
+            screenHeightDp = screenHeight.toFloat(),
+            fontScale = configuration.fontScale,
+            hasBlockNotice = hasBlockNotice,
+        )
+        val targetHeight = when {
+            isLandscape || screenHeight < 680 -> (screenHeight.coerceAtLeast(1) * 0.92f).coerceAtMost(1200f).dp
+            previewMode || (sheetState.method == ExportMethod.IMAGE && managerState !is ExportState.Idle && managerState !is ExportState.Cancelled) ->
+                maxOf(screenHeight * 0.88f, budget.sheetHeightDp).coerceAtMost(screenHeight * 0.92f).dp
+            else -> budget.sheetHeightDp.dp
+        }
         val palette = CouiTheme.colorScheme
         val sheetColors = CouiDialogDefaults.themeColors(dark).let { base ->
             base.copy(surface = palette.surface)
@@ -1128,182 +1223,205 @@ internal fun MailExportSheet(
             scrollableContent = false,
             leadingButton = null,
             trailingButton = null,
-            titleContent = {
-                if (previewMode) ExportDoneHeaderBar(onClose = dismissSheet)
-                else ExportMethodHeaderBar(onClose = dismissSheet)
-            },
+            titleContent = null,
         ) {
-            // BottomSheet content lambda is a ColumnScope (verified against COUI 17.0.1 bytecode):
-            // toolbar lives in a non-weighted sibling container, so weight(1f) stays inside content.
-            Box(modifier = Modifier.fillMaxWidth().weight(1f, fill = true)) {
-                when {
-                    previewMode && doneState != null -> {
-                        ExportDoneContent(
-                            done = doneState,
-                            manager = manager,
-                            onClose = dismissSheet,
-                            onRegenerate = {
-                                // Always build from the latest config + current snapshot, never manager's old lastRequest.
-                                val cfg = sheetState.config
-                                val currentContentWarning = if (cfg.content == ExportContent.ORIGINAL) null else contentWarning
-                                val fresh = exportFreshImageStartRequest(
-                                    config = cfg,
-                                    state = sheetState,
-                                    currentContext = currentContext,
-                                    mailBodyLoaded = mail.body != null,
-                                    checkingTranslation = checkingNow && cfg.content != ExportContent.ORIGINAL,
-                                    contentWarning = currentContentWarning,
-                                ) { buildImageRequest(it) }
-                                if (fresh == null) {
-                                    val block = exportImageStartBlockReason(
-                                        state = sheetState.copy(config = cfg),
+            // Custom compact header in content: avoids COUI SheetToolbar 50dp + 11dp top + 24dp vpad.
+            Column(modifier = Modifier.fillMaxWidth().weight(1f, fill = true)) {
+                ExportCompactHeader(
+                    title = when {
+                        previewMode -> "长图预览"
+                        sheetState.method == ExportMethod.EML -> "原始邮件"
+                        managerState is ExportState.Working -> "生成长图"
+                        else -> "导出邮件"
+                    },
+                    subtitle = when {
+                        previewMode -> null
+                        sheetState.method == ExportMethod.EML -> "先查看邮件信息，确认后再保存"
+                        managerState is ExportState.Working -> null
+                        else -> "选择导出方式"
+                    },
+                    onClose = dismissSheet,
+                )
+                if (!previewMode && managerState !is ExportState.Working) {
+                    ExportMethodCards(
+                        method = sheetState.method,
+                        enabled = true,
+                        onMethodChange = { target ->
+                            when (target) {
+                                ExportMethod.EML -> selectEmlMethod()
+                                ExportMethod.IMAGE -> {
+                                    if (sheetState.method != ExportMethod.IMAGE) backToImageKeepingConfig()
+                                }
+                            }
+                        },
+                    )
+                    Spacer(Modifier.height(4.dp))
+                }
+                Box(modifier = Modifier.fillMaxWidth().weight(1f, fill = true)) {
+                    when {
+                        previewMode && doneState != null -> {
+                            ExportDoneContent(
+                                done = doneState,
+                                manager = manager,
+                                onClose = dismissSheet,
+                                onRegenerate = {
+                                    val cfg = sheetState.config
+                                    val currentContentWarning = if (cfg.content == ExportContent.ORIGINAL) null else contentWarning
+                                    val fresh = exportFreshImageStartRequest(
+                                        config = cfg,
+                                        state = sheetState,
                                         currentContext = currentContext,
                                         mailBodyLoaded = mail.body != null,
                                         checkingTranslation = checkingNow && cfg.content != ExportContent.ORIGINAL,
                                         contentWarning = currentContentWarning,
-                                    ) ?: EXPORT_SELECTION_MISSING_NOTICE
-                                    manager.reset()
-                                    if (cfg.scope == ExportScope.CUSTOM) {
-                                        sheetState = sheetState.copy(
-                                            config = sheetState.config.copy(selection = null),
-                                            selectionInvalid = true,
-                                            selectionNotice = block,
-                                            selectionContext = null,
-                                        )
+                                    ) { buildImageRequest(it) }
+                                    if (fresh == null) {
+                                        val block = exportImageStartBlockReason(
+                                            state = sheetState.copy(config = cfg),
+                                            currentContext = currentContext,
+                                            mailBodyLoaded = mail.body != null,
+                                            checkingTranslation = checkingNow && cfg.content != ExportContent.ORIGINAL,
+                                            contentWarning = currentContentWarning,
+                                        ) ?: EXPORT_SELECTION_MISSING_NOTICE
+                                        manager.reset()
+                                        if (cfg.scope == ExportScope.CUSTOM) {
+                                            sheetState = sheetState.copy(
+                                                config = sheetState.config.copy(selection = null),
+                                                selectionInvalid = true,
+                                                selectionNotice = block,
+                                                selectionContext = null,
+                                            )
+                                        }
+                                        Toast.makeText(ctx, block, Toast.LENGTH_LONG).show()
+                                    } else {
+                                        manager.start(fresh)
                                     }
-                                    Toast.makeText(ctx, block, Toast.LENGTH_LONG).show()
-                                } else {
-                                    manager.start(fresh)
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+
+                        sheetState.method == ExportMethod.EML -> {
+                            val emlInfo = remember(mail.uid, mail.slot, mail.title, mail.from, mail.time) {
+                                buildEmlInfo(
+                                    subjectRaw = mail.title,
+                                    senderDisplay = exportSenderDisplay(mail.from),
+                                    timeText = stamp(mail.time),
+                                )
+                            }
+                            Column(modifier = Modifier.fillMaxSize()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f, fill = true)
+                                        .verticalScroll(rememberScrollState())
+                                        .padding(top = 2.dp),
+                                ) {
+                                    ExportEmlInfoCard(info = emlInfo, phase = emlUi.phase)
                                 }
-                            },
-                            modifier = Modifier.fillMaxSize(),
-                        )
-                    }
+                                ExportEmlActionFooter(
+                                    state = emlUi,
+                                    savedItem = emlSavedItem,
+                                    onSaveClick = { startExplicitEmlSave() },
+                                    onCancel = { cancelEmlRequest(userRequested = true) },
+                                    onRetry = { startExplicitEmlSave() },
+                                    onShare = { saved -> shareOriginalEml(ctx, saved) },
+                                    onClose = dismissSheet,
+                                    onBackToImage = { backToImageKeepingConfig() },
+                                )
+                            }
+                        }
 
-                    else -> Unit
-                }
-
-                if (!previewMode && sheetState.method == ExportMethod.EML) {
-                    // Render cards + EML body inside a single scroll container.
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(rememberScrollState())
-                            .padding(horizontal = 16.dp)
-                            .padding(top = 6.dp, bottom = 8.dp),
-                    ) {
-                        ExportMethodCards(
-                            method = ExportMethod.EML,
-                            enabled = emlPhase != EmlPhase.WORKING,
-                            onMethodChange = { target ->
-                                if (target == ExportMethod.IMAGE) backToImageKeepingConfig()
-                            },
-                        )
-                        Spacer(Modifier.height(12.dp))
-                        ExportEmlContent(
-                            phase = emlPhase,
-                            saved = emlSaved,
-                            failure = emlError,
-                            onCancel = {
-                                cancelEmlRequest(resetToIdle = false)
-                                emlPhase = EmlPhase.CANCELLED
-                                emlError = "已取消下载"
-                            },
-                            onRetry = { startEmlExport() },
-                            onShare = { saved -> shareOriginalEml(ctx, saved) },
-                            onClose = dismissSheet,
-                            onBackToImage = { backToImageKeepingConfig() },
-                        )
-                    }
-                } else if (!previewMode) {
-                    ExportImageOptionsBody(
-                        sheetState = sheetState,
-                        selectionUsable = selectionUsable,
-                        managerState = managerState,
-                        mailBodyLoaded = mail.body != null,
-                        checkingTranslation = checkingNow,
-                        translationAvailable = translationAvailable,
-                        translationReason = translationReason,
-                        startBlockReason = startBlockReason,
-                        onMethodEml = { startEmlExport() },
-                        onContentChange = { nextContent ->
-                            sheetState = exportSheetChangeContent(sheetState, nextContent)
-                        },
-                        onFixedScope = { scopeValue ->
-                            sheetState = exportSheetChooseFixedScope(sheetState, scopeValue)
-                        },
-                        onCustomClick = {
-                            val customBlock = exportCustomContentBlockReason(
+                        else -> {
+                            ExportImageOptionsBody(
+                                sheetState = sheetState,
+                                selectionUsable = selectionUsable,
+                                managerState = managerState,
                                 mailBodyLoaded = mail.body != null,
-                                content = sheetState.config.content,
                                 checkingTranslation = checkingNow,
                                 translationAvailable = translationAvailable,
                                 translationReason = translationReason,
-                            )
-                            if (customBlock == null) {
-                                val cfgForDraft = sheetState.config.copy(scope = ExportScope.FULL, selection = null)
-                                draft = RangeDraftRequest(
-                                    request = buildImageRequest(cfgForDraft),
-                                    context = currentContext,
-                                    initial = if (exportCustomSelectionUsable(sheetState, currentContext)) sheetState.config.selection else null,
-                                )
-                            } else {
-                                Toast.makeText(ctx, customBlock, Toast.LENGTH_LONG).show()
-                            }
-                        },
-                        onQualityChange = { q -> sheetState = exportSheetChangeQuality(sheetState, q) },
-                        onShowLogoChange = { logo -> sheetState = exportSheetChangeShowLogo(sheetState, logo) },
-                        onStartImage = {
-                            val cfg = sheetState.config
-                            val fresh = exportFreshImageStartRequest(
-                                config = cfg,
-                                state = sheetState,
-                                currentContext = currentContext,
-                                mailBodyLoaded = mail.body != null,
-                                checkingTranslation = checkingNow && cfg.content != ExportContent.ORIGINAL,
-                                contentWarning = if (cfg.content == ExportContent.ORIGINAL) null else contentWarning,
-                            ) { buildImageRequest(it) }
-                            if (fresh != null) {
-                                manager.start(fresh)
-                            } else {
-                                Toast.makeText(ctx, startBlockReason ?: EXPORT_SELECTION_MISSING_NOTICE, Toast.LENGTH_LONG).show()
-                            }
-                        },
-                        onCancelImage = { manager.cancel() },
-                        onRetryImage = {
-                            val cfg = sheetState.config
-                            val fresh = exportFreshImageStartRequest(
-                                config = cfg,
-                                state = sheetState,
-                                currentContext = currentContext,
-                                mailBodyLoaded = mail.body != null,
-                                checkingTranslation = checkingNow && cfg.content != ExportContent.ORIGINAL,
-                                contentWarning = if (cfg.content == ExportContent.ORIGINAL) null else contentWarning,
-                            ) { buildImageRequest(it) }
-                            if (fresh == null) {
-                                val block = exportImageStartBlockReason(
-                                    state = sheetState.copy(config = cfg),
-                                    currentContext = currentContext,
-                                    mailBodyLoaded = mail.body != null,
-                                    checkingTranslation = checkingNow && cfg.content != ExportContent.ORIGINAL,
-                                    contentWarning = if (cfg.content == ExportContent.ORIGINAL) null else contentWarning,
-                                ) ?: EXPORT_SELECTION_MISSING_NOTICE
-                                manager.reset()
-                                if (cfg.scope == ExportScope.CUSTOM) {
-                                    sheetState = sheetState.copy(
-                                        config = sheetState.config.copy(selection = null),
-                                        selectionInvalid = true,
-                                        selectionNotice = block,
-                                        selectionContext = null,
+                                startBlockReason = startBlockReason,
+                                onContentChange = { nextContent ->
+                                    sheetState = exportSheetChangeContent(sheetState, nextContent)
+                                },
+                                onFixedScope = { scopeValue ->
+                                    sheetState = exportSheetChooseFixedScope(sheetState, scopeValue)
+                                },
+                                onCustomClick = {
+                                    val customBlock = exportCustomContentBlockReason(
+                                        mailBodyLoaded = mail.body != null,
+                                        content = sheetState.config.content,
+                                        checkingTranslation = checkingNow,
+                                        translationAvailable = translationAvailable,
+                                        translationReason = translationReason,
                                     )
-                                }
-                                Toast.makeText(ctx, block, Toast.LENGTH_LONG).show()
-                            } else {
-                                manager.start(fresh)
-                            }
-                        },
-                        onBackToEdit = { manager.reset() },
-                    )
+                                    if (customBlock == null) {
+                                        val cfgForDraft = sheetState.config.copy(scope = ExportScope.FULL, selection = null)
+                                        draft = RangeDraftRequest(
+                                            request = buildImageRequest(cfgForDraft),
+                                            context = currentContext,
+                                            initial = if (exportCustomSelectionUsable(sheetState, currentContext)) sheetState.config.selection else null,
+                                        )
+                                    } else {
+                                        Toast.makeText(ctx, customBlock, Toast.LENGTH_LONG).show()
+                                    }
+                                },
+                                onQualityChange = { q -> sheetState = exportSheetChangeQuality(sheetState, q) },
+                                onShowLogoChange = { logo -> sheetState = exportSheetChangeShowLogo(sheetState, logo) },
+                                onStartImage = {
+                                    val cfg = sheetState.config
+                                    val fresh = exportFreshImageStartRequest(
+                                        config = cfg,
+                                        state = sheetState,
+                                        currentContext = currentContext,
+                                        mailBodyLoaded = mail.body != null,
+                                        checkingTranslation = checkingNow && cfg.content != ExportContent.ORIGINAL,
+                                        contentWarning = if (cfg.content == ExportContent.ORIGINAL) null else contentWarning,
+                                    ) { buildImageRequest(it) }
+                                    if (fresh != null) {
+                                        manager.start(fresh)
+                                    } else {
+                                        Toast.makeText(ctx, startBlockReason ?: EXPORT_SELECTION_MISSING_NOTICE, Toast.LENGTH_LONG).show()
+                                    }
+                                },
+                                onCancelImage = { manager.cancel() },
+                                onRetryImage = {
+                                    val cfg = sheetState.config
+                                    val fresh = exportFreshImageStartRequest(
+                                        config = cfg,
+                                        state = sheetState,
+                                        currentContext = currentContext,
+                                        mailBodyLoaded = mail.body != null,
+                                        checkingTranslation = checkingNow && cfg.content != ExportContent.ORIGINAL,
+                                        contentWarning = if (cfg.content == ExportContent.ORIGINAL) null else contentWarning,
+                                    ) { buildImageRequest(it) }
+                                    if (fresh == null) {
+                                        val block = exportImageStartBlockReason(
+                                            state = sheetState.copy(config = cfg),
+                                            currentContext = currentContext,
+                                            mailBodyLoaded = mail.body != null,
+                                            checkingTranslation = checkingNow && cfg.content != ExportContent.ORIGINAL,
+                                            contentWarning = if (cfg.content == ExportContent.ORIGINAL) null else contentWarning,
+                                        ) ?: EXPORT_SELECTION_MISSING_NOTICE
+                                        manager.reset()
+                                        if (cfg.scope == ExportScope.CUSTOM) {
+                                            sheetState = sheetState.copy(
+                                                config = sheetState.config.copy(selection = null),
+                                                selectionInvalid = true,
+                                                selectionNotice = block,
+                                                selectionContext = null,
+                                            )
+                                        }
+                                        Toast.makeText(ctx, block, Toast.LENGTH_LONG).show()
+                                    } else {
+                                        manager.start(fresh)
+                                    }
+                                },
+                                onBackToEdit = { manager.reset() },
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -1335,59 +1453,5 @@ internal fun MailExportSheet(
                 },
             )
         }
-    }
-}
-
-@Composable
-private fun ExportMethodHeaderBar(onClose: () -> Unit) {
-    val palette = CouiTheme.colorScheme
-    // COUI SheetToolbar already applies toolbarHorizontalPadding=16dp and vertical=12dp around titleContent.
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            BasicText(
-                text = "导出邮件",
-                style = rememberCouiTextStyle(CouiTextKind.SheetTitle).copy(
-                    fontSize = 26.sp,
-                    lineHeight = 33.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.onSurface,
-                ),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            CouiText(
-                text = "选择导出方式",
-                kind = CouiTextKind.ItemSummary,
-                color = palette.onSurfaceVariant,
-                maxLines = 2,
-            )
-        }
-        Spacer(Modifier.width(8.dp))
-        ExportCloseButton(onClick = onClose)
-    }
-}
-
-@Composable
-private fun ExportDoneHeaderBar(onClose: () -> Unit) {
-    val palette = CouiTheme.colorScheme
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        BasicText(
-            text = "长图预览",
-            style = rememberCouiTextStyle(CouiTextKind.SheetTitle).copy(
-                fontSize = 22.sp,
-                fontWeight = FontWeight.Bold,
-                color = palette.onSurface,
-            ),
-            modifier = Modifier.weight(1f),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        ExportCloseButton(onClick = onClose)
     }
 }

@@ -16,6 +16,7 @@ internal class AiReaderState {
     var signature by mutableStateOf("")
     var running by mutableStateOf(false)
     var complete by mutableStateOf(false)
+    var freshSuccess by mutableStateOf(false)
     var localError by mutableStateOf("")
     var requested by mutableStateOf(true)
     var attempt by mutableIntStateOf(0)
@@ -63,6 +64,7 @@ private fun aiTranslationErrorText(e: Throwable): String = when (e) {
         state.complete = false
         state.skipped = false
         state.running = false
+        state.freshSuccess = false
         state.localError = ""
     }
     SideEffect {
@@ -87,6 +89,7 @@ private fun aiTranslationErrorText(e: Throwable): String = when (e) {
             state.signature = ""
             state.running = false
             state.complete = false
+            state.freshSuccess = false
             state.localError = ""
             state.requested = true
             state.attempt = 0
@@ -103,6 +106,8 @@ private fun aiTranslationErrorText(e: Throwable): String = when (e) {
         state.localError = ""
         state.skipped = false
         state.complete = false
+        state.freshSuccess = false
+        var sawStreamingProgress = false
         var toastMessage: String? = null
         try {
             val source = mail.body.orEmpty()
@@ -138,6 +143,7 @@ private fun aiTranslationErrorText(e: Throwable): String = when (e) {
                 translate(vault, acc.owner, engine, language, source, html, false, stylePrompt) { progress ->
                     if (!generation.isCurrent(gen)) throw CancellationException("stale translation")
                     mainContext.ensureActive()
+                    if (!progress.done) sawStreamingProgress = true
                     withContext(Dispatchers.Main.immediate) {
                         if (!generation.isCurrent(gen)) throw CancellationException("stale translation")
                         state.plan = progress.plan
@@ -153,6 +159,7 @@ private fun aiTranslationErrorText(e: Throwable): String = when (e) {
             }
             if (generation.isCurrent(gen)) {
                 state.complete = true
+                state.freshSuccess = sawStreamingProgress
             }
         } catch (e: CancellationException) {
             throw e

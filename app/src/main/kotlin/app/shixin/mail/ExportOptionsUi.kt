@@ -101,7 +101,8 @@ internal fun ExportCloseButton(onClick: () -> Unit, enabled: Boolean = true) {
     val source = remember { MutableInteractionSource() }
     Box(
         modifier = Modifier
-            .size(48.dp)
+            .size(38.dp)
+            .clip(CircleShape)
             .clickable(enabled = enabled, interactionSource = source, indication = null, role = Role.Button, onClick = onClick)
             .semantics { contentDescription = "关闭导出面板" },
         contentAlignment = Alignment.Center,
@@ -109,7 +110,7 @@ internal fun ExportCloseButton(onClick: () -> Unit, enabled: Boolean = true) {
         Icon(
             imageVector = exportCloseIcon,
             contentDescription = null,
-            modifier = Modifier.size(25.dp),
+            modifier = Modifier.size(20.dp),
             tint = if (enabled) palette.onSurfaceVariant else palette.onSurfaceVariant.copy(alpha = .38f),
         )
     }
@@ -121,146 +122,7 @@ internal fun ExportMethodCards(
     enabled: Boolean,
     onMethodChange: (ExportMethod) -> Unit,
 ) {
-    val dark = CouiTheme.isDark
-    val palette = CouiTheme.colorScheme
-    val selectedBg = if (dark) palette.accent.copy(alpha = .16f) else palette.accent.copy(alpha = .09f)
-    val unselectedBorder = palette.outlineVariant.copy(alpha = if (dark) 1f else .85f)
-    val iconBoxBg = if (dark) palette.onSurface.copy(alpha = .06f) else Color(0xFFF3F4F6)
-    val blueIconBg = if (dark) palette.accent.copy(alpha = .22f) else Color(0xFFE2EEFF)
-
-    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // Long-image method card (default selected)
-        val imageSelected = method == ExportMethod.IMAGE
-        val imageSource = remember { MutableInteractionSource() }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(if (imageSelected) selectedBg else palette.card)
-                .border(
-                    width = if (imageSelected) 1.6.dp else 1.dp,
-                    color = if (imageSelected) palette.accent else unselectedBorder,
-                    shape = RoundedCornerShape(18.dp),
-                )
-                .selectable(
-                    selected = imageSelected,
-                    enabled = enabled,
-                    role = Role.RadioButton,
-                    interactionSource = imageSource,
-                    indication = null,
-                    onClick = { if (enabled) onMethodChange(ExportMethod.IMAGE) },
-                )
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier.size(54.dp).clip(RoundedCornerShape(14.dp))
-                    .background(if (imageSelected) blueIconBg else iconBoxBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = exportImageModeIcon,
-                    contentDescription = null,
-                    modifier = Modifier.size(31.dp),
-                    tint = if (imageSelected) palette.accent else palette.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.width(14.dp))
-            Box(Modifier.width(1.dp).height(38.dp).background(palette.outlineVariant))
-            Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                CouiText(
-                    text = "长图导出",
-                    kind = CouiTextKind.ItemTitle,
-                    color = if (enabled) palette.onSurface else palette.onSurface.copy(alpha = .38f),
-                )
-                CouiText(
-                    text = "生成高清 PNG，方便保存和分享",
-                    kind = CouiTextKind.ItemSummary,
-                    color = palette.onSurfaceVariant,
-                    maxLines = 3,
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            ExportCardCheck(selected = imageSelected, enabled = enabled)
-        }
-
-        // Original EML card: tap directly triggers export (no secondary confirmation)
-        val emlSource = remember { MutableInteractionSource() }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .background(if (method == ExportMethod.EML) selectedBg else palette.card)
-                .border(
-                    width = if (method == ExportMethod.EML) 1.6.dp else 1.dp,
-                    color = if (method == ExportMethod.EML) palette.accent else unselectedBorder,
-                    shape = RoundedCornerShape(18.dp),
-                )
-                .couiButtonFeedback(dark, emlSource, enabled)
-                .clickable(
-                    enabled = enabled,
-                    interactionSource = emlSource,
-                    indication = null,
-                    role = Role.Button,
-                    onClick = { if (enabled) onMethodChange(ExportMethod.EML) },
-                )
-                .semantics {
-                    stateDescription = if (enabled) "点击直接导出原始邮件" else "请稍候"
-                }
-                .padding(horizontal = 16.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier.size(54.dp).clip(RoundedCornerShape(14.dp))
-                    .background(if (method == ExportMethod.EML) blueIconBg else iconBoxBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = exportEmlModeIcon,
-                    contentDescription = null,
-                    modifier = Modifier.size(29.dp),
-                    tint = if (method == ExportMethod.EML) palette.accent else palette.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.width(14.dp))
-            Box(Modifier.width(1.dp).height(38.dp).background(palette.outlineVariant))
-            Spacer(Modifier.width(16.dp))
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                CouiText(
-                    text = "原始邮件",
-                    kind = CouiTextKind.ItemTitle,
-                    color = if (enabled) palette.onSurface else palette.onSurface.copy(alpha = .38f),
-                )
-                CouiText(
-                    text = "下载完整 EML 文件，保留原始邮件数据（最大 16 MB）",
-                    kind = CouiTextKind.ItemSummary,
-                    color = palette.onSurfaceVariant,
-                    maxLines = 3,
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Box(
-                modifier = Modifier.size(26.dp)
-                    .border(
-                        width = if (method == ExportMethod.EML) 1.5.dp else 1.5.dp,
-                        color = if (method == ExportMethod.EML) palette.accent else palette.onSurfaceVariant.copy(alpha = .35f),
-                        shape = CircleShape,
-                    )
-                    .background(if (method == ExportMethod.EML) palette.accent else Color.Transparent),
-                contentAlignment = Alignment.Center,
-            ) {
-                if (method == ExportMethod.EML) {
-                    Icon(
-                        imageVector = exportCheckIcon,
-                        contentDescription = null,
-                        modifier = Modifier.size(17.dp),
-                        tint = palette.onAccent,
-                    )
-                }
-            }
-        }
-    }
+    ExportCompactMethodCards(method = method, enabled = enabled, onMethodChange = onMethodChange)
 }
 
 @Composable
@@ -290,19 +152,8 @@ private fun ExportCardCheck(selected: Boolean, enabled: Boolean) {
 }
 
 @Composable
-internal fun ExportSectionLabel(text: String) {
-    BasicText(
-        text = text,
-        style = TextStyle(
-            color = CouiTheme.colorScheme.onSurface,
-            fontSize = 16.sp,
-            lineHeight = 22.sp,
-            fontWeight = FontWeight.Bold,
-        ),
-        modifier = Modifier.padding(bottom = 10.dp),
-        maxLines = 3,
-        overflow = TextOverflow.Ellipsis,
-    )
+internal fun ExportSectionLabel(text: String, modifier: Modifier = Modifier) {
+    ExportCompactSectionLabel(text = text, modifier = modifier)
 }
 
 /**
@@ -318,84 +169,13 @@ internal fun ExportContentSelector(
     enabled: Boolean,
     onSelect: (ExportContent) -> Unit,
 ) {
-    val fontScale = androidx.compose.ui.platform.LocalConfiguration.current.fontScale
-    val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp
-    val dark = CouiTheme.isDark
-    val palette = CouiTheme.colorScheme
-    val compactStack = fontScale > 1.25f || screenWidth < 350
-    val items = listOf(
-        Triple(ExportContent.ORIGINAL, "原文", true),
-        Triple(ExportContent.TRANSLATED, "译文", translationAvailable && !checkingTranslation),
-        Triple(ExportContent.BILINGUAL, "双语（原文 + 译文）", translationAvailable && !checkingTranslation),
+    ExportCompactContentSelector(
+        content = content,
+        translationAvailable = translationAvailable,
+        checkingTranslation = checkingTranslation,
+        enabled = enabled,
+        onSelect = onSelect,
     )
-
-    @Composable
-    fun Pill(item: Triple<ExportContent, String, Boolean>, modifier: Modifier) {
-        val (target, label, itemEnabled) = item
-        val selected = content == target
-        val clickableNow = enabled && itemEnabled
-        val bg = when {
-            selected -> if (dark) palette.accent.copy(alpha = .18f) else Color(0xFFEAF4FF)
-            !itemEnabled || !enabled -> palette.onSurface.copy(alpha = .04f)
-            else -> palette.onSurface.copy(alpha = .055f)
-        }
-        val fg = when {
-            !enabled || !itemEnabled -> palette.onSurfaceVariant.copy(alpha = .45f)
-            selected -> palette.accent
-            else -> palette.onSurface
-        }
-        val source = remember { MutableInteractionSource() }
-        Box(
-            modifier = modifier
-                .heightIn(min = 50.dp)
-                .clip(RoundedCornerShape(13.dp))
-                .background(bg)
-                .then(
-                    if (selected && itemEnabled) Modifier.border(1.5.dp, palette.accent, RoundedCornerShape(13.dp))
-                    else Modifier
-                )
-                .selectable(
-                    selected = selected,
-                    enabled = clickableNow,
-                    role = Role.RadioButton,
-                    interactionSource = source,
-                    indication = null,
-                    onClick = { if (clickableNow) onSelect(target) },
-                )
-                .padding(horizontal = 8.dp, vertical = 10.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            BasicText(
-                text = label,
-                style = TextStyle(
-                    color = fg,
-                    fontSize = if (label.length > 4) 13.5.sp else 15.sp,
-                    lineHeight = if (label.length > 4) 19.sp else 21.sp,
-                    fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
-                    textAlign = TextAlign.Center,
-                ),
-                maxLines = 3,
-                overflow = TextOverflow.Clip,
-            )
-        }
-    }
-
-    Column(Modifier.fillMaxWidth().selectableGroup()) {
-        if (compactStack) {
-            items.forEachIndexed { idx, item ->
-                Pill(item, Modifier.fillMaxWidth())
-                if (idx != items.lastIndex) Spacer(Modifier.height(8.dp))
-            }
-        } else {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.Top) {
-                items.forEachIndexed { idx, item ->
-                    val weight = if (item.first == ExportContent.BILINGUAL) 1.45f else 1f
-                    Pill(item, Modifier.weight(weight))
-                    if (idx != items.lastIndex) Spacer(Modifier.width(10.dp))
-                }
-            }
-        }
-    }
 }
 
 @Composable
@@ -408,91 +188,15 @@ internal fun ExportScopeOptions(
     onFixedScope: (ExportScope) -> Unit,
     onCustomClick: () -> Unit,
 ) {
-    Column(Modifier.fillMaxWidth().selectableGroup()) {
-        ExportScopeRow(
-            label = "完整邮件（默认）",
-            summary = "包含邮件标题、发件人和正文",
-            selected = config.scope == ExportScope.FULL,
-            enabled = enabled,
-            onClick = { onFixedScope(ExportScope.FULL) },
-        )
-        ExportScopeRow(
-            label = "仅邮件正文",
-            summary = "不包含邮件头部信息",
-            selected = config.scope == ExportScope.BODY,
-            enabled = enabled,
-            onClick = { onFixedScope(ExportScope.BODY) },
-        )
-        val customSelected = config.scope == ExportScope.CUSTOM && selectionValid
-        val customRowEnabled = enabled && customEnabled
-        val summary = when {
-            !customEnabled -> "正文加载后可选择自定义范围（不影响导出原始邮件）"
-            customSelected -> "已确认选区：${formatExportRangeSpan(config.selection!!)}（点击可重新选择）"
-            config.scope == ExportScope.CUSTOM && config.selection != null && !selectionValid ->
-                "原选区已失效，请重新选择范围"
-            selectionNotice != null -> selectionNotice
-            else -> "通过拖动选择导出内容范围"
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .heightIn(min = 66.dp)
-                .selectable(
-                    selected = customSelected,
-                    enabled = customRowEnabled,
-                    role = Role.RadioButton,
-                    onClick = { if (customRowEnabled) onCustomClick() },
-                )
-                .padding(vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RadioButton(
-                selected = customSelected,
-                enabled = customRowEnabled,
-                colors = CouiRadioButtonDefaults.colors(CouiTheme.colorScheme.controlAccent, CouiTheme.isDark),
-            )
-            Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
-                CouiText(
-                    text = "自定义截取范围",
-                    kind = CouiTextKind.ItemTitle,
-                    color = if (customRowEnabled) CouiTheme.colorScheme.onSurface else CouiTheme.colorScheme.onSurface.copy(alpha = .38f),
-                )
-                CouiText(
-                    text = summary,
-                    kind = CouiTextKind.ItemSummary,
-                    color = if (selectionNotice != null && !customSelected) ExportWarningColor
-                        else CouiTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 4,
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            Icon(
-                imageVector = exportChevronRightIcon,
-                contentDescription = "选择自定义范围",
-                modifier = Modifier.size(24.dp),
-                tint = CouiTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-        if (customSelected) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 42.dp, top = 2.dp, bottom = 4.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(CouiTheme.colorScheme.accent.copy(alpha = if (CouiTheme.isDark) .16f else .09f))
-                    .clickable(enabled = enabled, onClick = onCustomClick)
-                    .padding(horizontal = 12.dp, vertical = 9.dp),
-            ) {
-                CouiText(
-                    text = "查看或修改选区",
-                    kind = CouiTextKind.ItemSummary,
-                    color = CouiTheme.colorScheme.accent,
-                    maxLines = 2,
-                )
-            }
-        }
-    }
+    ExportCompactScopeOptions(
+        config = config,
+        selectionValid = selectionValid,
+        selectionNotice = selectionNotice,
+        enabled = enabled,
+        customEnabled = customEnabled,
+        onFixedScope = onFixedScope,
+        onCustomClick = onCustomClick,
+    )
 }
 
 // Verified against coui-17.0.1 classes.jar via local javap:
@@ -556,53 +260,7 @@ internal fun ExportQualitySelector(
     enabled: Boolean,
     onQualityChange: (ExportQuality) -> Unit,
 ) {
-    val dark = CouiTheme.isDark
-    val palette = CouiTheme.colorScheme
-    val fontScale = androidx.compose.ui.platform.LocalConfiguration.current.fontScale
-
-    @Composable
-    fun QualityPill(target: ExportQuality, label: String, modifier: Modifier) {
-        val selected = quality == target
-        val bg = if (selected) palette.accent else palette.onSurface.copy(alpha = .06f)
-        val fg = if (selected) palette.onAccent else if (enabled) palette.onSurface else palette.onSurface.copy(alpha = .38f)
-        Box(
-            modifier = modifier
-                .heightIn(min = 52.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(bg)
-                .clickable(enabled = enabled, role = Role.RadioButton) { onQualityChange(target) }
-                .padding(horizontal = 10.dp, vertical = 8.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            CouiText(
-                text = label,
-                kind = CouiTextKind.ItemTitle,
-                color = fg,
-                textAlign = TextAlign.Center,
-                maxLines = 2,
-            )
-        }
-    }
-
-    Column(Modifier.fillMaxWidth().selectableGroup()) {
-        if (fontScale > 1.5f) {
-            QualityPill(ExportQuality.STANDARD, "标准", Modifier.fillMaxWidth())
-            Spacer(Modifier.height(8.dp))
-            QualityPill(ExportQuality.HD, "高清", Modifier.fillMaxWidth())
-        } else {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(palette.onSurface.copy(alpha = .045f))
-                    .padding(4.dp),
-            ) {
-                QualityPill(ExportQuality.STANDARD, "标准", Modifier.weight(1f))
-                Spacer(Modifier.width(6.dp))
-                QualityPill(ExportQuality.HD, "高清", Modifier.weight(1f))
-            }
-        }
-    }
+    ExportCompactQualitySelector(quality = quality, enabled = enabled, onQualityChange = onQualityChange)
 }
 
 @Composable
@@ -611,60 +269,12 @@ internal fun ExportLogoSwitchRow(
     enabled: Boolean,
     onShowLogoChange: (Boolean) -> Unit,
 ) {
-    val dark = CouiTheme.isDark
-    val palette = CouiTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .heightIn(min = 52.dp)
-            .toggleable(value = showLogo, enabled = enabled, role = Role.Switch, onValueChange = onShowLogoChange)
-            .padding(vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        CouiText(
-            text = "显示拾信标志",
-            kind = CouiTextKind.ItemTitle,
-            color = if (enabled) palette.onSurface else palette.onSurface.copy(alpha = .38f),
-            modifier = Modifier.weight(1f),
-        )
-        Spacer(Modifier.width(12.dp))
-        Switch(
-            checked = showLogo,
-            onCheckedChange = null,
-            dark = dark,
-            enabled = enabled,
-            onDragCheckedChange = if (enabled) onShowLogoChange else null,
-        )
-    }
+    ExportCompactLogoSwitchRow(showLogo = showLogo, enabled = enabled, onShowLogoChange = onShowLogoChange)
 }
 
 @Composable
 internal fun ExportSummaryBanner(summary: String) {
-    val dark = CouiTheme.isDark
-    val palette = CouiTheme.colorScheme
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(if (dark) palette.accent.copy(alpha = .15f) else Color(0xFFEAF4FF))
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = exportInfoIcon,
-            contentDescription = null,
-            modifier = Modifier.size(22.dp),
-            tint = palette.accent,
-        )
-        Spacer(Modifier.width(10.dp))
-        CouiText(
-            text = summary,
-            kind = CouiTextKind.ItemSummary,
-            color = if (dark) palette.onSurface else Color(0xFF2B3A4A),
-            maxLines = 4,
-            modifier = Modifier.weight(1f),
-        )
-    }
+    ExportCompactSummaryBanner(summary = summary)
 }
 
 @Composable
@@ -673,24 +283,5 @@ internal fun ExportGenerateButton(
     enabled: Boolean,
     onClick: () -> Unit,
 ) {
-    Button(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp),
-        onClick = onClick,
-        enabled = enabled,
-        style = CouiButtonStyle.Primary,
-    ) {
-        Icon(
-            imageVector = exportDownloadActionIcon,
-            contentDescription = null,
-            modifier = Modifier.size(23.dp),
-            tint = CouiTheme.colorScheme.onAccent,
-        )
-        Spacer(Modifier.width(10.dp))
-        BasicText(
-            text = text,
-            style = rememberCouiTextStyle(CouiTextKind.Button).copy(fontWeight = FontWeight.Bold),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
+    ExportCompactPrimaryButton(text = text, enabled = enabled, onClick = onClick)
 }

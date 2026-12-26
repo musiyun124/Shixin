@@ -331,3 +331,151 @@ internal fun formatExportFileSize(bytes: Long): String {
     val mb = kb / 1024.0
     return String.format(Locale.US, "%.2f MB", mb)
 }
+
+internal const val EML_MAX_SIZE_INFO_NOTICE = "单封原始邮件上限 16 MiB（16 MB），超大附件邮件请前往网页邮箱下载"
+internal const val EML_MANUAL_SAVE_INFO_NOTICE = "当前仅显示已加载的邮件信息；点击「保存」后才会下载并写入 Download/拾信"
+
+/**
+ * Pure explicit-save gate for original EML export. Selecting EML never produces a save token;
+ * only an explicit Save click with [beginExplicitSave] returning non-null may fetch and write.
+ * Tokens make late callbacks after cancel / close / mail switch harmless.
+ */
+internal data class EmlSaveUiState(
+    val phase: EmlPhase = EmlPhase.IDLE,
+    val token: Long = 0L,
+    val error: String? = null,
+    val savedName: String? = null,
+    val savedBytes: Long? = null,
+) {
+    val working: Boolean get() = phase == EmlPhase.WORKING
+}
+
+internal class EmlSaveController {
+    private val gate = ExportRequestGate()
+    var state: EmlSaveUiState = EmlSaveUiState()
+        private set
+
+    /** Selecting EML shows info only and resets any previous EML run. Returns no download token. */
+    fun selectEmlInfo(): EmlSaveUiState {
+        gate.invalidate()
+        state = EmlSaveUiState()
+        return state
+    }
+
+    /** Leaving EML or closing the sheet cancels and clears everything so nothing leaks to another view. */
+    fun leaveEml(): EmlSaveUiState {
+        gate.invalidate()
+        state = EmlSaveUiState()
+        return state
+    }
+
+    /** Guarded by an explicit button click. Null means do NOT fetch or touch the file system. */
+    fun beginExplicitSave(explicitSaveClicked: Boolean): Long? {
+        if (!explicitSaveClicked || state.working) return null
+        val token = gate.next()
+        state = EmlSaveUiState(phase = EmlPhase.WORKING, token = token)
+        return token
+    }
+
+    /** Cancels in-flight work; user-initiated cancel lands in CANCELLED so 重试保存 is offered. */
+    fun cancel(userRequested: Boolean): Boolean {
+        val wasWorking = state.working
+        gate.invalidate()
+        state = if (userRequested && (wasWorking || state.phase != EmlPhase.IDLE)) {
+            state.copy(
+                phase = EmlPhase.CANCELLED,
+                token = 0L,
+                error = "已取消保存，可点击重试保存",
+                savedName = null,
+                savedBytes = null,
+            )
+        } else {
+            EmlSaveUiState()
+        }
+        return wasWorking
+    }
+
+    /** True only for the still-current explicit save; caller must also re-check sheet visibility/mode. */
+    fun onSuccess(token: Long, name: String, bytes: Long): Boolean {
+        if (!gate.isCurrent(token) || state.token != token || !state.working) return false
+        state = state.copy(
+            phase = EmlPhase.DONE,
+            error = null,
+            savedName = name,
+            savedBytes = bytes,
+        )
+        return true
+    }
+
+    fun onFailure(token: Long, message: String, cancelled: Boolean = false): Boolean {
+        if (!gate.isCurrent(token) || state.token != token) return false
+        state = state.copy(
+            phase = if (cancelled) EmlPhase.CANCELLED else EmlPhase.FAILED,
+            token = 0L,
+            error = message.ifBlank { "原始邮件下载失败，请稍后重试" },
+            savedName = null,
+            savedBytes = null,
+        )
+        return true
+    }
+
+    fun reset() {
+        gate.invalidate()
+        state = EmlSaveUiState()
+    }
+}
+
+/**
+ * Height budget for compact export panel & preview, in dp. COUI 17.0.1 facts accounted for:
+ * - BottomSheet drag handle is fixed 16dp (CouiSheetDefaults.handleHeight); we pass titleContent=null
+ *   so SheetToolbar's 11dp top + 24dp vertical padding and 50dp min toolbar do NOT apply.
+ * - BottomSheet's outer content Column applies windowInsetsPadding(navigationBars.bottom) INSIDE
+ *   sheetHeight, so we reserve 24dp here and never double-pad navigationBars in content.
+ * - COUI Switch outer modifier has sizeIn(minWidth=48.dp, minHeight=48.dp), so logo row budgets 48dp.
+ * - COUI Button enforces defaultMinSize(minHeight=44.dp); compact buttons budget 44dp (or custom 44dp CTA).
+ * - Text rows use explicit compact lineHeight (17/14sp) instead of fontPadding-heavy defaults.
+ */
+internal data class ExportCompactBudget(
+    val sheetHeightDp: Float,
+    val fixedTopDp: Float,
+    val imageOptionsDp: Float,
+    val footerDp: Float,
+    val estimatedTotalDp: Float,
+    val screenFraction: Float,
+)
+
+internal const val EXPORT_COMPACT_SHEET_FRACTION = 0.73f
+internal const val EXPORT_COMPACT_MAX_FRACTION = 0.94f
+
+internal fun exportCompactBudget(
+    screenHeightDp: Float,
+    fontScale: Float = 1f,
+    hasBlockNotice: Boolean = true,
+): ExportCompactBudget {
+    val safeScreen = screenHeightDp.takeIf { it.isFinite() && it > 0f } ?: 915f
+    val scaleExtra = if (fontScale > 1f) (fontScale - 1f).coerceIn(0f, 1.5f) * 180f else 0f
+    val handleDp = 16f
+    val customHeaderDp = 50f // max(25+2+14=41 text col, 38 close btn) + 1 top + 6 bottom padding
+    val methodBlockDp = 46f * 2f + 6f + 4f + 4f // two 46dp cards + 6dp gap + 4dp card pad + 4dp spacer = 106dp
+    val fixedTopDp = handleDp + customHeaderDp + methodBlockDp // 172dp
+
+    // Middle (vertically scrollable if ever needed): label(4+16+5=25) + content pills 34 + hint(4+15+3=22)
+    // + divider(4+1+6=11) + label 21 + 3 scope rows (3*36=108) + divider 11 + label 21 + quality 34 + switch row 48 + bottom 4.
+    val imageOptionsDp = 25f + 34f + 22f + 11f + 21f + 108f + 11f + 21f + 34f + 48f + 4f // 339dp
+    // Footer pinned outside scroll: vpad 12 + gaps + (optional 15dp reason) + 27dp banner + 44dp CTA.
+    val footerDp = (if (hasBlockNotice) 110f else 89f)
+    val navBarAllowanceDp = 24f
+    val estimatedTotalDp = fixedTopDp + imageOptionsDp + footerDp + navBarAllowanceDp + scaleExtra
+
+    val base = safeScreen * EXPORT_COMPACT_SHEET_FRACTION
+    val maxAllowed = minOf(safeScreen * EXPORT_COMPACT_MAX_FRACTION, (safeScreen - 28f).coerceAtLeast(320f))
+    val target = minOf(maxAllowed, maxOf(base, estimatedTotalDp)).coerceAtLeast(minOf(320f, maxAllowed))
+    return ExportCompactBudget(
+        sheetHeightDp = target,
+        fixedTopDp = fixedTopDp,
+        imageOptionsDp = imageOptionsDp,
+        footerDp = footerDp,
+        estimatedTotalDp = estimatedTotalDp,
+        screenFraction = target / safeScreen,
+    )
+}

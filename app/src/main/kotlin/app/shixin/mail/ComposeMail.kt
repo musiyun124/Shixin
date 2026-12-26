@@ -264,6 +264,12 @@ private fun SaveDraftDialog(
     )
 }
 
+internal class MailEditorCloseHandle(
+    val requestClose: () -> Unit,
+    val canInteract: () -> Boolean,
+    val canDismissSheet: () -> Boolean
+)
+
 @Composable internal fun MailEditor(
     activity: Activity,
     start: EditDraft,
@@ -271,6 +277,8 @@ private fun SaveDraftDialog(
     vault: LocalVault,
     book: ContactBook,
     accounts: List<Account>,
+    embedded: Boolean = false,
+    onEmbeddedCloseHandle: ((MailEditorCloseHandle?) -> Unit)? = null,
     exit: (String) -> Unit
 ) {
     var sender by remember { mutableStateOf(start.account) }
@@ -295,6 +303,10 @@ private fun SaveDraftDialog(
     var message by remember { mutableStateOf("") }
     var translating by remember { mutableStateOf(false) }
     var askSaveDraft by remember { mutableStateOf(false) }
+    val baseline = remember { readerDraftBaseline(start.draft) }
+    // Embedded (reader reply/forward) starts with empty Cc/Bcc folded away so the half
+    // sheet shows recipients, subject and body first. Any content keeps them visible.
+    var expandedCcBcc by remember { mutableStateOf(false) }
     var storedFiles by remember { mutableStateOf(start.draft.files) }
     var pendingFiles by remember { mutableStateOf(emptyList<MailFile>()) }
     var stored by remember { mutableStateOf(false) }
@@ -433,11 +445,37 @@ private fun SaveDraftDialog(
             finish("发件账号已变化或已移除，未保存草稿")
             return
         }
-        if (d.blank) {
+        val dirty = if (embedded) readerDraftDirty(baseline, d) else !d.blank
+        if (!dirty) {
             finish("")
             return
         }
         askSaveDraft = true
+    }
+
+    fun onEditorBack() {
+        if (askSaveDraft) {
+            askSaveDraft = false
+        } else if (!sending && !switching) {
+            if (current == null) finish("发件账号已变化或已移除，未保存草稿")
+            else if (translating) translating = false
+            else requestClose()
+        }
+    }
+    // The handle is remembered once, so it must call the latest closure (fresh current/state).
+    val onEditorBackState = rememberUpdatedState<() -> Unit>({ onEditorBack() })
+    if (embedded && onEmbeddedCloseHandle != null) {
+        val handle = remember {
+            MailEditorCloseHandle(
+                requestClose = { onEditorBackState.value() },
+                canInteract = { !sending && !switching && !translating && review == null && awaiting == null },
+                canDismissSheet = { !sending && !switching && review == null && !askSaveDraft && awaiting == null }
+            )
+        }
+        SideEffect { onEmbeddedCloseHandle(handle) }
+        DisposableEffect(Unit) {
+            onDispose { onEmbeddedCloseHandle(null) }
+        }
     }
 
     fun cancelAuth(attemptId: Int) {
@@ -697,22 +735,20 @@ private fun SaveDraftDialog(
         }
     }
 
-    BackHandler {
-        if (askSaveDraft) {
-            askSaveDraft = false
-        } else if (!sending && !switching) {
-            if (current == null) finish("发件账号已变化或已移除，未保存草稿")
-            else if (translating) translating = false
-            else requestClose()
-        }
-    }
+    BackHandler(enabled = !embedded) { onEditorBack() }
 
     val inputsEnabled = !sending && !switching && current != null
     val bodyEnabled = inputsEnabled && !translating
     val canSwitch = accounts.size > 1 && !sending && !translating && !switching &&
         review == null && awaiting == null && current != null
 
-    Column(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(vertical = 8.dp)) {
+    Column(
+        Modifier.fillMaxSize()
+            // Embedded sheet already applies the IME inset once; only the standalone
+            // editor adds safe drawing + IME padding itself.
+            .then(if (embedded) Modifier else Modifier.safeDrawingPadding().imePadding())
+            .padding(vertical = if (embedded) 0.dp else 8.dp)
+    ) {
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -742,17 +778,63 @@ private fun SaveDraftDialog(
             }
         }
         if (message.isNotBlank()) T(message, 14, m = Modifier.padding(horizontal = 16.dp), lines = 4)
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+        Column(
+            Modifier.fillMaxWidth()
+                .then(if (embedded) Modifier.weight(1f) else Modifier)
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = if (embedded) 8.dp else 16.dp)
+        ) {
             MailForm(footer = if (d.uncertain) "此前尝试过发送，请先核对邮箱，避免重复发送。" else null) {
                 RecipientEditor(
                     "收件人", d.to, inputsEnabled, book,
                     RecipientField.TO, vault
                 ) { d = d.copy(to = it) }
-                RecipientEditor("抄送", d.cc, inputsEnabled, book, RecipientField.CC, vault) {
-                    d = d.copy(cc = it)
+                val ccBccFilled = d.cc.isNotBlank() || d.bcc.isNotBlank()
+                val showCcBcc = !embedded || ccBccFilled || expandedCcBcc
+                if (!showCcBcc) {
+                    // Folded only while both fields are empty; any content keeps them on screen.
+                    val foldSource = remember { MutableInteractionSource() }
+                    Row(
+                        Modifier.fillMaxWidth()
+                            .heightIn(min = 44.dp)
+                            .semantics { contentDescription = "展开抄送和密送" }
+                            .clickable(
+                                enabled = inputsEnabled,
+                                interactionSource = foldSource,
+                                indication = null,
+                                role = Role.Button
+                            ) { if (inputsEnabled) expandedCcBcc = true }
+                            .padding(horizontal = 16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        T("添加抄送 / 密送", 14, false, colors.accentOnSurface, lines = 1)
+                    }
                 }
-                RecipientEditor("密送", d.bcc, inputsEnabled, book, RecipientField.BCC, vault) {
-                    d = d.copy(bcc = it)
+                if (showCcBcc) {
+                    RecipientEditor("抄送", d.cc, inputsEnabled, book, RecipientField.CC, vault) {
+                        d = d.copy(cc = it)
+                    }
+                    RecipientEditor("密送", d.bcc, inputsEnabled, book, RecipientField.BCC, vault) {
+                        d = d.copy(bcc = it)
+                    }
+                    if (embedded && !ccBccFilled) {
+                        val collapseSource = remember { MutableInteractionSource() }
+                        Row(
+                            Modifier.fillMaxWidth()
+                                .heightIn(min = 44.dp)
+                                .semantics { contentDescription = "收起空的抄送和密送" }
+                                .clickable(
+                                    enabled = inputsEnabled,
+                                    interactionSource = collapseSource,
+                                    indication = null,
+                                    role = Role.Button
+                                ) { if (inputsEnabled) expandedCcBcc = false }
+                                .padding(horizontal = 16.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            T("收起抄送 / 密送", 14, false, colors.onSurfaceVariant, lines = 1)
+                        }
+                    }
                 }
             }
             MailForm {

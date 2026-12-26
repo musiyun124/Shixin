@@ -1,0 +1,353 @@
+#!/usr/bin/env bash
+# Offline STATIC regression check for compact export/preview layout and explicit-save original EML flow.
+#
+# Scope (bash + python3 source assertions only -- no compiler, no JVM, no Gradle, no APK):
+#   1. Structural balance + delegation assertions for ExportUi.kt / ExportOptionsUi.kt / ExportCompactUi.kt /
+#      ExportSheetState.kt / EmlInfo.kt.
+#   2. Compact panel text, touch/minHeight budgets, sheet height budget and fallback scrolling.
+#   3. EML explicit-save flow: selecting EML never fetches/writes; exactly one exportOriginalEml call site;
+#      no automatic share anywhere (manual Share button only); local-only EmlInfo metadata.
+#   4. Presence checks that the real regression suites (EmlCheck.kt / ExportSheetCheck.kt / ExportCheck.kt)
+#      still carry the explicit-save gate, no-auto-share, compact-budget and EML-isolation assertions, and
+#      that EmlCheck exercises the REAL EmlSaveController instead of a copied gate.
+#
+# The Kotlin suites themselves are compiled and executed by the full `check-mail.sh` run before a build.
+# This script intentionally does NOT run kotlinc/java, Gradle, check-mail.sh, network, signing, or private mail.
+# Usage: bash app/src/check/ExportCompactCheck.sh [source-root]
+set -euo pipefail
+
+root=${1:-"$(cd "$(dirname "$0")/../../.." && pwd)"}
+[ -d "$root" ] || { echo "ExportCompactCheck FAILED: missing root $root" >&2; exit 1; }
+root=$(cd "$root" && pwd)
+
+python3 - "$root" <<'PY'
+import os
+import re
+import sys
+
+root = sys.argv[1]
+d = os.path.join(root, "app", "src", "main", "kotlin", "app", "shixin", "mail")
+c = os.path.join(root, "app", "src", "check")
+checks_run = 0
+
+
+def fail(msg):
+    print("ExportCompactCheck FAILED: " + msg, file=sys.stderr)
+    sys.exit(1)
+
+
+def read(path):
+    if not os.path.isfile(path):
+        fail("missing file " + path)
+    with open(path, encoding="utf-8") as f:
+        return f.read()
+
+
+def check(cond, msg="assertion failed"):
+    global checks_run
+    checks_run += 1
+    if not cond:
+        fail(msg)
+
+
+def has(src, pattern):
+    """Whitespace/format tolerant source match (other groups may reformat while fixing colors/clamps)."""
+    return re.search(pattern, src) is not None
+
+
+def strip_comments(src):
+    src = re.sub(r"/\*.*?\*/", "", src, flags=re.S)
+    src = re.sub(r"//[^\n]*", "", src)
+    return src
+
+
+_DECL = r"(?:(?:private|internal|public)\s+)?(?:suspend\s+)?(?:inline\s+)?fun\s+"
+
+
+def _try_extract_fn(src, name):
+    m = re.search(_DECL + re.escape(name) + r"\s*\(", src)
+    if not m:
+        return None
+    # Skip parameter list parentheses (default params like onDismiss: () -> Unit = { ... } contain braces).
+    pos = m.end() - 1
+    pdepth = 0
+    instr = False
+    while pos < len(src):
+        ch = src[pos]
+        if instr:
+            if ch == '\\':
+                pos += 2
+                continue
+            if ch == '"':
+                instr = False
+        else:
+            if ch == '"':
+                instr = True
+            elif ch == '(':
+                pdepth += 1
+            elif ch == ')':
+                pdepth -= 1
+                if pdepth == 0:
+                    pos += 1
+                    break
+        pos += 1
+    # Skip optional return type : Foo<Bar> until '{' or '=' (expression body).
+    while pos < len(src) and src[pos] not in '{=':
+        pos += 1
+    if pos >= len(src) or src[pos] == '=':
+        return None
+    b = pos
+    depth = 0
+    i = b
+    in_str = False
+    while i < len(src):
+        ch = src[i]
+        if in_str:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+        else:
+            if ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    return src[m.start():i + 1]
+        i += 1
+    return None
+
+
+def extract_fn(src, name):
+    body = _try_extract_fn(src, name)
+    if body is None:
+        fail("function not found or unparsable: " + name)
+    return body
+
+
+def fn_containing(src, token):
+    """Fallback for renamed functions: return the function body that contains `token`."""
+    idx = src.find(token)
+    if idx < 0:
+        return None
+    decls = list(re.finditer(_DECL + r"(\w+)\s*\(", src[:idx]))
+    for decl in reversed(decls):
+        body = _try_extract_fn(src[decl.start():], decl.group(1))
+        if body is not None and token in body:
+            return body
+    return None
+
+
+def body_of(src, name, tokens=()):
+    """Body of `name`, or (if a fix renamed it) the function enclosing one of its core tokens."""
+    body = _try_extract_fn(src, name)
+    if body is not None:
+        return body
+    for tok in tokens:
+        body = fn_containing(src, tok)
+        if body is not None:
+            return body
+    fail("function not found: " + name)
+
+
+ui = strip_comments(read(os.path.join(d, "ExportUi.kt")))
+opts = strip_comments(read(os.path.join(d, "ExportOptionsUi.kt")))
+compact = strip_comments(read(os.path.join(d, "ExportCompactUi.kt")))
+state_src = strip_comments(read(os.path.join(d, "ExportSheetState.kt")))
+eml_info_src = strip_comments(read(os.path.join(d, "EmlInfo.kt")))
+eml_export = strip_comments(read(os.path.join(d, "EmlExport.kt")))
+eml_source = strip_comments(read(os.path.join(d, "EmlSource.kt")))
+eml_data = strip_comments(read(os.path.join(d, "EmlData.kt")))
+sheet_check = read(os.path.join(c, "ExportSheetCheck.kt"))
+eml_check = read(os.path.join(c, "EmlCheck.kt"))
+export_check = read(os.path.join(c, "ExportCheck.kt"))
+
+# 1. Structural balance and delegation to compact widgets.
+for label, src in [("ExportUi", ui), ("ExportOptionsUi", opts), ("ExportCompactUi", compact),
+                   ("ExportSheetState", state_src), ("EmlInfo", eml_info_src)]:
+    check(src.count("{") == src.count("}"), label + " braces unbalanced")
+    check(src.count("(") == src.count(")"), label + " parentheses unbalanced")
+
+for name, target in [
+    ("ExportMethodCards", "ExportCompactMethodCards"),
+    ("ExportSectionLabel", "ExportCompactSectionLabel"),
+    ("ExportContentSelector", "ExportCompactContentSelector"),
+    ("ExportScopeOptions", "ExportCompactScopeOptions"),
+    ("ExportQualitySelector", "ExportCompactQualitySelector"),
+    ("ExportLogoSwitchRow", "ExportCompactLogoSwitchRow"),
+    ("ExportSummaryBanner", "ExportCompactSummaryBanner"),
+    ("ExportGenerateButton", "ExportCompactPrimaryButton"),
+]:
+    body = extract_fn(opts, name)
+    check(has(body, re.escape(target) + r"\s*\("), f"ExportOptionsUi.{name} must delegate to {target}")
+
+# 2. Compact panel content, touch/minHeight budgets and fallback scrolling.
+check(has(compact, r"includeFontPadding\s*=\s*false"), "compact text disables includeFontPadding")
+check(has(compact, r"PlatformTextStyle\(\s*includeFontPadding\s*=\s*false\s*\)"),
+      "compact text uses PlatformTextStyle(includeFontPadding = false)")
+check(has(compact, r"lineHeight\s*=\s*lineHeight\.sp"), "compact text style applies explicit lineHeight.sp")
+check(has(compact, r"LineHeightStyle\.Alignment\.Center"), "compact text style centers line height alignment")
+check("LineHeightStyle.Mode.Tight" not in compact and "Mode.Tight" not in compact,
+      "compact text style no longer depends on LineHeightStyle.Mode.Tight")
+for required_text in [
+    "长图导出", "原始邮件", "导出内容", "完整邮件（默认）", "仅邮件正文", "自定义截取范围",
+    "图片质量", "显示拾信标志", "生成长图",
+]:
+    check(required_text in compact or required_text in ui, "compact panel missing text: " + required_text)
+check(has(compact, r"heightIn\(\s*min\s*=\s*48\.dp\s*\)"), "logo switch row budgets COUI Switch real 48dp minHeight")
+check(has(compact, r"heightIn\(\s*min\s*=\s*44\.dp\s*\)") and
+      has(compact, r"contentPadding\s*=\s*PaddingValues\(\s*horizontal\s*=\s*12\.dp\s*,\s*vertical\s*=\s*4\.dp\s*\)"),
+      "compact buttons budget COUI defaultMinSize(44dp) and explicit contentPadding")
+check(has(compact, r"import androidx\.compose\.foundation\.layout\.PaddingValues"),
+      "PaddingValues import present for button contentPadding")
+# Compact header close button must call its own onClose parameter (never an undeclared onClick).
+header_body = extract_fn(compact, "ExportCompactHeader")
+check(has(header_body, r"onClose\s*:\s*\(\s*\)\s*->\s*Unit"), "compact header declares onClose parameter")
+check(has(header_body, r"onClick\s*=\s*onClose"), "compact header close button calls onClose")
+check("onClick = onClick" not in header_body, "compact header must not reference undeclared onClick")
+check(has(compact, r"onClick\s*=\s*onClick") and
+      has(extract_fn(compact, "ExportCompactPrimaryButton"), r"onClick\s*=\s*onClick"),
+      "compact primary Button keeps its own onClick parameter")
+check(has(compact, r"width\s*=\s*1\.dp"), "method cards use 1dp thin border (no thick border)")
+check(has(compact, r"fontScale\s*>\s*1\.25f") and has(compact, r"screenWidthDp\s*<\s*350"),
+      "content pills stack on narrow/large-font screens")
+check(has(compact, r"fontScale\s*>\s*1\.5f"), "quality pills stack at very large fontScale")
+check(len(re.findall(r"verticalScroll\(\s*rememberScrollState\(\)\s*\)", ui)) >= 3,
+      "image options, EML info, working/failed states keep verticalScroll fallback")
+
+# Preview compactness & retained actions (tolerant of BasicText color/style refactors and preview tweaks).
+done_body = body_of(ui, "ExportDoneContent", tokens=["保存到相册", "manager.saveToGallery()"])
+for token in ["保存到相册", "分享", "重新生成", "完成", "manager.saveToGallery()", "manager.share()"]:
+    check(token in done_body, "ExportDoneContent missing " + token)
+check('"取消"' not in done_body and 'text = "取消"' not in done_body,
+      "preview no longer duplicates a Cancel button (merged into 完成/关闭)")
+check(has(done_body, r"text\s*=\s*\"完成\"\s*,\s*modifier\s*=\s*Modifier\.weight\(1f\)\s*,\s*enabled\s*=\s*!saving\s*,\s*onClick\s*=\s*onClose"),
+      "preview 完成 closes the sheet")
+check(has(done_body, r"compactExportTextStyle\s*\(|TextStyle\s*\(|color\s*="),
+      "ExportDoneContent keeps explicit compact text styling/color")
+check(has(done_body, r"verticalScroll\(\s*scrollState\s*\)|verticalScroll\(\s*rememberScrollState\(\)\s*\)|LazyColumn\s*\("),
+      "preview image list scrollable")
+preview_img = body_of(ui, "ExportPreviewImage", tokens=["recycle()"])
+check(has(preview_img, r"aspectRatio\s*\(\s*bmp\.width\.toFloat\(\)\s*/\s*bmp\.height\.coerceAtLeast\(\s*1\s*\)\.toFloat\(\)\s*\)"),
+      "full-width preview keeps bitmap aspectRatio")
+check(has(preview_img, r"ContentScale\.Fit"), "preview image uses ContentScale.Fit")
+check(not re.search(r"heightIn\(\s*max\s*=", preview_img),
+      "preview image must NOT cap height (no heightIn(max=...)) so long mails are not squeezed to a thin line")
+check("recycle()" in preview_img and ("DisposableEffect(" in preview_img or "onDispose" in preview_img),
+      "preview image recycles owned bitmap on dispose")
+working_card = body_of(ui, "ExportWorkingCard", tokens=["onCancel"])
+check('"取消"' in working_card and has(working_card, r"onClick\s*=\s*onCancel"),
+      "Cancel stays available only while generation is in progress")
+
+# BottomSheet budget: custom header inside content, titleContent=null to avoid COUI SheetToolbar overhead.
+sheet_body = body_of(ui, "MailExportSheet", tokens=["titleContent = null", "exportCompactBudget("])
+check(has(sheet_body, r"titleContent\s*=\s*null"), "BottomSheet titleContent=null avoids COUI SheetToolbar 11+24+50dp spacing")
+check(has(sheet_body, r"ExportCompactHeader\s*\("), "custom compact header rendered in content")
+check(has(sheet_body, r"exportCompactBudget\s*\(") and has(sheet_body, r"fontScale\s*=\s*configuration\.fontScale"),
+      "sheet height budget uses exportCompactBudget with the real fontScale")
+check(has(sheet_body, r"(?:isLandscape\s*\|\|\s*screenHeight\s*<\s*680|screenHeight\s*<\s*680\s*\|\|\s*isLandscape)"),
+      "landscape/small-height expands sheet height rather than clipping")
+
+# 3. EML explicit-save flow:
+#    - selecting EML never fetches or writes EML
+#    - exactly ONE exportOriginalEml call site in ExportUi.kt, inside startExplicitEmlSave
+#    - NO automatic share anywhere after save; share only via manual Share button -> shareOriginalEml.
+select_body = body_of(ui, "selectEmlMethod", tokens=["ExportMethod.EML"])
+check("startExplicitEmlSave" not in select_body and "exportOriginalEml" not in select_body
+      and "fetchOriginalEmlTo" not in select_body and "shareOriginalEml" not in select_body,
+      "selectEmlMethod must not download, write, or share")
+check(has(select_body, r"leaveEmlState\s*\(\s*\)") and "ExportMethod.EML" in select_body)
+
+explicit_body = body_of(ui, "startExplicitEmlSave", tokens=["beginExplicitSave"])
+check(has(explicit_body, r"beginExplicitSave\(\s*explicitSaveClicked\s*=\s*true\s*\)"),
+      "explicit save requires explicitSaveClicked=true token")
+check(has(explicit_body, r"if\s*\(\s*emlHolder\.job\?\.isActive\s*==\s*true\s*\)\s*return"),
+      "in-flight job guard prevents double-save")
+check(len(re.findall(r"\bexportOriginalEml\s*\(", explicit_body)) == 1, "startExplicitEmlSave calls exportOriginalEml once")
+check(len(re.findall(r"\bexportOriginalEml\s*\(", ui)) == 1, "ExportUi has exactly one exportOriginalEml call site")
+check(has(explicit_body, r"emlController\.onSuccess\(\s*token\s*,\s*\w+\.name\s*,\s*\w+\.bytes\s*\)"),
+      "explicit save reports saved name/bytes via controller.onSuccess")
+check("emlController.consumeAutoShare" not in ui and "consumeAutoShare" not in state_src and "autoShareToken" not in state_src,
+      "auto-share fields and consumeAutoShare must not exist")
+
+# shareOriginalEml in ExportUi must ONLY appear inside the manual onShare callback (wired to the manual Share button).
+share_call_sites = [m.start() for m in re.finditer(r"\bshareOriginalEml\s*\(", ui)]
+check(len(share_call_sites) == 1, "ExportUi must have exactly 1 shareOriginalEml call (manual share callback), found %d" % len(share_call_sites))
+check(has(ui, r"onShare\s*=\s*\{\s*\w+\s*->\s*shareOriginalEml\(\s*\w+\s*,\s*\w+\s*\)\s*\}"),
+      "shareOriginalEml is only passed as onShare handler")
+
+footer_body = body_of(ui, "ExportEmlActionFooter", tokens=["onSaveClick"])
+check(has(footer_body, r"onClick\s*=\s*onSaveClick"), "Save button invokes onSaveClick")
+check(has(footer_body, r"onClick\s*=\s*onRetry") and has(footer_body, r"onClick\s*=\s*onCancel"),
+      "Retry and Cancel buttons wired")
+check("分享" in footer_body and has(footer_body, r"onShare\s*\(\s*\w+\s*\)"), "manual Share button calls onShare(item)")
+check(has(footer_body, r"enabled\s*=\s*savedItem\s*!=\s*null\s*&&\s*!\s*manualSharing"),
+      "manual Share enabled only after savedItem exists and not busy")
+check(has(sheet_body, r"onSaveClick\s*=\s*\{\s*startExplicitEmlSave\s*\(\s*\)\s*\}"),
+      "onSaveClick wired to startExplicitEmlSave")
+check(has(sheet_body, r"onRetry\s*=\s*\{\s*startExplicitEmlSave\s*\(\s*\)\s*\}"),
+      "onRetry wired to startExplicitEmlSave")
+
+back_img = body_of(ui, "backToImageKeepingConfig", tokens=["ExportMethod.IMAGE"])
+check(has(back_img, r"leaveEmlState\s*\(\s*\)") and "ExportMethod.IMAGE" in back_img,
+      "switching back to IMAGE leaves EML state")
+leave_body = body_of(ui, "leaveEmlState", tokens=["cancelEmlJobOnly()"])
+check(has(leave_body, r"cancelEmlJobOnly\s*\(\s*\)") and has(leave_body, r"emlController\.leaveEml\s*\(\s*\)")
+      and has(leave_body, r"emlSavedItem\s*=\s*null"), "leaveEmlState cancels job and clears saved handle")
+check("exportOriginalEml" not in leave_body and "shareOriginalEml" not in leave_body)
+
+# Info card displays local metadata and unknown size honestly; never downloads for size.
+info_card = body_of(ui, "ExportEmlInfoCard", tokens=["EML_MAX_SIZE_INFO_NOTICE"])
+for field_label in ["主题", "发件人", "时间", "格式", "大小", "建议文件名"]:
+    check(field_label in eml_info_src, "emlInfoRows missing " + field_label)
+check("EML_SIZE_UNKNOWN_LABEL" in eml_info_src and '"保存时获取"' in eml_info_src, "unknown size label is 保存时获取")
+check("sizeBytes" not in eml_info_src and "EmlSizeHintCache" not in ui and "EmlSizeHintCache" not in eml_info_src,
+      "EmlInfo has no size cache / fabricated size")
+for token in ["（无主题）", "未知发件人", "时间未知", "EML（message/rfc822）", "emlFileName("]:
+    check(token in eml_info_src, "EmlInfo missing local-only fallback/format: " + token)
+check(has(eml_info_src, r"buildEmlInfo\s*\(") and has(eml_info_src, r"emlInfoRows\s*\("),
+      "EmlInfo exposes buildEmlInfo/emlInfoRows")
+check(has(sheet_body, r"buildEmlInfo\s*\(") and "mail.title" in sheet_body and "mail.from" in sheet_body and "mail.time" in sheet_body)
+check("EML_MAX_SIZE_INFO_NOTICE" in info_card, "16 MiB limit notice shown in EML info card")
+
+# EmlData / EmlExport / EmlSource restored to HEAD behavior (existing protections intact, no duplicate size logic).
+check(has(eml_export, r"runEmlPendingTransaction\s*\(") and has(eml_export, r"exportOriginalEml\s*\("),
+      "EmlExport keeps pending transaction + exportOriginalEml")
+check("knownSizeBytes" not in eml_export and "knownSizeBytes" not in eml_data and "knownSizeBytes" not in eml_source,
+      "no leftover knownSizeBytes changes in EML source/data/export")
+check("EmlSizeHintCache" not in eml_export, "EmlExport must not reference EmlSizeHintCache")
+check(has(eml_data, r"EML_MAX_BYTES\s*:\s*Long\s*=\s*16L\s*\*\s*1024L?\s*\*\s*1024L?"), "16 MiB cap constant intact")
+share_fn = body_of(eml_export, "shareOriginalEml", tokens=["Intent.ACTION_SEND"])
+for token in [r"uri\.scheme\s*!=\s*\"content\"", r"Intent\.ACTION_SEND", r"EML_MIME_TYPE",
+              r"FLAG_GRANT_READ_URI_PERMISSION", r"Intent\.createChooser"]:
+    check(has(share_fn, token), "shareOriginalEml missing protection: " + token)
+check("Log." not in ui and "Log." not in eml_info_src, "no private metadata logging in export UI/info")
+
+# 4. Substantive regression suites exist and keep the new assertions (run later by check-mail.sh).
+check("testExplicitSaveGateAndInfo" in eml_check, "EmlCheck contains testExplicitSaveGateAndInfo")
+new_eml_test = extract_fn(eml_check, "testExplicitSaveGateAndInfo")
+for token in ["late success after user cancel must be ignored", "rapid double click must not start 2nd save",
+              "EmlSaveUiState must have no auto-share field", "auto-share method"]:
+    check(token in new_eml_test, "EmlCheck missing assertion text: " + token)
+check("EmlSaveController()" in new_eml_test and "beginExplicitSave(explicitSaveClicked = true)" in new_eml_test,
+      "EmlCheck exercises the real EmlSaveController (not a copied gate)")
+check("EmlSaveController::class.java.declaredMethods" in new_eml_test,
+      "EmlCheck inspects EmlSaveController methods for auto-share API")
+check("EmlSaveUiState::class.java.declaredMethods" not in new_eml_test,
+      "EmlCheck must not inspect EmlSaveUiState methods for controller auto-share API")
+check("EmlSaveUiState::class.java.declaredFields" in new_eml_test,
+      "EmlCheck still inspects EmlSaveUiState fields for auto-share data")
+check("testExplicitSaveGateAndInfo()" in eml_check.split("fun main()", 1)[-1],
+      "EmlCheck main() invokes testExplicitSaveGateAndInfo")
+for token in ["exportCompactBudget", "hasBlockNotice = true", "EXPORT_COMPACT_MAX_FRACTION"]:
+    check(token in sheet_check, "ExportSheetCheck missing budget assertion: " + token)
+check("afterEmlSelect" in export_check and "EML_MANUAL_SAVE_INFO_NOTICE" in export_check,
+      "ExportCheck keeps EML-selection isolation assertions")
+
+print(f"ExportCompactCheck static checks OK: {checks_run} assertions passed")
+PY
+
+echo "ExportCompactCheck OK (static checks only)"

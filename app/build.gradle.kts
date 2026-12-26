@@ -16,8 +16,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 157
-  versionName = "0.6.137-export-range-eml"
+  versionCode = 158
+  versionName = "0.6.138-reader-compact"
  }
  buildFeatures { compose = true }
  packaging {

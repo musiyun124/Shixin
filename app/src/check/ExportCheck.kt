@@ -1032,5 +1032,19 @@ fun main() {
     // 8) 原/译/双语 × FULL/BODY/CUSTOM × 标准/高清 共 18 组合 + 反例（仅证明纯 JVM HTML/分段规划/错误逻辑）
     exportModeMatrixAndCounterexampleChecks()
 
+    // 9) EML selection isolation from long-image config: changing method never mutates image config/selection,
+    // and untranslated image block reason stays intact while EML remains selectable without translation.
+    val baseImgState = ExportSheetUiState()
+    val afterEmlSelect = baseImgState.copy(method = ExportMethod.EML)
+    expect(afterEmlSelect.config == baseImgState.config && afterEmlSelect.config.selection == baseImgState.config.selection)
+    expect(exportImageStartBlockReason(
+        baseImgState.copy(config = baseImgState.config.copy(content = ExportContent.TRANSLATED)),
+        ExportSelectionContext(1L, "简体中文", "google", ExportContent.TRANSLATED, "none"),
+        mailBodyLoaded = true,
+        checkingTranslation = false,
+        contentWarning = EXPORT_NO_TRANSLATION_REASON,
+    ) == EXPORT_NO_TRANSLATION_REASON)
+    expect(EML_MAX_SIZE_INFO_NOTICE.contains("16 MiB") && EML_MANUAL_SAVE_INFO_NOTICE.contains("点击「保存」"))
+
     println("ExportCheck OK: $exportAssertionCount assertions passed")
 }

@@ -1,6 +1,6 @@
 package app.shixin.mail
 
-internal enum class GoogleStatusPhase { TRANSLATING, COMPLETE, FAILED, PAUSED }
+internal enum class GoogleStatusPhase { TRANSLATING, COMPLETE, FAILED, PAUSED, SKIPPED }
 
 internal data class GoogleStatusModel(
     val phase: GoogleStatusPhase,
@@ -34,10 +34,10 @@ internal fun googleStatusModel(
         )
         result?.complete == true && localError.isEmpty() -> GoogleStatusModel(
             phase = GoogleStatusPhase.COMPLETE,
-            label = "已翻译 · 完成",
+            label = "翻译完成",
             progress = "",
-            action = "查看原文 >",
-            actionEnabled = true
+            action = "",
+            actionEnabled = false
         )
         result?.failure != null || (result != null && !result.complete) || localError.isNotEmpty() ->
             GoogleStatusModel(
@@ -89,18 +89,18 @@ internal fun aiStatusModel(
             actionEnabled = true
         )
         skipped && localError.isEmpty() -> GoogleStatusModel(
-            phase = GoogleStatusPhase.COMPLETE,
-            label = "原文已是$language",
+            phase = GoogleStatusPhase.SKIPPED,
+            label = "原文已是$language，无需翻译",
             progress = "",
             action = "关闭",
             actionEnabled = true
         )
         complete && localError.isEmpty() -> GoogleStatusModel(
             phase = GoogleStatusPhase.COMPLETE,
-            label = "已翻译 · 完成",
+            label = "翻译完成",
             progress = "",
-            action = "查看原文 >",
-            actionEnabled = true
+            action = "",
+            actionEnabled = false
         )
         localError.isNotEmpty() -> GoogleStatusModel(
             phase = GoogleStatusPhase.FAILED,

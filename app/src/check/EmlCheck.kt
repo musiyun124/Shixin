@@ -754,7 +754,90 @@ private suspend fun testMultipartIntegrityAndShaReadback() {
     }
 }
 
+private suspend fun testExplicitSaveGateAndInfo() {
+    val controller = EmlSaveController()
+    // Selecting EML shows local info only: never creates a working job or a valid save token.
+    controller.selectEmlInfo()
+    expect(controller.state.phase == EmlPhase.IDLE && controller.state.token == 0L)
+    expect(!controller.state.working)
+    expect(controller.beginExplicitSave(explicitSaveClicked = false) == null)
+    expect(controller.state.phase == EmlPhase.IDLE && controller.state.savedName == null)
+
+    // Repeated non-explicit attempts (recomposition / selection / mode switch) never mint tokens.
+    repeat(20) {
+        controller.selectEmlInfo()
+        expect(controller.beginExplicitSave(explicitSaveClicked = false) == null)
+    }
+    expect(controller.state.phase == EmlPhase.IDLE)
+
+    // Explicit save: only explicitSaveClicked=true starts WORKING; double-click during WORKING is rejected.
+    val tok1 = controller.beginExplicitSave(explicitSaveClicked = true)
+    expect(tok1 != null && controller.state.working && controller.state.token == tok1)
+    repeat(5) {
+        expect(controller.beginExplicitSave(explicitSaveClicked = true) == null, { "rapid double click must not start 2nd save" })
+    }
+    expect(controller.state.token == tok1 && controller.state.working)
+
+    // Stale token cannot complete or fail the current run.
+    expect(!controller.onSuccess(tok1!! + 999L, "stale.eml", 10L))
+    expect(!controller.onFailure(tok1 + 999L, "stale error"))
+    expect(controller.state.working)
+
+    // User cancel -> CANCELLED (retryable), late success from cancelled coroutine ignored.
+    controller.cancel(userRequested = true)
+    expect(controller.state.phase == EmlPhase.CANCELLED && !controller.state.working && controller.state.token == 0L)
+    expect(controller.state.error?.contains("取消") == true)
+    expect(!controller.onSuccess(tok1, "late.eml", 100L), { "late success after user cancel must be ignored" })
+    expect(controller.state.phase == EmlPhase.CANCELLED && controller.state.savedName == null)
+
+    // Retry after cancel -> new token; switching back to IMAGE (leaveEml) invalidates old token and resets UI.
+    val tok2 = controller.beginExplicitSave(explicitSaveClicked = true)!!
+    expect(tok2 != tok1 && controller.state.working)
+    controller.leaveEml()
+    expect(controller.state.phase == EmlPhase.IDLE && controller.state.token == 0L)
+    expect(!controller.onSuccess(tok2, "after-switch.eml", 200L), { "late success after switching to IMAGE must be ignored" })
+    expect(!controller.onFailure(tok2, "late failure"), { "late failure after switching to IMAGE must be ignored" })
+    expect(controller.state == EmlSaveUiState())
+
+    // Failure -> retry -> success stores result in memory only; state has NO auto-share field at all.
+    val failTok = controller.beginExplicitSave(explicitSaveClicked = true)!!
+    expect(controller.onFailure(failTok, "网络连接异常或服务繁忙，请检查网络后重试", cancelled = false))
+    expect(controller.state.phase == EmlPhase.FAILED && controller.state.error == "网络连接异常或服务繁忙，请检查网络后重试")
+    val okTok = controller.beginExplicitSave(explicitSaveClicked = true)!!
+    expect(okTok != failTok)
+    expect(!controller.onSuccess(failTok, "old.eml", 10L), { "older failed-run token cannot overwrite newer save" })
+    expect(controller.onSuccess(okTok, "saved.eml", 4096L))
+    expect(controller.state.phase == EmlPhase.DONE && controller.state.savedName == "saved.eml" && controller.state.savedBytes == 4096L)
+    expect(!controller.state.working)
+    // Saving DONE must never carry an auto-share token / trigger field (manual share only).
+    val fieldNames = EmlSaveUiState::class.java.declaredFields.map { it.name.lowercase() }
+    expect(fieldNames.none { "share" in it || "autosave" in it }, { "EmlSaveUiState must have no auto-share field: $fieldNames" })
+    expect(EmlSaveController::class.java.declaredMethods.none {
+        val n = it.name.lowercase()
+        "share" in n || "autoshare" in n || "autosave" in n
+    },
+        { "EmlSaveController must expose no auto-share method" })
+
+    // Close during WORKING -> IDLE, never CANCELLED stuck screen on next open; late callbacks ignored.
+    val closeTok = controller.beginExplicitSave(explicitSaveClicked = true)!!
+    controller.cancel(userRequested = false)
+    expect(controller.state == EmlSaveUiState())
+    expect(!controller.onSuccess(closeTok, "closed.eml", 1L))
+
+    // reset() on close/reopen to another letter invalidates everything.
+    val t3 = controller.beginExplicitSave(true)!!
+    controller.reset()
+    expect(controller.state == EmlSaveUiState())
+    expect(!controller.onSuccess(t3, "other-letter.eml", 1L) && !controller.onFailure(t3, "err"))
+
+    // 16 MiB cap and filename/size helpers preserved in pure data helpers.
+    expect(EML_MAX_BYTES == 16L * 1024L * 1024L)
+    expect(EML_MAX_SIZE_INFO_NOTICE.contains("16 MiB") && EML_MANUAL_SAVE_INFO_NOTICE.contains("「保存」"))
+    expect(formatExportFileSize(1024L) == "1.0 KB")
+}
+
 fun main() = kotlinx.coroutines.runBlocking {
+    testExplicitSaveGateAndInfo()
     testStrictBase64Url()
     testMimeRoundTrips()
     testGmailJsonContract()

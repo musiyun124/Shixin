@@ -48,6 +48,7 @@ internal class GoogleReaderState {
     var plan by mutableStateOf<GooglePlan?>(null)
     var result by mutableStateOf<GoogleResult?>(null)
     var running by mutableStateOf(false)
+    var freshSuccess by mutableStateOf(false)
     var localError by mutableStateOf("")
     var consent by mutableStateOf<Boolean?>(null)
     var requested by mutableStateOf(true)
@@ -77,7 +78,8 @@ internal class GoogleReaderState {
     ) { phase ->
         when (phase) {
             GoogleStatusPhase.TRANSLATING -> state.onCancel?.invoke()
-            GoogleStatusPhase.COMPLETE -> state.onOriginal?.invoke()
+            GoogleStatusPhase.COMPLETE -> Unit
+            GoogleStatusPhase.SKIPPED -> state.onOriginal?.invoke()
             GoogleStatusPhase.FAILED, GoogleStatusPhase.PAUSED -> state.onRetry?.invoke()
         }
     }
@@ -104,15 +106,15 @@ internal class GoogleReaderState {
             fg = if (dark) Color(0xFFFFC2BC) else Color(0xFFB3261E)
             actionColor = if (dark) Color(0xFFFFB4AB) else Color(0xFFB3261E)
         }
-        GoogleStatusPhase.PAUSED -> {
+        GoogleStatusPhase.PAUSED, GoogleStatusPhase.SKIPPED -> {
             bg = if (dark) Color(0xFF33363A) else Color(0xFFF1F3F4)
             fg = if (dark) Color(0xFFDADCE0) else Color(0xFF5F6368)
             actionColor = if (dark) Color(0xFF8AB4F8) else Color(0xFF1A73E8)
         }
     }
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(bg)
-            .padding(start = 12.dp, end = 4.dp),
+        Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(12.dp)).background(bg)
+            .padding(start = 12.dp, end = if (model.action.isNotEmpty()) 4.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Row(
@@ -131,7 +133,7 @@ internal class GoogleReaderState {
                 GoogleStatusPhase.FAILED -> Icon(
                     Modifier.size(16.dp), googleErrorIcon, contentDescription = null, tint = fg
                 )
-                GoogleStatusPhase.PAUSED -> Icon(
+                GoogleStatusPhase.PAUSED, GoogleStatusPhase.SKIPPED -> Icon(
                     Modifier.size(16.dp), googlePauseIcon, contentDescription = null, tint = fg
                 )
             }
@@ -140,16 +142,18 @@ internal class GoogleReaderState {
                 T(model.progress, 12, false, fg.copy(alpha = 0.75f), Modifier.weight(1f, fill = false), lines = 1)
             }
         }
-        Box(
-            Modifier.height(40.dp).clip(RoundedCornerShape(12.dp))
-                .clickable(enabled = model.actionEnabled) { onAction(model.phase) }.padding(horizontal = 12.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            T(
-                model.action, 13, true,
-                if (model.actionEnabled) actionColor else actionColor.copy(alpha = 0.4f),
-                lines = 1
-            )
+        if (model.action.isNotEmpty()) {
+            Box(
+                Modifier.height(40.dp).clip(RoundedCornerShape(12.dp))
+                    .clickable(enabled = model.actionEnabled) { onAction(model.phase) }.padding(horizontal = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                T(
+                    model.action, 13, true,
+                    if (model.actionEnabled) actionColor else actionColor.copy(alpha = 0.4f),
+                    lines = 1
+                )
+            }
         }
     }
 }
@@ -168,6 +172,7 @@ internal class GoogleReaderState {
         state.plan = null
         state.result = null
         state.running = false
+        state.freshSuccess = false
         state.localError = ""
     }
     SideEffect {
@@ -188,6 +193,7 @@ internal class GoogleReaderState {
             state.plan = null
             state.result = null
             state.running = false
+            state.freshSuccess = false
             state.localError = ""
             state.consent = null
             state.requested = true
@@ -206,10 +212,12 @@ internal class GoogleReaderState {
         if (!active || !state.requested || state.consent != true) return@LaunchedEffect
         val gen = generation.start()
         state.running = true
+        state.freshSuccess = false
         state.localError = ""
         var toastMessage: String? = null
         try {
             val existing = state.result
+            var initialComplete = false
             val outcome = withContext(Dispatchers.IO) {
                 val cacheGeneration = synchronized(GoogleCacheLock) { GoogleCacheLock.generation }
                 val plan = googleTextPlan(mail.title, mail.body.orEmpty(), mail.html, languageCode)
@@ -223,6 +231,7 @@ internal class GoogleReaderState {
                 val previous = existing ?: runCatching {
                     decodeGoogleResult(plan, vault.read(account.owner, LocalVault.TRANSLATION, ref))
                 }.getOrNull()
+                initialComplete = previous?.complete == true
                 val context = currentCoroutineContext()
                 googleTranslate(plan, previous, onProgress = { progress ->
                     if (!generation.isCurrent(gen)) throw CancellationException("stale translation")
@@ -243,6 +252,7 @@ internal class GoogleReaderState {
             }
             if (generation.isCurrent(gen)) {
                 state.result = outcome
+                state.freshSuccess = !initialComplete && outcome.complete && outcome.total > 0 && outcome.failure == null
                 if (outcome.failure == GoogleFailure.MALFORMED) {
                     android.util.Log.w("GoogleGTX", "malformed response, total chunks=" + outcome.total)
                 }
