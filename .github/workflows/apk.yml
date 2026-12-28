@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       variant:
-        description: APK 类型（正式签名留在本机）
+        description: APK 类型（Release 使用正式签名，仅限 main；Debug 使用调试签名）
         type: choice
         required: true
         default: release
@@ -17,7 +17,13 @@ jobs:
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    outputs:
+      transfer_id: ${{ steps.transfer.outputs.artifact-id }}
+      apk_sha256: ${{ steps.build.outputs.apk_sha256 }}
     steps:
+      - name: Restrict official builds to the main branch
+        if: inputs.variant == 'release' && (github.repository != 'musiyun124/Shixin' || github.ref != 'refs/heads/main')
+        run: echo 'Official signing requires musiyun124/Shixin main.' >&2; exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -51,6 +57,7 @@ jobs:
             "$RUNNER_TEMP/core.o" -o "$out/libshixin.so"
           readelf -h "$out/libshixin.so" | grep 'Machine:.*AArch64'
       - name: Build and check APK
+        id: build
         shell: bash
         env:
           VARIANT: ${{ inputs.variant }}
@@ -69,14 +76,129 @@ jobs:
           readelf -h "$RUNNER_TEMP/packaged.so" | grep 'Machine:.*AArch64'
           tools="$ANDROID_HOME/build-tools/37.0.0"
           "$tools/zipalign" -c -P 16 4 "$apk"
-          if [[ "$VARIANT" == debug ]]; then "$tools/apksigner" verify "$apk"; fi
-          mkdir -p dist
-          cp "$apk" dist/
-          (cd dist && sha256sum ./*.apk > SHA256SUMS)
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+          if [[ "$VARIANT" == debug ]]; then
+            "$tools/apksigner" verify "$apk"
+            mkdir -p dist
+            cp "$apk" dist/
+            (cd dist && sha256sum ./*.apk > SHA256SUMS)
+          else
+            echo "apk_sha256=$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Upload verified debug APK
+        if: inputs.variant == 'debug'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: shixin-${{ inputs.variant }}-${{ github.sha }}
+          name: shixin-debug-${{ github.sha }}
           path: dist/
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
+      - name: Transfer unsigned input to isolated signer
+        id: transfer
+        if: inputs.variant == 'release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: intermediate-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: app/build/outputs/apk/release/app-release-unsigned.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  # Fresh runner: no checkout, Gradle, dependency cache or project scripts.
+  sign:
+    needs: apk
+    if: inputs.variant == 'release' && github.repository == 'musiyun124/Shixin' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    environment: shixin-release
+    permissions: {}
+    timeout-minutes: 12
+    steps:
+      - name: Download this build's input
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.apk.outputs.transfer_id }}
+          merge-multiple: true
+          digest-mismatch: error
+          path: input
+      - name: Check package, architecture and input digest
+        shell: bash
+        env:
+          EXPECTED: ${{ needs.apk.outputs.apk_sha256 }}
+        run: |
+          set -euo pipefail
+          apk=input/app-release-unsigned.apk
+          [[ "$EXPECTED" =~ ^[a-f0-9]{64}$ && -f "$apk" && ! -L "$apk" ]]
+          echo "$EXPECTED  $apk" | sha256sum -c -
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          if [[ ! -x "$tools/apksigner" || ! -x "$tools/aapt2" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;37.0.0'
+          fi
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          "$tools/aapt2" dump badging "$apk" > "$RUNNER_TEMP/badging"
+          grep -F "package: name='app.shixin.mail' " "$RUNNER_TEMP/badging"
+          grep -Fx "native-code: 'arm64-v8a'" "$RUNNER_TEMP/badging"
+          if grep -q '^application-debuggable' "$RUNNER_TEMP/badging"; then exit 1; fi
+          version=$(sed -nE "s/^package: .* versionName='([a-zA-Z0-9._-]+)'.*/\\1/p" "$RUNNER_TEMP/badging")
+          [[ "$version" =~ ^[0-9][a-zA-Z0-9._-]*$ ]]
+          echo "APK_NAME=Shixin-$version-arm64-v8a.apk" >> "$GITHUB_ENV"
+          mkdir dist
+      - name: Sign release with the existing Shixin key
+        shell: bash
+        env:
+          KS_BASE64: ${{ secrets.SHIXIN_KEYSTORE_BASE64 }}
+          KS_PASS: ${{ secrets.SHIXIN_STORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.SHIXIN_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          : "${KS_BASE64:?Missing keystore}" "${KS_PASS:?Missing store password}" "${KEY_PASS:?Missing key password}"
+          keydir=$(mktemp -d "$RUNNER_TEMP/shixin.XXXXXXXX")
+          trap 'rm -rf -- "$keydir"' EXIT
+          printf '%s' "$KS_BASE64" | base64 --decode > "$keydir/release.jks"
+          unset KS_BASE64
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" sign \
+            --ks "$keydir/release.jks" --ks-pass env:KS_PASS --key-pass env:KEY_PASS \
+            --v4-signing-enabled false --out "dist/$APK_NAME" input/app-release-unsigned.apk
+      - name: Verify release signer and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          cd dist
+          "$tools/zipalign" -c -P 16 4 "$APK_NAME"
+          "$tools/apksigner" verify --verbose --print-certs "$APK_NAME" > "$RUNNER_TEMP/verified"
+          grep -Fx 'Number of signers: 1' "$RUNNER_TEMP/verified"
+          # Public certificate SHA-256 from the published v0.6.143 APK.
+          cert=$(awk '/certificate SHA-256 digest:/{print $NF}' "$RUNNER_TEMP/verified" | sort -u)
+          [[ "$cert" == 8c4b563153ba9c0dc882ad3147067241127c475e3c63aca9959c75943c3dc417 ]]
+          sha256sum "$APK_NAME" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+      - name: Upload signed release APK and checksum
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shixin-release-${{ github.sha }}
+          path: |
+            dist/*.apk
+            dist/SHA256SUMS
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+
+  cleanup:
+    needs: [apk, sign]
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: write
+    timeout-minutes: 3
+    steps:
+      - name: Remove only this run's temporary signing input
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ID: ${{ needs.apk.outputs.transfer_id }}
+        run: |
+          set -euo pipefail
+          [[ "$ID" =~ ^[0-9]+$ ]]
+          url="repos/$GITHUB_REPOSITORY/actions/artifacts/$ID"
+          gh api "$url" | jq -e --argjson run "$GITHUB_RUN_ID" \
+            '.workflow_run.id == $run and (.name | startswith("intermediate-unsigned-"))' >/dev/null
+          gh api --method DELETE "$url"
