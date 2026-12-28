@@ -41,7 +41,6 @@ import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -76,6 +75,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -125,7 +125,11 @@ private fun sampleExportBitmap(file: File): Bitmap? {
     return runCatching { BitmapFactory.decodeFile(file.absolutePath, opts) }.getOrNull()
 }
 
-private class ExportPreviewResult(val bitmap: Bitmap?, val failed: Boolean)
+private data class ExportPreviewFileKey(
+    val path: String,
+    val length: Long,
+    val lastModified: Long,
+)
 
 @Composable
 private fun ExportPreviewImage(
@@ -134,20 +138,41 @@ private fun ExportPreviewImage(
     total: Int,
     modifier: Modifier = Modifier,
 ) {
-    val preview by produceState<ExportPreviewResult?>(
-        initialValue = null,
-        file.absolutePath,
-        file.length(),
-        file.lastModified(),
-    ) {
-        val decoded = withContext(Dispatchers.IO) { sampleExportBitmap(file) }
-        value = if (decoded != null) ExportPreviewResult(decoded, false)
-        else ExportPreviewResult(null, true)
-    }
-    DisposableEffect(preview?.bitmap) {
-        val owned = preview?.bitmap
+    val fileKey = ExportPreviewFileKey(
+        path = file.absolutePath,
+        length = file.length(),
+        lastModified = file.lastModified(),
+    )
+    val slot = remember(fileKey) { ExportPreviewSlot<Bitmap>() }
+    var previewLease by remember(fileKey) { mutableStateOf<ExportPreviewLease<Bitmap>?>(null) }
+    var failed by remember(fileKey) { mutableStateOf(false) }
+
+    DisposableEffect(slot) {
         onDispose {
-            if (owned != null && !owned.isRecycled) owned.recycle()
+            slot.close()
+        }
+    }
+
+    LaunchedEffect(slot) {
+        val acceptedLease: ExportPreviewLease<Bitmap>? = withContext(Dispatchers.IO) {
+            var candidate: ExportPreviewLease<Bitmap>? = null
+            try {
+                val decoded = sampleExportBitmap(file) ?: return@withContext null
+                val lease = ExportPreviewLease(decoded) { bmp ->
+                    if (!bmp.isRecycled) bmp.recycle()
+                }
+                candidate = lease
+                ensureActive()
+                if (slot.offer(lease)) lease else null
+            } finally {
+                // 取消、退出或版本切换后未交接的资源立即回收；已交接给槽的凭证此调用无操作。
+                candidate?.cancelUnpublished()
+            }
+        }
+        if (acceptedLease != null && !acceptedLease.isReleased && !slot.isClosed) {
+            previewLease = acceptedLease
+        } else if (!slot.isClosed) {
+            failed = true
         }
     }
 
@@ -162,9 +187,10 @@ private fun ExportPreviewImage(
                 style = compactExportTextStyle(CouiTheme.colorScheme.onSurfaceVariant, 11, 15),
             )
         }
-        val bmp = preview?.bitmap
+        val lease = previewLease
+        val bmp = lease?.resource?.takeIf { !lease.isReleased && !it.isRecycled }
         when {
-            bmp != null && !bmp.isRecycled -> Image(
+            bmp != null -> Image(
                 bitmap = bmp.asImageBitmap(),
                 contentDescription = if (total > 1) "长图预览第 ${index + 1} 张，共 $total 张" else "长图预览",
                 modifier = Modifier
@@ -175,7 +201,7 @@ private fun ExportPreviewImage(
                 contentScale = ContentScale.Fit,
             )
 
-            preview?.failed == true -> Box(
+            failed -> Box(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 120.dp)
                     .clip(RoundedCornerShape(10.dp)).background(CouiTheme.colorScheme.card),
                 contentAlignment = Alignment.Center,

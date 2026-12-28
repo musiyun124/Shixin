@@ -17,6 +17,7 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.math.ceil
@@ -47,17 +48,21 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
     private var fatalError: String? = null
     private var generation = 0L
     private var pageFinishedCont: CancellableContinuation<Unit>? = null
+    private val lifecycleEpoch = AtomicLong(0L)
 
     /**
      * 装载离屏 HTML。当 [lockInitialHeight] 为 true 时（自定义范围独立窗口文档），WebView 高度锁定为 [initialHeightPx]，
      * 不随窗口外未选中的尾部 DOM 高度膨胀；后续由排版规划阶段调用 resizeBackingExact 精确扩高到分片底部，drawInto 本身不再改高度。
      */
     suspend fun load(html: String, contentWidthPx: Int, initialHeightPx: Int = 1, lockInitialHeight: Boolean = false): Int = withContext(Dispatchers.Main.immediate) {
+        currentCoroutineContext().ensureActive()
+        if (contentWidthPx <= 0) throw ExportRenderException("邮件排版失败，请重试")
+        val startHeightPx = initialHeightPx.coerceIn(1, 1_600_000)
+        val loadEpoch = lifecycleEpoch.incrementAndGet()
         try {
+            clearViewsOnMain()
             currentCoroutineContext().ensureActive()
-            if (contentWidthPx <= 0) throw ExportRenderException("邮件排版失败，请重试")
-            val startHeightPx = initialHeightPx.coerceIn(1, 1_600_000)
-            clearViews()
+            if (lifecycleEpoch.get() != loadEpoch) throw ExportRenderException("邮件排版已中断，请重试")
             destroyed = false
             this@ExportWebViewRenderer.contentWidthPx = contentWidthPx
             pageFinished = false
@@ -80,40 +85,41 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
                 content = ExportContent.ORIGINAL,
                 language = "",
             )
-            val wv = WebView(activity).apply {
-                // 不用 LAYER_TYPE_SOFTWARE：超高离屏 View 会为整个 View 分配全尺寸软件层 Bitmap 导致 OOM。
-                // drawInto 直接在目标分片小 Bitmap 的 Canvas 上软件绘制并按 clipRect 光栅化。
-                setLayerType(View.LAYER_TYPE_NONE, null)
-                setBackgroundColor(Color.TRANSPARENT)
-                isClickable = false
-                isFocusable = false
-                isFocusableInTouchMode = false
-                configureExportViewport(this, docStub)
-            }
-            wv.webChromeClient = WebChromeClient()
+            val wv = WebView(activity)
+            // 创建后立刻记录引用：后续 configureExportViewport 等配置抛错时 clearViewsOnMain 仍能销毁并释放。
+            webView = wv
+            host = h
             val wvGeneration = generation
+            // 不用 LAYER_TYPE_SOFTWARE：超高离屏 View 会为整个 View 分配全尺寸软件层 Bitmap 导致 OOM。
+            // drawInto 直接在目标分片小 Bitmap 的 Canvas 上软件绘制并按 clipRect 光栅化。
+            wv.setLayerType(View.LAYER_TYPE_NONE, null)
+            wv.setBackgroundColor(Color.TRANSPARENT)
+            wv.isClickable = false
+            wv.isFocusable = false
+            wv.isFocusableInTouchMode = false
+            configureExportViewport(wv, docStub)
+            wv.webChromeClient = WebChromeClient()
             wv.webViewClient = object : WebViewClient() {
                 override fun onPageFinished(view: WebView, url: String?) {
-                    if (view !== wv || webView !== view || generation != wvGeneration || fatalError != null) return
+                    if (destroyed || view !== wv || webView !== view || generation != wvGeneration || fatalError != null) return
                     notifyPageFinished()
                 }
 
                 override fun onReceivedError(view: WebView, request: WebResourceRequest, error: WebResourceError) {
-                    if (view === wv && webView === view && generation == wvGeneration && request.isForMainFrame) {
+                    if (!destroyed && view === wv && webView === view && generation == wvGeneration && request.isForMainFrame) {
                         notifyLoadError("邮件排版失败，请重试")
                     }
                 }
 
                 override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
-                    if (view === wv && webView === view) {
+                    if (!destroyed && view === wv && webView === view && generation == wvGeneration && fatalError == null) {
                         val message = "邮件渲染进程已退出，请重新生成"
                         fatalError = message
                         mainFrameError = mainFrameError ?: message
                         generation++
                         val c = pageFinishedCont
                         pageFinishedCont = null
-                        if (c != null && c.isActive) c.resumeWithException(ExportRenderException(message))
-                        // 立即同步摘除字段与父容器中的 View（触发 onViewDetachedFromWindow 唤醒 awaitFrames），禁止后续绘制截出空白。
+                        // 先同步摘除字段并捕获原实例，移除视图并安排销毁后再 resume，避免 catch 重入时二次清理。
                         val h = host
                         webView = null
                         host = null
@@ -124,6 +130,7 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
                         Handler(Looper.getMainLooper()).post {
                             cleanupViews(view, h, allowStopLoading = false)
                         }
+                        if (c != null && c.isActive) c.resumeWithException(ExportRenderException(message))
                     }
                     return true
                 }
@@ -134,8 +141,6 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
                 }
             }
 
-            host = h
-            webView = wv
             h.addView(wv, FrameLayout.LayoutParams(contentWidthPx, startHeightPx))
             root.addView(h, FrameLayout.LayoutParams(contentWidthPx, startHeightPx))
             applySize(h, wv, contentWidthPx, startHeightPx)
@@ -146,7 +151,11 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
             val finished = withTimeoutOrNull(20_000L) {
                 suspendCancellableCoroutine<Unit> { cont ->
                     pageFinishedCont = cont
-                    cont.invokeOnCancellation { if (pageFinishedCont === cont) pageFinishedCont = null }
+                    cont.invokeOnCancellation {
+                        onMain {
+                            if (pageFinishedCont === cont) pageFinishedCont = null
+                        }
+                    }
                     val err = mainFrameError
                     if (err != null) {
                         if (cont.isActive) cont.resumeWithException(ExportRenderException(err))
@@ -217,7 +226,7 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
             }
             maxOf(finalPx, layoutHeightPx, wv.height)
         } catch (t: Throwable) {
-            clearViews()
+            if (lifecycleEpoch.get() == loadEpoch) clearViewsOnMain()
             throw t
         }
     }
@@ -352,30 +361,40 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
     }
 
     fun destroy() {
+        val epoch = lifecycleEpoch.get()
+        onMain {
+            // 过期销毁（等待期间已有新的 load）不得影响新实例；重复销毁安全。
+            if (lifecycleEpoch.get() == epoch) destroyOnMain()
+        }
+    }
+
+    private fun destroyOnMain() {
         destroyed = true
         generation++
         val wv = webView
         val h = host
         webView = null
         host = null
-        pageFinishedCont?.let { if (it.isActive) it.cancel() }
+        val cont = pageFinishedCont
         pageFinishedCont = null
-        val runCleanup: () -> Unit = { cleanupViews(wv, h, allowStopLoading = true) }
-        if (Looper.myLooper() == Looper.getMainLooper()) runCleanup()
-        else Handler(Looper.getMainLooper()).post { runCleanup() }
+        if (cont != null && cont.isActive) cont.cancel()
+        cleanupViews(wv, h, allowStopLoading = true)
     }
 
-    private fun clearViews() {
+    private fun clearViewsOnMain() {
         val wv = webView
         val h = host
         webView = null
         host = null
-        pageFinishedCont?.let { if (it.isActive) it.cancel() }
+        val cont = pageFinishedCont
         pageFinishedCont = null
-        val allowStop = fatalError == null
-        val runCleanup: () -> Unit = { cleanupViews(wv, h, allowStopLoading = allowStop) }
-        if (Looper.myLooper() == Looper.getMainLooper()) runCleanup()
-        else Handler(Looper.getMainLooper()).post { runCleanup() }
+        if (cont != null && cont.isActive) cont.cancel()
+        cleanupViews(wv, h, allowStopLoading = fatalError == null)
+    }
+
+    private fun onMain(block: () -> Unit) {
+        if (Looper.myLooper() == Looper.getMainLooper()) block()
+        else Handler(Looper.getMainLooper()).post(block)
     }
 
     /** 各步骤独立 runCatching：任何一步抛错都不会跳过后续 detach/destroy 或宿主清理。仅在主线程执行。 */

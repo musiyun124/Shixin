@@ -573,37 +573,16 @@ internal class ExportManager(private val activity: Activity) {
             if (plainFallback != null) return null
             throw ExportRenderException("邮件正文无法显示，请重新下载正文后重试")
         }
-        val key = renderCacheKey(html, request.remoteImages)
-        val memHit = RenderMemoryCache.shared.get(request.owner, key)
-        if (memHit != null) {
-            return pickBodyContent(memHit.content, html, plainFallback)
-        }
         val v = vault ?: LocalVault.get(activity).also { vault = it }
-        val diskHit = runCatching { v.read(request.owner, LocalVault.RENDER, key) }.getOrNull()
-            ?.let { runCatching { decodeRender(it) }.getOrNull() }
-        if (diskHit != null) {
-            RenderMemoryCache.shared.put(request.owner, key, diskHit)
-            return pickBodyContent(diskHit.content, html, plainFallback)
-        }
-        val fresh = try {
-            pictures(html, request.remoteImages)
+        val rendered = try {
+            loadSharedRender(request.owner, html, request.remoteImages, v).first
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
             if (oldLayout) return pickBodyContent(html, html, plainFallback)
             throw ExportRenderException("无法准备邮件内容：${e.message?.takeIf { it.length <= 60 } ?: "请稍后重试"}")
         }
-        RenderMemoryCache.shared.put(request.owner, key, fresh)
-        if (fresh.content.length <= 3_500_000) {
-            runCatching {
-                val encoded = encodeRender(fresh)
-                if (encoded.toByteArray(Charsets.UTF_8).size < 3_800_000) {
-                    v.write(request.owner, LocalVault.RENDER, key, encoded, 4_000_000)
-                    runCatching { v.trimKind(request.owner, LocalVault.RENDER, 32, 32_000_000L) }
-                }
-            }
-        }
-        return pickBodyContent(fresh.content, html, plainFallback)
+        return pickBodyContent(rendered.content, html, plainFallback)
     }
 
     private fun pickBodyContent(rendered: String, rawHtml: String, plainFallback: String?): String? {

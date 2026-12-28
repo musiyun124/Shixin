@@ -1,5 +1,7 @@
 package app.shixin.mail
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
 import android.webkit.*
 import android.content.Intent
 import android.net.Uri
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -45,8 +48,8 @@ import kotlin.coroutines.resume
  val renderKey=remember(html,remote){renderCacheKey(html,remote)}
  val memoryHit=remember(owner,renderKey){RenderMemoryCache.shared.get(owner,renderKey)}
  var fromCache by remember(owner,renderKey){mutableStateOf(memoryHit!=null)}
- var loading by remember(html,owner){mutableStateOf(memoryHit==null)}
- val result by key(html){produceState<RenderedMail?>(memoryHit,html,remote,owner,vault,renderKey){
+ var loading by remember(owner,renderKey){mutableStateOf(memoryHit==null)}
+ val result by key(owner,renderKey,html,remote,vault){produceState<RenderedMail?>(memoryHit,owner,renderKey,html,remote,vault){
   if(memoryHit!=null){
    fromCache=true
    value=memoryHit
@@ -55,28 +58,14 @@ import kotlin.coroutines.resume
   }
   loading=true
   try{
-   val loaded=withContext(Dispatchers.IO){
-    val cached=runCatching{vault.read(owner,LocalVault.RENDER,renderKey)}.getOrNull()
-    val hit=if(cached==null)null else runCatching{decodeRender(cached)}.getOrNull()
-    if(hit!=null){
-     RenderMemoryCache.shared.put(owner,renderKey,hit)
-     hit to true
-    }else{
-     val fresh=pictures(html,remote)
-     RenderMemoryCache.shared.put(owner,renderKey,fresh)
-     if(fresh.content.length<=3_500_000)runCatching{
-      val encoded=encodeRender(fresh)
-      if(encoded.toByteArray(Charsets.UTF_8).size<3_800_000){
-       vault.write(owner,LocalVault.RENDER,renderKey,encoded,4_000_000)
-       runCatching{vault.trimKind(owner,LocalVault.RENDER,32,32_000_000L)}
-      }
-     }
-     fresh to false
-    }
-   }
+   val loaded=loadSharedRender(owner,html,remote,vault)
+   kotlinx.coroutines.currentCoroutineContext().ensureActive()
    fromCache=loaded.second
    value=loaded.first
-  }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){if(value==null)fallback()}finally{loading=false}
+  }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){
+   kotlinx.coroutines.currentCoroutineContext().ensureActive()
+   if(value==null)fallback()
+  }finally{loading=false}
  }}
  if(policy!=3 && html.contains("data-sx=\"https",true) && !remote)Action("加载本封图片"){remote=true}
  val showLoadingHint=rememberDelayedLoadingHint(readerPendingHintActive(loading && result==null,fromCache),renderKey,owner,fromCache)
@@ -135,7 +124,11 @@ import kotlin.coroutines.resume
   }
   val failure by rememberUpdatedState(fallback)
   val layers=remember{ReaderLayers(page,isBase)}
-  LaunchedEffect(page,isBase){layers.show(page,isBase)}
+  var layerFailed by remember{mutableStateOf(false)}
+  LaunchedEffect(page,isBase){
+   layerFailed=false
+   layers.show(page,isBase)
+  }
   val latestResult by rememberUpdatedState(googleResult)
   val latestAiValues by rememberUpdatedState(aiValues)
   val latestAiTerminal by rememberUpdatedState(aiComplete || aiFailed)
@@ -146,7 +139,7 @@ import kotlin.coroutines.resume
   val maxHeightDp=height*8
   // After an in-place DOM edit, keep a short page's one-off fallback height in sync.
   val refreshFallbackHeight:(WebView)->Unit={ view->
-   val layer=layers.items.lastOrNull{it.webView===view}
+   val layer=layers.liveLayer(view)
    if(layer!=null && layer.fallbackHeightDp>0){
     val dp=readerFallbackHeightDp(view.contentHeight,view.resources.displayMetrics.density,80,maxHeightDp)
     if(dp>0 && dp!=layer.fallbackHeightDp){
@@ -154,6 +147,10 @@ import kotlin.coroutines.resume
      layoutTick++
     }
    }
+  }
+  val scheduleFallbackRefresh:(WebView)->Unit={ view->
+   val layer=layers.liveLayer(view)
+   if(layer!=null)postReaderHeightRefresh(view,layer){refreshFallbackHeight(view)}
   }
   LaunchedEffect(googlePlan,aiPlan,isBiProjection,baseContent){
    if(isBiProjection)return@LaunchedEffect
@@ -172,12 +169,15 @@ import kotlin.coroutines.resume
       incremental.touched=false
      }else{
       val rev=revision.incrementAndGet().toInt()
-      if(applyIncrementalScript(view,googleIncrementalResetScript(rev),2_000L)){
+      val live={layers.liveLayer(view)!=null}
+      if(applyIncrementalScript(view,googleIncrementalResetScript(rev),2_000L,live)){
+       if(layers.liveLayer(view)==null)return@LaunchedEffect
        incremental.applied=false
        incremental.touched=false
        view.requestLayout();view.invalidate();layoutTick++
-       view.postDelayed({refreshFallbackHeight(view)},120L)
+       scheduleFallbackRefresh(view)
       }else{
+       if(layers.liveLayer(view)==null)return@LaunchedEffect
        incremental.applied=false
        incremental.touched=false
        reloadTick++
@@ -209,14 +209,16 @@ import kotlin.coroutines.resume
        }else{
         val rev=revision.incrementAndGet().toInt()
         val payload=withContext(Dispatchers.Default){googleIncrementalPayload(edits,rev)}
+        if(!renderGeneration.isCurrent(gen) || !readerResultCurrent(current,latestResult))return@collect
         if(edits.edits.isNotEmpty())incremental.touched=true
-        val ok=applyIncrementalScript(view,googleIncrementalApplyScript(payload),4_000L)
+        val ok=applyIncrementalScript(view,googleIncrementalApplyScript(payload),4_000L){layers.liveLayer(view)!=null}
         if(!renderGeneration.isCurrent(gen))return@collect
+        if(layers.liveLayer(view)==null)return@collect
         if(ok){
          incremental.applied=edits.edits.isNotEmpty()
          if(!incremental.applied)incremental.touched=false
          view.requestLayout();view.invalidate();layoutTick++
-         view.postDelayed({refreshFallbackHeight(view)},120L)
+         scheduleFallbackRefresh(view)
          return@collect
         }
         fallbackMode=true
@@ -260,14 +262,16 @@ import kotlin.coroutines.resume
       }else{
        val rev=revision.incrementAndGet().toInt()
        val payload=withContext(Dispatchers.Default){googleIncrementalPayload(edits,rev)}
+       if(!renderGeneration.isCurrent(gen) || currentValues!=latestAiValues)return@collect
        if(edits.edits.isNotEmpty())incremental.touched=true
-       val ok=applyIncrementalScript(view,googleIncrementalApplyScript(payload),4_000L)
+       val ok=applyIncrementalScript(view,googleIncrementalApplyScript(payload),4_000L){layers.liveLayer(view)!=null}
        if(!renderGeneration.isCurrent(gen))return@collect
+       if(layers.liveLayer(view)==null)return@collect
        if(ok){
         incremental.applied=edits.edits.isNotEmpty()
         if(!incremental.applied)incremental.touched=false
         view.requestLayout();view.invalidate();layoutTick++
-        view.postDelayed({refreshFallbackHeight(view)},120L)
+        scheduleFallbackRefresh(view)
         return@collect
        }
        fallbackMode=true
@@ -295,15 +299,19 @@ import kotlin.coroutines.resume
       LaunchedEffect(layer.id,layer.ready){
        if(!layer.ready){
         delay(12000)
-        if(!layer.ready && layers.items.contains(layer)){layers.discard(layer);failure()}
+        if(layers.isActive(layer) && !layer.ready && layers.discard(layer)){
+         layerFailed=true
+         failure()
+        }
         return@LaunchedEffect
        }
-       if(!layers.items.contains(layer))return@LaunchedEffect
+       if(!layers.isActive(layer))return@LaunchedEffect
        val view=layer.webView
        if(view==null){
         layers.reveal(layer)
         return@LaunchedEffect
        }
+       if(!layers.isLiveView(layer,view))return@LaunchedEffect
        // Wait for the WRAP_CONTENT height to settle before revealing the layer. Long mails,
        // tables and data-URL images can keep growing after onPageFinished, and revealing on
        // the first remeasure would show a half-height reader that jumps to full height later.
@@ -312,16 +320,16 @@ import kotlin.coroutines.resume
        val sampleMs=50L
        val startedNs=System.nanoTime()
        while(true){
-        if(!layers.items.contains(layer) || layer.webView!==view)return@LaunchedEffect
+        if(!layers.isLiveView(layer,view))return@LaunchedEffect
         view.requestLayout()
         layoutTick++
         delay(sampleMs)
-        if(!layers.items.contains(layer) || layer.webView!==view)return@LaunchedEffect
+        if(!layers.isLiveView(layer,view))return@LaunchedEffect
         if(stability.observe(view.height))break
         val elapsedMs=(System.nanoTime()-startedNs)/1_000_000L
         if(readerHeightWaitExpired(elapsedMs,maxWaitMs))break
        }
-       if(!layers.items.contains(layer) || layer.webView!==view)return@LaunchedEffect
+       if(!layers.isLiveView(layer,view))return@LaunchedEffect
        // Very short HTML can stay collapsed at zero under WRAP_CONTENT. Only in that case,
        // read contentHeight (physical px -> dp) as a one-off height for this layer before reveal.
        if(view.height<=0){
@@ -332,18 +340,32 @@ import kotlin.coroutines.resume
        view.requestLayout()
        layoutTick++
        withFrameNanos{}
-       if(!layers.items.contains(layer) || layer.webView!==view)return@LaunchedEffect
+       if(!layers.isLiveView(layer,view))return@LaunchedEffect
        layers.reveal(layer)
       }
       AndroidView(modifier=Modifier.fillMaxWidth()
        .zIndex(if(layer.visible)1f else 0f)
        .graphicsLayer{alpha=if(layer.visible && layer.revealed)1f else 0f},factory={ctx->
-       mailWebView(ctx,layer,onReady={layers.onReady(layer)},onError={layers.discard(layer);failure()},onLink={u->if(pendingLink==null)pendingLink=u})
+       mailWebView(ctx,layer,
+        onReady={layers.onReady(layer)},
+        onError={view->
+         if(layers.onWebError(layer,view)){
+          layerFailed=true
+          failure()
+         }
+        },
+        onLink={view,u->if(layers.isLiveView(layer,view) && pendingLink==null)pendingLink=u},
+        onRendererGone={view->
+         if(layers.onRendererGone(layer,view)){
+          layerFailed=true
+          failure()
+         }
+        })
       },onRelease={view->
-       if(layer.webView===view)layer.webView=null
-       view.destroy()
+       layer.alive=false
+       runOnMainThread{releaseReaderView(layer,view)}
       },update={view->
-       if(view.tag!=layer.page){
+       if(layers.isLiveView(layer,view) && view.tag!=layer.page){
         view.tag=layer.page
         view.loadDataWithBaseURL("https://mail.invalid/",layer.page.html,"text/html","UTF-8",null)
        }
@@ -371,10 +393,21 @@ import kotlin.coroutines.resume
     placeables.forEach{it.placeRelative(0,0)}
    }
   }
-  val awaitingReveal=layers.items.firstOrNull{it.visible && !it.revealed}
-  val showRevealHint=rememberDelayedLoadingHint(readerPendingHintActive(awaitingReveal!=null,fromCache),awaitingReveal?.id,fromCache)
-  if(showRevealHint){
-   T("正在排版…",13,c=colors.onSurfaceVariant,m=Modifier.padding(vertical=4.dp))
+  if(layerFailed && layers.items.isEmpty()){
+   Column(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+    if(fallbackContent.isNullOrBlank()){
+     T("排版加载失败，请切换纯文本查看",13,c=colors.onSurfaceVariant,lines=2)
+    }else{
+     T("排版加载失败，已显示纯文本",13,c=colors.onSurfaceVariant,lines=2)
+     androidx.compose.foundation.text.selection.SelectionContainer{T(fallbackContent,size,lines=Int.MAX_VALUE)}
+    }
+   }
+  }else{
+   val awaitingReveal=layers.items.firstOrNull{it.visible && !it.revealed}
+   val showRevealHint=rememberDelayedLoadingHint(readerPendingHintActive(awaitingReveal!=null,fromCache),awaitingReveal?.id,fromCache)
+   if(showRevealHint){
+    T("正在排版…",13,c=colors.onSurfaceVariant,m=Modifier.padding(vertical=4.dp))
+   }
   }
  }
  if(bilingual){
@@ -433,17 +466,84 @@ private fun rememberDelayedLoadingHint(active:Boolean,vararg keys:Any?):Boolean{
 private data class WebPage(val html:String)
 
 private class ReaderLayer(val id:Long,val page:WebPage,visible:Boolean,val base:Boolean){
+ var alive=true
+ var rendererGone=false
+ var destroyed=false
  var visible by mutableStateOf(visible)
  var ready by mutableStateOf(false)
  var revealed by mutableStateOf(false)
  var scriptReady by mutableStateOf(false)
  var webView:WebView?=null
  var fallbackHeightDp by mutableIntStateOf(0)
+ var readyFrameFirst:Runnable?=null
+ var readyFrameSecond:Runnable?=null
+ var heightRefresh:Runnable?=null
+ fun isCurrentView(view:WebView?):Boolean=view!=null && readerViewCallbackValid(alive,rendererGone,webView===view)
 }
 
 private class ReaderIncrementalState{
  var applied:Boolean=false
  var touched:Boolean=false
+}
+
+private fun runOnMainThread(block:()->Unit){
+ if(Looper.myLooper()==Looper.getMainLooper())block()else Handler(Looper.getMainLooper()).post{block()}
+}
+
+private fun releaseReaderView(layer:ReaderLayer,view:WebView){
+ layer.alive=false
+ if(layer.webView===view)layer.webView=null
+ val first=layer.readyFrameFirst
+ val second=layer.readyFrameSecond
+ val refresh=layer.heightRefresh
+ layer.readyFrameFirst=null
+ layer.readyFrameSecond=null
+ layer.heightRefresh=null
+ if(layer.destroyed)return
+ layer.destroyed=true
+ runCatching{first?.let(view::removeCallbacks)}
+ runCatching{second?.let(view::removeCallbacks)}
+ runCatching{refresh?.let(view::removeCallbacks)}
+ runCatching{view.tag=null}
+ if(!layer.rendererGone){
+  runCatching{view.stopLoading()}
+  runCatching{view.webViewClient=WebViewClient()}
+ }
+ runCatching{view.destroy()}
+}
+
+private fun postReaderHeightRefresh(view:WebView,layer:ReaderLayer,onRefresh:()->Unit){
+ if(!layer.isCurrentView(view))return
+ layer.heightRefresh?.let(view::removeCallbacks)
+ val runnable=object:Runnable{
+  override fun run(){
+   if(layer.heightRefresh!==this)return
+   layer.heightRefresh=null
+   if(layer.isCurrentView(view))onRefresh()
+  }
+ }
+ layer.heightRefresh=runnable
+ view.postDelayed(runnable,120L)
+}
+
+private fun postReaderReadyFrames(view:WebView,layer:ReaderLayer,onReady:()->Unit){
+ if(!layer.isCurrentView(view))return
+ val first=object:Runnable{
+  override fun run(){
+   if(layer.readyFrameFirst===this)layer.readyFrameFirst=null
+   if(!layer.isCurrentView(view))return
+   val second=object:Runnable{
+    override fun run(){
+     if(layer.readyFrameSecond===this)layer.readyFrameSecond=null
+     if(layer.isCurrentView(view))onReady()
+    }
+   }
+   layer.readyFrameSecond=second
+   view.postOnAnimation(second)
+  }
+ }
+ layer.readyFrameFirst=first
+ view.postOnAnimation(first)
 }
 
 /**
@@ -454,47 +554,84 @@ private class ReaderIncrementalState{
 private class ReaderLayers(initial:WebPage, initialBase:Boolean){
  private var nextId=1L
  val items=mutableStateListOf(ReaderLayer(nextId++,initial,visible=true,base=initialBase))
- fun show(page:WebPage,base:Boolean){
-  val visible=items.lastOrNull{it.visible}
-  if(visible?.page==page && visible.base==base){
-   items.removeAll{it!==visible}
-   return
-  }
-  val pending=items.lastOrNull{!it.visible}
-  if(pending?.page==page && pending.base==base)return
-  items.removeAll{!it.visible}
-  items+=ReaderLayer(nextId++,page,visible=false,base=base)
+ private fun removeAllExcept(keep:ReaderLayer){
+  val removed=items.filter{it!==keep}
+  if(removed.isEmpty())return
+  removed.forEach{it.alive=false}
+  items.removeAll(removed)
  }
- fun discard(layer:ReaderLayer){
-  items.remove(layer)
-  if(items.none{it.visible}){
-   val ready=items.lastOrNull{it.ready}
-   if(ready!=null){
+ private fun reconcile(){
+  val aliveItems=items.filter{it.alive}
+  when(readerLayerRecovery(
+   hasVisibleRevealed=aliveItems.any{it.visible && it.revealed},
+   hasVisibleReady=aliveItems.any{it.visible && it.ready},
+   hasReady=aliveItems.any{it.ready},
+  )){
+   ReaderLayerRecovery.REVEAL_VISIBLE->aliveItems.lastOrNull{it.visible && it.ready}?.let{it.revealed=true}
+   ReaderLayerRecovery.PROMOTE_READY->aliveItems.lastOrNull{it.ready}?.let{ready->
     ready.visible=true
     ready.revealed=true
-    items.removeAll{it!==ready}
+    removeAllExcept(ready)
    }
+   ReaderLayerRecovery.NONE->{}
   }
  }
+ fun show(page:WebPage,base:Boolean){
+  val visible=items.lastOrNull{it.alive && it.visible}
+  if(visible?.page==page && visible.base==base){
+   removeAllExcept(visible)
+   reconcile()
+   return
+  }
+  val pending=items.lastOrNull{it.alive && !it.visible}
+  if(pending?.page==page && pending.base==base)return
+  val replaced=items.filter{it.alive && !it.visible}
+  if(replaced.isNotEmpty()){
+   replaced.forEach{it.alive=false}
+   items.removeAll(replaced)
+  }
+  items+=ReaderLayer(nextId++,page,visible=false,base=base)
+ }
+ fun discard(layer:ReaderLayer):Boolean{
+  if(!layer.alive || !items.remove(layer))return false
+  layer.alive=false
+  reconcile()
+  return items.isEmpty()
+ }
  fun onReady(layer:ReaderLayer){
-  if(!items.contains(layer) || layer.ready)return
+  if(!isActive(layer) || layer.ready)return
   layer.ready=true
  }
  fun reveal(layer:ReaderLayer){
-  if(!items.contains(layer) || layer.revealed)return
+  if(!isActive(layer) || layer.revealed)return
   // Only the newest requested layer may take over; older hidden layers are discarded once it
   // switches so a ready layer can never be stranded invisible behind a pending one.
-  if(items.lastOrNull()!==layer)return
-  val previous=items.lastOrNull{it.visible && it!==layer}
+  if(items.lastOrNull{it.alive}!==layer)return
+  val previous=items.lastOrNull{it.alive && it.visible && it!==layer && it.webView!=null && it.isCurrentView(it.webView)}
   val scroll=previous?.webView?.scrollY ?: 0
-  layer.webView?.let{view->if(scroll>0)view.scrollY=scroll}
+  val view=layer.webView
+  if(scroll>0 && view!=null && layer.isCurrentView(view))view.scrollY=scroll
   layer.visible=true
   layer.revealed=true
-  items.removeAll{it!==layer}
+  removeAllExcept(layer)
  }
+ fun isActive(layer:ReaderLayer):Boolean=layer.alive && items.contains(layer)
+ fun isLiveView(layer:ReaderLayer,view:WebView?):Boolean=
+  view!=null && readerLayerCallbackValid(layer.alive,items.contains(layer),layer.rendererGone,layer.webView===view)
+ fun liveLayer(view:WebView):ReaderLayer?=items.lastOrNull{isLiveView(it,view)}
+ fun onWebError(layer:ReaderLayer,view:WebView?):Boolean{
+  if(!isLiveView(layer,view))return false
+  return discard(layer)
+ }
+ fun onRendererGone(layer:ReaderLayer,view:WebView?):Boolean{
+  if(!isLiveView(layer,view))return false
+  layer.rendererGone=true
+  return discard(layer)
+ }
+ private fun liveView(layer:ReaderLayer):WebView?=layer.webView?.takeIf{isLiveView(layer,it)}
  fun baseWebView():WebView?=
-  items.lastOrNull{it.base && it.visible && it.scriptReady && it.webView!=null}?.webView
-   ?: items.lastOrNull{it.base && it.scriptReady && it.webView!=null}?.webView
+  items.lastOrNull{it.base && it.visible && it.scriptReady && liveView(it)!=null}?.let{liveView(it)}
+   ?: items.lastOrNull{it.base && it.scriptReady && liveView(it)!=null}?.let{liveView(it)}
  suspend fun awaitBaseWebView():WebView?=
   snapshotFlow{baseWebView()}.filterNotNull().first()
 }
@@ -518,15 +655,17 @@ private suspend fun WebView.evaluateIncrementalScript(script:String):Incremental
  }
 }
 
-private suspend fun applyIncrementalScript(view:WebView,script:String,waitMs:Long):Boolean{
+private suspend fun applyIncrementalScript(view:WebView,script:String,waitMs:Long,valid:()->Boolean):Boolean{
  val deadline=System.nanoTime()+waitMs*1_000_000L
  while(true){
+  if(!valid())return false
   when(view.evaluateIncrementalScript(script)){
    IncrementalScriptResult.OK->return true
    IncrementalScriptResult.FAIL->return false
    IncrementalScriptResult.WAIT->{
     if(System.nanoTime()>=deadline)return false
     delay(40)
+    if(!valid())return false
    }
   }
  }
@@ -535,7 +674,11 @@ private suspend fun applyIncrementalScript(view:WebView,script:String,waitMs:Lon
 private fun mailHtml(content:String,size:Int,viewport:String,dark:Boolean,nonce:String)="""<!doctype html><meta charset=utf-8><meta http-equiv="Content-Security-Policy" content="${googleIncrementalCsp(nonce)}"><meta name="viewport" content="$viewport"><style>${readerMobileStyle(size,dark)}</style>${googleIncrementalHelperTag(nonce)}<body>${trimReaderLeadingTopSpace(content)}</body>"""
 
 private fun mailWebView(
- ctx:Context,layer:ReaderLayer,onReady:()->Unit,onError:()->Unit,onLink:(Uri)->Unit
+ ctx:Context,layer:ReaderLayer,
+ onReady:()->Unit,
+ onError:(WebView)->Unit,
+ onLink:(WebView,Uri)->Unit,
+ onRendererGone:(WebView)->Unit
 ):WebView=WebView(ctx).apply{
  layoutParams=ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT)
  setBackgroundColor(android.graphics.Color.TRANSPARENT)
@@ -547,25 +690,33 @@ private fun mailWebView(
  }
  webViewClient=object:WebViewClient(){
   private var readyPosted=false
-  private fun postReady(view:WebView){
+  override fun onPageCommitVisible(view:WebView,url:String){
+   // Commit only enables incremental scripts; reveal waits for onPageFinished.
+   if(layer.isCurrentView(view))layer.scriptReady=true
+  }
+  override fun onPageFinished(view:WebView,url:String){
+   if(!layer.isCurrentView(view))return
+   layer.scriptReady=true
    if(readyPosted)return
    readyPosted=true
    // Wait for two drawn frames after onPageFinished before the height stability check.
-   view.postOnAnimation{view.postOnAnimation{onReady()}}
+   postReaderReadyFrames(view,layer,onReady)
   }
-  override fun onPageCommitVisible(view:WebView,url:String){
-   // Commit only enables incremental scripts; reveal waits for onPageFinished.
-   layer.scriptReady=true
+  override fun onReceivedError(view:WebView,r:WebResourceRequest,error:WebResourceError){
+   if(r.isForMainFrame && layer.isCurrentView(view))onError(view)
   }
-  override fun onPageFinished(view:WebView,url:String){
-   layer.scriptReady=true
-   postReady(view)
-  }
-  override fun onReceivedError(view:WebView,r:WebResourceRequest,error:WebResourceError){if(r.isForMainFrame)onError()}
   override fun shouldOverrideUrlLoading(view:WebView,r:WebResourceRequest):Boolean{
+   if(!layer.isCurrentView(view))return true
    val u=r.url
    if(r.isForMainFrame && u.toString()=="about:blank")return false
-   if(r.hasGesture()&&r.isForMainFrame&&u.scheme in listOf("https","http")&&!u.host.isNullOrBlank()&&u.userInfo==null)onLink(u)
+   if(r.hasGesture()&&r.isForMainFrame&&u.scheme in listOf("https","http")&&!u.host.isNullOrBlank()&&u.userInfo==null)onLink(view,u)
+   return true
+  }
+  override fun onRenderProcessGone(view:WebView,detail:RenderProcessGoneDetail):Boolean{
+   if(layer.webView===view && !layer.destroyed){
+    if(layer.isCurrentView(view))onRendererGone(view)
+    layer.rendererGone=true
+   }
    return true
   }
  }

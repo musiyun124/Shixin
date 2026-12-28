@@ -921,16 +921,6 @@ class MainActivity: ComponentActivity(){
        interruptSync(true)
        note=""
        open=x.identity
-       val mark = auto && x.unread
-       val oldImages = needsMailLayout(x.html)
-       if (x.body == null || oldImages) {
-           if (!busy) sync(id = x.uid, mark = mark)
-           else scope.launch {
-               // Stop waiting when the user leaves or switches away from this mail.
-               while (busy && open == x.identity) kotlinx.coroutines.delay(150)
-               if (open == x.identity && !busy) sync(id = x.uid, mark = mark)
-           }
-       } else if (mark) update(x,BatchAction.READ)
        push("reader")
    }
    fun runFolderActionNow(items:List<FolderMessage>, action:FolderAction){
@@ -1602,20 +1592,12 @@ class MainActivity: ComponentActivity(){
        val mailList=readerList.first
        val mailOrderKey=readerList.second
        val latestMailList=rememberUpdatedState(mailList)
+       val latestAccounts=rememberUpdatedState(accounts)
        val latestOpen=rememberUpdatedState(open)
        val startIndex=mailList.indexOfFirst{it.identity==open}
        if(open==0L || startIndex<0){LaunchedEffect(stack.lastOrNull(),readerReplySession==null){if(stack.lastOrNull()=="reader" && readerReplySession==null)backFrom("reader")}}
        else {
         val pagerState=rememberPagerState(initialPage=startIndex,pageCount={latestMailList.value.size})
-        // Keep the open mail pinned when the underlying list membership/order shifts;
-        // keying on identity order avoids fighting the settledPage pager sync.
-        LaunchedEffect(mailOrderKey){
-            val list=latestMailList.value
-            val index=list.indexOfFirst{it.identity==latestOpen.value}
-            if(index>=0 && index!=pagerState.currentPage && !pagerState.isScrollInProgress){
-                pagerState.scrollToPage(index)
-            }
-        }
         val translatingIds=remember{mutableStateListOf<Long>()}
         var readerTranslationEngine by remember{mutableStateOf<String?>(null)}
         LaunchedEffect(Unit){
@@ -1626,7 +1608,7 @@ class MainActivity: ComponentActivity(){
         // A previously opened pager page is not authorization to start a new request.
         // Clear Google mode only when leaving the reader or settling on a different mail;
         // an unsettled drag/scroll jitter must not cancel or clear the current translation.
-        val settledIdentity=mailList.getOrNull(pagerState.settledPage)?.identity
+        val settledIdentity=mailList.getOrNull(pagerState.settledPage)?.identity?.takeIf{it==open} ?: open.takeIf{it!=0L}
         LaunchedEffect(pagerState.settledPage,settledIdentity,stack.lastOrNull(),readerTranslationEngine){
             val drop=googleTranslatingIdsToClear(stack.lastOrNull(),readerTranslationEngine,settledIdentity,translatingIds)
             drop.forEach{translatingIds.remove(it)}
@@ -1637,33 +1619,90 @@ class MainActivity: ComponentActivity(){
             val saved=withContext(Dispatchers.IO){runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_LANGUAGE_KEY)}.getOrNull()}
             if(saved!=null && saved in TRANSLATION_LANGUAGES)translationLanguage=saved
         }
-        LaunchedEffect(pagerState){
-            snapshotFlow{pagerState.settledPage}.collect{ page->
-                val target=latestMailList.value.getOrNull(page) ?: return@collect
-                if(open!=target.identity)open=target.identity
-                if(target.body==null){
-                    val hydrated=withContext(Dispatchers.IO){runCatching{stores.db(target.slot).hydrate(target)}.getOrNull()}
-                    if(latestMailList.value.getOrNull(pagerState.settledPage)?.identity!=target.identity)return@collect
-                    if(hydrated!=null && (hydrated.body!=null || hydrated.html!=null)){
-                        if(needsMailLayout(hydrated.html)){ interruptSync(true); if(!busy)sync(id=target.uid,mark=auto && target.unread) }
-                        else if(auto && target.unread)update(target,BatchAction.READ)
-                    }else{
-                        interruptSync(true); if(!busy)sync(id=target.uid,mark=auto && target.unread)
+        // Single hydrate source: re-anchor open on route/list changes, then only settled page
+        // and its source/generation trigger disk reads. Drag jitter, prepends, reorders and
+        // same-UID source changes are revalidated before sync or mark-read.
+        LaunchedEffect(pagerState,mailOrderKey,stack.lastOrNull()=="reader"){
+            if(stack.lastOrNull()!="reader")return@LaunchedEffect
+            snapshotFlow{pagerState.isScrollInProgress}.first{!it}
+            val anchorList=latestMailList.value
+            val anchorIndex=anchorList.indexOfFirst{it.identity==latestOpen.value}
+            if(anchorIndex>=0 && anchorIndex!=pagerState.currentPage)pagerState.scrollToPage(anchorIndex)
+            snapshotFlow{
+                val list=latestMailList.value
+                val page=pagerState.settledPage
+                val mail=list.getOrNull(page)
+                val account=mail?.let{m->latestAccounts.value.firstOrNull{it.slot==m.slot}}
+                ReaderSettleKey(page,list.size,mail?.identity?:0L,mail?.sourceKey(),account?.generation)
+            }.collectLatest{ snap->
+                val plan=readerPageSettlePlan(
+                    route=stack.lastOrNull(),
+                    openIdentity=latestOpen.value,
+                    settledPage=snap.page,
+                    listSize=snap.listSize,
+                    settledIdentity=snap.identity,
+                    bodyLoaded=latestMailList.value.getOrNull(snap.page)?.body!=null,
+                )
+                val settle=plan.settleIdentity ?: return@collectLatest
+                val target=latestMailList.value.getOrNull(snap.page) ?: return@collectLatest
+                val sourceKey=snap.sourceKey ?: return@collectLatest
+                val generation=snap.generation ?: return@collectLatest
+                val targetAccount=latestAccounts.value.firstOrNull{it.slot==target.slot}
+                if(pagerState.settledPage!=snap.page ||
+                    snap.identity!=settle ||
+                    target.identity!=settle ||
+                    target.sourceKey()!=sourceKey ||
+                    targetAccount?.generation!=generation)return@collectLatest
+                if(open!=settle)open=settle
+                fun stillValid():Boolean{
+                    val list=latestMailList.value
+                    val page=pagerState.settledPage
+                    val mail=list.getOrNull(page)
+                    val account=mail?.let{m->latestAccounts.value.firstOrNull{it.slot==m.slot}}
+                    return readerSourceStillValid(
+                        route=stack.lastOrNull(),
+                        openIdentity=open,
+                        settledPage=page,
+                        listSize=list.size,
+                        settledIdentity=mail?.identity?:0L,
+                        sourceKey=mail?.sourceKey(),
+                        generation=account?.generation,
+                        targetIdentity=settle,
+                        targetSourceKey=sourceKey,
+                        targetGeneration=generation,
+                    )
+                }
+                if(!stillValid())return@collectLatest
+                var hydrated:Letter?=null
+                if(plan.hydrateIdentity!=null){
+                    hydrated=withContext(Dispatchers.IO){runCatching{stores.db(target.slot).hydrate(target)}.getOrNull()}
+                }
+                if(!stillValid())return@collectLatest
+                val live=latestMailList.value.getOrNull(pagerState.settledPage)?.takeIf{it.identity==settle} ?: return@collectLatest
+                val bodyPresent=if(plan.hydrateIdentity!=null) (hydrated?.body!=null || hydrated?.html!=null) else live.body!=null
+                val html=if(plan.hydrateIdentity!=null) hydrated?.html else live.html
+                when(readerPostHydrateAction(bodyPresent,needsMailLayout(html),live.unread,auto)){
+                    ReaderPostAction.SYNC->{
+                        interruptSync(true)
+                        if(busy){
+                            snapshotFlow{busy}.first{!it}
+                            if(!stillValid())return@collectLatest
+                        }
+                        val syncMail=latestMailList.value.getOrNull(pagerState.settledPage)?.takeIf{it.identity==settle} ?: return@collectLatest
+                        if(!busy)sync(id=syncMail.uid,mark=auto && syncMail.unread)
                     }
-                }else if(needsMailLayout(target.html)){
-                    interruptSync(true); if(!busy)sync(id=target.uid,mark=auto && target.unread)
-                }else if(auto && target.unread)update(target,BatchAction.READ)
+                    ReaderPostAction.MARK_READ->update(live,BatchAction.READ)
+                    ReaderPostAction.NONE->Unit
+                }
             }
         }
-        val current=mailList.getOrNull(pagerState.currentPage) ?: mailList.getOrNull(startIndex) ?: mailList.first()
+        // Never follow currentPage during an unsettled drag: keep the open mail's export/translation scope.
+        val current=mailList.getOrNull(pagerState.settledPage)?.takeIf{it.identity==open}
+            ?: mailList.firstOrNull{it.identity==open}
+            ?: mailList.getOrNull(startIndex) ?: mailList.first()
         val acc=accounts.firstOrNull{it.slot==current.slot}
         if(acc==null){LaunchedEffect(stack.lastOrNull(),readerReplySession==null){if(stack.lastOrNull()=="reader" && readerReplySession==null)backFrom("reader")}}
         else {
-         LaunchedEffect(stack.lastOrNull(),current.identity,current.slot,current.body==null){
-             if(stack.lastOrNull()=="reader" && current.body==null){
-                 withContext(Dispatchers.IO){runCatching{stores.db(current.slot).hydrate(current)}.getOrNull()}
-             }
-         }
          val exportVisible=remember(current.identity){mutableStateOf(false)}
          var exportMemory by remember(current.identity){mutableStateOf<ExportTranslationMemory?>(null)}
          var exportLiveVersion by remember(current.identity){mutableStateOf("")}
@@ -1741,12 +1780,28 @@ class MainActivity: ComponentActivity(){
            )
           }
          ){pad->
-          // Pre-compose adjacent pages so their WebViews finish layout before the swipe reaches them.
-          HorizontalPager(state=pagerState,modifier=Modifier.fillMaxSize(),pageSpacing=12.dp,beyondViewportPageCount=1){ page->
+          // Keep one lightweight adjacent placeholder per side for smooth dragging; only the settled open mail renders fully.
+          HorizontalPager(state=pagerState,key={ page->latestMailList.value.getOrNull(page)?.identity ?: page },modifier=Modifier.fillMaxSize(),pageSpacing=12.dp,beyondViewportPageCount=1){ page->
            val mail=latestMailList.value.getOrNull(page)
            val pageAcc=if(mail==null)null else accounts.firstOrNull{it.slot==mail.slot}
            if(mail!=null && pageAcc!=null){
             val readerScroll=key(mail.identity){rememberScrollState()}
+            val pageRole=readerPageRole(stack.lastOrNull(),open,mail.identity,pagerState.settledPage,page,latestMailList.value.size)
+            if(pageRole!=ReaderPageRole.FULL){
+             if(pageRole==ReaderPageRole.PLACEHOLDER){
+              val placeholderShown=contactDisplay(mail.from,senderLabel(mail.from),contactBook,ownAddresses)
+              val placeholderSummary=remember(mail.identity,mail.preview,mail.body){readerPlaceholderSummary(mail.preview,mail.body)}
+              Column(Modifier.fillMaxSize().padding(start=12.dp,end=12.dp,top=pad.calculateTopPadding()+8.dp,bottom=pad.calculateBottomPadding()+16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+               T(mail.title,22,true,lines=2)
+               Row(verticalAlignment=Alignment.CenterVertically){
+                T(placeholderShown.name,16,true,a,Modifier.weight(1f,fill=false))
+                T(stamp(mail.time),12,c=muted)
+               }
+               if(placeholderSummary.isNotEmpty())T(placeholderSummary,15,c=muted,lines=4)
+              }
+             }
+             return@HorizontalPager
+            }
             var details by remember(mail.identity){mutableStateOf(false)}
             val pageTranslating=mail.identity in translatingIds
             val googleActive=pageTranslating && readerTranslationEngine=="google"
