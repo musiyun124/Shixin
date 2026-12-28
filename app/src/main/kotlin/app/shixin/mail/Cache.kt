@@ -73,6 +73,7 @@ internal class Cache(ctx:Context,val slot:Int){
   bodyMemory.remove(uid)?.let{bodyMemoryChars-=it.chars}
  }
  private fun clearBodyMemoryLocked(){bodyMemory.clear();bodyMemoryChars=0}
+ fun trimBodyMemory(){synchronized(lock){clearBodyMemoryLocked()}}
  private fun rememberBodyLocked(mail:Letter,plain:String?,html:String?){
   forgetBodyLocked(mail.uid)
   val chars=(plain?.length?:0)+(html?.length?:0)

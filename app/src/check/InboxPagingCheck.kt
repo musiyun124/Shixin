@@ -1,0 +1,278 @@
+package app.shixin.mail
+
+import java.util.Calendar
+
+private fun InboxPageData.identities(): List<Long> =
+    groups.values.flatten().flatMap { it.mails }.map { it.identity }
+
+fun main() {
+    val now = Calendar.getInstance().apply {
+        clear()
+        set(2026, Calendar.DECEMBER, 28, 12, 0, 0)
+    }.timeInMillis
+
+    // orderedInboxLetters / lettersFor: stable time descending across accounts.
+    val o1 = Letter(1L, "A <a@example.com>", "A1", now - 2000, false, false, "a1", slot = 0)
+    val o2 = Letter(2L, "B <b@example.com>", "A2", now - 1000, false, false, "a2", slot = 0)
+    val o6 = Letter(3L, "C <c@example.com>", "A3", now - 2000, false, false, "a3", slot = 0)
+    val o3 = Letter(1L, "D <d@example.com>", "B1", now - 1000, true, false, "b1", slot = 1)
+    val o4 = Letter(2L, "E <e@example.com>", "B2", now - 2000, false, true, "b2", slot = 1)
+    val o5 = Letter(1L, "F <f@example.com>", "C1", now - 2000, false, false, "c1", slot = 2)
+    val orderAccounts = listOf(
+        Account(0, "a@example.com", false, 0, listOf(o1, o2, o6)),
+        Account(1, "b@example.com", false, 0, listOf(o3, o4)),
+        Account(2, "c@example.com", false, 0, listOf(o5))
+    )
+    val ordered = orderedInboxLetters(orderAccounts)
+    val expectedOrder = listOf(o2.identity, o3.identity, o1.identity, o6.identity, o4.identity, o5.identity)
+    check(ordered.map { it.identity } == expectedOrder)
+    check(ordered.map { it.identity }.distinct().size == ordered.size)
+    val orderSnap = InboxSnapshot(orderAccounts)
+    check(orderSnap.letters == ordered)
+    check(orderSnap.lettersFor(-1) == ordered)
+    check(orderSnap.lettersFor(0).map { it.identity } == listOf(o2.identity, o1.identity, o6.identity))
+    check(orderSnap.lettersFor(1).map { it.identity } == listOf(o3.identity, o4.identity))
+    check(orderSnap.lettersFor(2).map { it.identity } == listOf(o5.identity))
+    check(orderSnap.lettersFor(9).isEmpty())
+
+    // LocalInboxPager paging, idempotence and invalid page size.
+    val mails = (1..5).map { i ->
+        Letter(
+            uid = i.toLong(),
+            from = "Sender $i <s$i@example.com>",
+            title = "Mail $i",
+            time = now - i * 1000L,
+            unread = i % 2 == 0,
+            star = false,
+            body = "body $i"
+        )
+    }
+    val pager = LocalInboxPager(mails, 0, ContactBook(), false, 2, now)
+    val p1 = pager.ensurePages(1)
+    check(p1.loadedPages == 1 && p1.loadedMails == 2 && p1.totalMails == 5 && p1.hasMore)
+    check(pager.loadedPages == 1 && pager.loadedMails == 2 && pager.totalMails == 5 && pager.hasMore)
+    check(p1.identities() == mails.take(2).map { it.identity })
+    val p2 = pager.ensurePages(2)
+    check(p2.loadedPages == 2 && p2.loadedMails == 4 && p2.totalMails == 5 && p2.hasMore)
+    check(p2.identities() == mails.take(4).map { it.identity })
+    val p3 = pager.ensurePages(3)
+    check(p3.loadedPages == 3 && p3.loadedMails == 5 && p3.totalMails == 5 && !p3.hasMore)
+    check(p3.identities() == mails.map { it.identity })
+    val p4 = pager.ensurePages(4)
+    check(p4.loadedPages == 3 && p4.loadedMails == 5 && p4.totalMails == 5 && !p4.hasMore)
+    val p10 = pager.ensurePages(10)
+    check(p10.loadedPages == 3 && p10.loadedMails == 5 && p10.totalMails == 5 && !p10.hasMore)
+    check(p10.identities() == mails.map { it.identity })
+    check(p10.identities().distinct().size == 5)
+    check(runCatching { LocalInboxPager(mails, 0, ContactBook(), false, 0, now) }.isFailure)
+    check(runCatching { LocalInboxPager(mails, 0, ContactBook(), false, -2, now) }.isFailure)
+
+    // inboxPreloadDue boundaries.
+    check(!inboxPreloadDue(0, 0))
+    check(!inboxPreloadDue(-1, 0))
+    check(!inboxPreloadDue(5, 0))
+    check(!inboxPreloadDue(-1, 10))
+    check(!inboxPreloadDue(-5, 10))
+    check(!inboxPreloadDue(1, 10))
+    check(inboxPreloadDue(2, 10))
+    check(inboxPreloadDue(3, 10))
+    check(inboxPreloadDue(9, 10))
+    check(inboxPreloadDue(4, 5))
+    check(inboxPreloadDue(0, 8))
+    check(inboxPreloadDue(1, 3, threshold = 2))
+    check(!inboxPreloadDue(0, 3, threshold = 2))
+    check(!inboxPreloadDue(0, 10, threshold = 0))
+    check(!inboxPreloadDue(8, 10, threshold = 0))
+    check(!inboxPreloadDue(8, 10, threshold = -2))
+    check(inboxPreloadDue(4, 5, threshold = 0))
+    check(inboxPreloadDue(4, 5, threshold = -3))
+
+    // VIP filter runs before paging and subject aggregation.
+    val vipBook = ContactBook(people = listOf(
+        SavedContact(name = "Alice VIP", emails = listOf("Alice@Example.com", "ALIAS@Example.org"), vip = true),
+        SavedContact(name = "Bob", emails = listOf("bob@example.com")),
+        SavedContact(name = "Former", emails = listOf("former@example.com"), vip = false)
+    ))
+    val v1 = Letter(1L, "Alice <alice@example.com>", "Re: Project Sync", now - 1000, false, true, "vip body 1", slot = 0)
+    val v2 = Letter(2L, "Bob <bob@example.com>", "Project Sync", now - 2000, true, true, "non vip body", slot = 0)
+    val v3 = Letter(3L, "Alias <alias@example.org>", "回复：Project Sync", now - 3000, true, false, "vip body 3", slot = 1)
+    val v4 = Letter(4L, "Lookalike <alice@example.com.evil>", "Project Sync", now - 4000, false, true, "forged body", slot = 0)
+    val v5 = Letter(5L, "Alice <alice@example.com>", "Project Sync", now - 5000, false, false, "vip body 5", slot = 0)
+    val v6 = Letter(6L, "Former <former@example.com>", "Other", now - 6000, true, false, "non vip former", slot = 2)
+    val vipFilter = checkNotNull(MailTab.VIP.inboxFilter)
+    check(vipFilter == 3)
+    val vipPager = LocalInboxPager(listOf(v1, v2, v3, v4, v5, v6), vipFilter, vipBook, true, 2, now)
+    check(vipPager.filteredLetters().map { it.identity } == listOf(v1.identity, v3.identity, v5.identity))
+    val vipPage1 = vipPager.ensurePages(1)
+    check(vipPage1.loadedPages == 1 && vipPage1.loadedMails == 2 && vipPage1.totalMails == 3 && vipPage1.hasMore)
+    val vipThreads1 = vipPage1.groups.values.flatten()
+    check(vipThreads1.size == 1 && vipThreads1.single().key == "t:project sync")
+    check(vipThreads1.single().mails.map { it.identity } == listOf(v1.identity, v3.identity))
+    check(vipThreads1.single().mails.none { it.uid in setOf(2L, 4L, 6L) })
+    val vipRows = vipPager.threadRows(subjectKey("Re: Project Sync"))
+    check(vipRows.map { it.mail.identity } == listOf(v1.identity, v3.identity, v5.identity))
+    check(vipRows.none { it.mail.uid in setOf(2L, 4L, 6L) })
+    val vipPage2 = vipPager.ensurePages(2)
+    check(vipPage2.loadedPages == 2 && vipPage2.loadedMails == 3 && vipPage2.totalMails == 3 && !vipPage2.hasMore)
+    val vipThreads2 = vipPage2.groups.values.flatten()
+    check(vipThreads2.size == 1)
+    val vipThread = vipThreads2.single()
+    check(vipThread.key == "t:project sync" && vipThread.count == 3 && vipThread.latest.mail === v1)
+    check(vipThread.mails.map { it.identity } == listOf(v1.identity, v3.identity, v5.identity))
+    check(vipThread.mails.map { it.identity }.distinct().size == 3)
+    check(vipThread.mails.none { it.uid in setOf(2L, 4L, 6L) })
+    check(vipPager.threadRows(subjectKey("Re: Project Sync")).map { it.mail.identity } ==
+        listOf(v1.identity, v3.identity, v5.identity))
+
+    // Subject aggregation across pages, prefixes, and empty subjects.
+    val s1 = Letter(1L, "A <a@example.com>", "Re: Weekly Report", now - 1000, false, false, "b1", slot = 0)
+    val s2 = Letter(2L, "B <b@example.com>", "Other", now - 2000, false, false, "b2", slot = 0)
+    val s3 = Letter(3L, "C <c@example.com>", "回复：Weekly Report", now - 3000, true, false, "b3", slot = 1)
+    val s4 = Letter(4L, "D <d@example.com>", "", now - 4000, false, false, "b4", slot = 0)
+    val s5 = Letter(5L, "E <e@example.com>", "  ", now - 5000, false, false, "b5", slot = 0)
+    val s6 = Letter(6L, "F <f@example.com>", "FW: weekly report", now - 6000, false, true, "b6", slot = 1)
+    val aggPager = LocalInboxPager(listOf(s1, s2, s3, s4, s5, s6), 0, ContactBook(), true, 2, now)
+    val aggPartial = aggPager.ensurePages(1)
+    val partialWeekly = aggPartial.groups.values.flatten().single { it.key == "t:weekly report" }
+    check(partialWeekly.count == 1 && partialWeekly.mails.single().identity == s1.identity)
+    val aggFull = aggPager.ensurePages(3)
+    check(aggFull.loadedPages == 3 && aggFull.loadedMails == 6 && aggFull.totalMails == 6 && !aggFull.hasMore)
+    val aggThreads = aggFull.groups.values.flatten()
+    val weekly = aggThreads.single { it.key == "t:weekly report" }
+    check(weekly.mails.map { it.identity } == listOf(s1.identity, s3.identity, s6.identity))
+    check(weekly.mails.map { it.identity }.distinct().size == 3)
+    check(weekly.count == 3 && weekly.latest.mail === s1)
+    check(aggThreads.size == 4)
+    val empty4 = aggThreads.single { it.key == "m:${s4.identity}" }
+    val empty5 = aggThreads.single { it.key == "m:${s5.identity}" }
+    check(!empty4.isThread && empty4.mails.single().identity == s4.identity)
+    check(!empty5.isThread && empty5.mails.single().identity == s5.identity)
+    check(empty4.key != empty5.key)
+    check(aggThreads.flatMap { it.mails }.map { it.identity }.distinct().size == 6)
+
+    // updateSource: loadedPages kept, row reuse, sameContent flag change, delete/add.
+    val u1 = Letter(1L, "A <a@example.com>", "First", now - 1000, true, false, "body one", slot = 0)
+    val u2 = Letter(2L, "B <b@example.com>", "Second", now - 2000, false, true, "body two", slot = 0)
+    val u3 = Letter(3L, "C <c@example.com>", "Third", now - 3000, false, false, "body three", slot = 0)
+    val u4 = Letter(4L, "D <d@example.com>", "Fourth", now - 4000, true, false, "body four", slot = 0)
+    val u5 = Letter(5L, "E <e@example.com>", "Fifth", now - 5000, false, false, "body five", slot = 0)
+    val updatePager = LocalInboxPager(listOf(u1, u2, u3, u4, u5), 0, ContactBook(), false, 2, now)
+    val firstPage = updatePager.ensurePages(2)
+    val initialRows = firstPage.groups.values.flatten().map { it.latest }
+    check(initialRows.map { it.mail.identity } == listOf(u1.identity, u2.identity, u3.identity, u4.identity))
+    check(firstPage.loadedPages == 2 && firstPage.loadedMails == 4 && firstPage.totalMails == 5)
+    val sameSource = updatePager.updateSource(listOf(u1, u2, u3, u4, u5))
+    check(sameSource.loadedPages == 2 && sameSource.loadedMails == 4 && sameSource.totalMails == 5 && sameSource.hasMore)
+    val sameRows = sameSource.groups.values.flatten().map { it.latest }
+    check(sameRows.size == 4)
+    for (i in 0 until 4) check(sameRows[i] === initialRows[i])
+    val flagsChanged = u2.copy(unread = true, star = false)
+    check(flagsChanged.sameContent(u2) && flagsChanged != u2)
+    val flagUpdate = updatePager.updateSource(listOf(u1, flagsChanged, u3, u4, u5))
+    check(flagUpdate.loadedPages == 2 && flagUpdate.loadedMails == 4 && flagUpdate.totalMails == 5)
+    val flagRows = flagUpdate.groups.values.flatten().map { it.latest }
+    check(flagRows.size == 4)
+    check(flagRows[0] === initialRows[0])
+    check(flagRows[1] !== initialRows[1])
+    check(flagRows[1].mail === flagsChanged)
+    check(flagRows[1].mail.unread && !flagRows[1].mail.star)
+    check(flagRows[1].snippet === initialRows[1].snippet)
+    check(flagRows[1].subject === initialRows[1].subject)
+    check(flagRows[2] === initialRows[2])
+    check(flagRows[3] === initialRows[3])
+    val added = Letter(6L, "F <f@example.com>", "Inserted", now - 1500, false, false, "body six", slot = 0)
+    val afterUpdate = updatePager.updateSource(listOf(u1, added, u3, u4, u5))
+    check(afterUpdate.loadedPages == 2 && afterUpdate.loadedMails == 4 && afterUpdate.totalMails == 5 && afterUpdate.hasMore)
+    val afterRows = afterUpdate.groups.values.flatten().map { it.latest }
+    check(afterRows.map { it.mail.identity } == listOf(u1.identity, added.identity, u3.identity, u4.identity))
+    check(afterRows.none { it.mail.identity == u2.identity })
+    check(afterRows[0] === initialRows[0])
+    check(afterRows[1].mail === added)
+    check(afterRows[2] === initialRows[2])
+    check(afterRows[3] === initialRows[3])
+    val afterAll = updatePager.ensurePages(3)
+    check(afterAll.loadedPages == 3 && afterAll.loadedMails == 5 && afterAll.totalMails == 5 && !afterAll.hasMore)
+    check(afterAll.identities() == listOf(u1.identity, added.identity, u3.identity, u4.identity, u5.identity))
+    check(afterAll.identities().none { it == u2.identity })
+
+    // InboxSnapshot lightweight materialization, optimistic batches, withUpdated and reloaded reuse.
+    val n1 = Letter(1L, "Alice <alice@example.com>", "One", now - 1000, true, false, "body one", slot = 0)
+    val n2 = Letter(2L, "Bob <bob@example.com>", "Two", now - 2000, false, true, "body two", slot = 0)
+    val n3 = Letter(1L, "Carol <carol@example.com>", "Three", now - 3000, true, false, "body three", slot = 1)
+    val n4 = Letter(2L, "Dan <dan@example.com>", "Four", now - 4000, false, false, "body four", slot = 1)
+    val acc0 = Account(0, "first@example.com", false, 0, listOf(n1, n2))
+    val acc1 = Account(1, "second@example.com", false, 0, listOf(n3, n4))
+    val snap = InboxSnapshot(listOf(acc0, acc1))
+    val expectedLetters = listOf(n1, n2, n3, n4)
+    check(snap.letters == expectedLetters)
+    check(snap.lettersFor(-1) == expectedLetters)
+    check(snap.lettersFor(0) == listOf(n1, n2))
+    check(snap.lettersFor(1) == listOf(n3, n4))
+    check(snap.lettersFor(2).isEmpty())
+    val snapRows = snap.rowsFor(-1)
+    check(snap.rowsFor(-1) === snapRows)
+    check(snapRows.map { it.mail } == expectedLetters)
+    check(snap.rowsFor(0).map { it.mail } == listOf(n1, n2))
+    check(snap.rowsFor(1).map { it.mail } == listOf(n3, n4))
+    check(snap.rowsFor(0)[0] === snapRows[0])
+    check(snap.rowsFor(1)[0] === snapRows[2])
+    val readSnap = snap.optimisticBatch(listOf(n1), BatchAction.READ)
+    check(readSnap.letters.map { it.identity } == expectedLetters.map { it.identity })
+    check(!readSnap.letters.first().unread && !readSnap.letters.first().star)
+    check(!readSnap.rowsFor(-1).first().mail.unread)
+    check(readSnap.rowsFor(-1)[1] === snapRows[1])
+    val starSnap = snap.optimisticBatch(listOf(n4), BatchAction.STAR)
+    check(starSnap.letters.map { it.identity } == expectedLetters.map { it.identity })
+    check(starSnap.letters.last().star)
+    check(starSnap.rowsFor(1).last().mail.star)
+    check(starSnap.rowsFor(-1)[0] === snapRows[0])
+    val trashSnap = snap.optimisticBatch(listOf(n2, n3), BatchAction.TRASH)
+    check(trashSnap.letters.map { it.identity } == listOf(n1.identity, n4.identity))
+    check(trashSnap.rowsFor(-1).map { it.mail.identity } == listOf(n1.identity, n4.identity))
+    check(trashSnap.rowsFor(0).map { it.mail.identity } == listOf(n1.identity))
+    check(trashSnap.rowsFor(1).map { it.mail.identity } == listOf(n4.identity))
+    check(trashSnap.rowsFor(-1)[0] === snapRows[0] && trashSnap.rowsFor(-1)[1] === snapRows[3])
+    check(trashSnap.accounts[0].messages.map { it.identity } == listOf(n1.identity))
+    check(trashSnap.accounts[1].messages.map { it.identity } == listOf(n4.identity))
+    val n5 = Letter(3L, "Eve <eve@example.com>", "Five", now, true, false, "body five", slot = 0)
+    val addedSnap = snap.withUpdated(n5)
+    check(addedSnap.lettersFor(-1).map { it.identity } ==
+        listOf(n5.identity, n1.identity, n2.identity, n3.identity, n4.identity))
+    check(addedSnap.lettersFor(0).map { it.identity } == listOf(n5.identity, n1.identity, n2.identity))
+    check(addedSnap.lettersFor(-1).first() == n5 && addedSnap.lettersFor(-1).first().unread)
+    check(addedSnap.rowsFor(-1).map { it.mail.identity } ==
+        listOf(n5.identity, n1.identity, n2.identity, n3.identity, n4.identity))
+    check(addedSnap.rowsFor(0).map { it.mail.identity } == listOf(n5.identity, n1.identity, n2.identity))
+    val flaggedSnap = snap.withUpdated(n1.copy(unread = false, star = true))
+    check(flaggedSnap.letters.map { it.identity } == expectedLetters.map { it.identity })
+    check(!flaggedSnap.letters.first().unread && flaggedSnap.letters.first().star)
+    val flaggedRow = flaggedSnap.rowsFor(-1).first()
+    check(!flaggedRow.mail.unread && flaggedRow.mail.star)
+    check(flaggedRow.snippet === snapRows[0].snippet && flaggedRow.subject === snapRows[0].subject)
+    check(flaggedSnap.rowsFor(-1)[1] === snapRows[1])
+    val reloadSame = snap.reloaded(listOf(acc0, acc1))
+    check(reloadSame.letters == expectedLetters)
+    check(reloadSame.rowsFor(-1) === snapRows)
+    val changedN2 = n2.copy(unread = true)
+    val editedReload = snap.reloaded(listOf(acc0.copy(messages = listOf(n1, changedN2)), acc1))
+    val editedRows = editedReload.rowsFor(-1)
+    check(editedRows.size == 4)
+    check(editedRows[0] === snapRows[0])
+    check(editedRows[1] !== snapRows[1])
+    check(editedRows[1].mail === changedN2 && editedRows[1].mail.unread && editedRows[1].mail.star)
+    check(editedRows[1].snippet === snapRows[1].snippet && editedRows[1].subject === snapRows[1].subject)
+    check(editedRows[2] === snapRows[2] && editedRows[3] === snapRows[3])
+    check(editedReload.letters[1] === changedN2)
+    val n6 = Letter(3L, "Fay <fay@example.com>", "Six", now - 500, false, false, "body six", slot = 1)
+    val addedReload = snap.reloaded(listOf(acc0, acc1.copy(messages = acc1.messages + n6)))
+    val addedReloadRows = addedReload.rowsFor(-1)
+    check(addedReloadRows.size == 5)
+    check(addedReloadRows.first().mail.identity == n6.identity)
+    val addedById = addedReloadRows.associateBy { it.mail.identity }
+    check(addedById.getValue(n1.identity) === snapRows[0])
+    check(addedById.getValue(n2.identity) === snapRows[1])
+    check(addedById.getValue(n3.identity) === snapRows[2])
+    check(addedById.getValue(n4.identity) === snapRows[3])
+
+    println("InboxPaging: ordering, paging, preload boundaries, VIP filtering, threads, updateSource and snapshot reuse OK")
+}

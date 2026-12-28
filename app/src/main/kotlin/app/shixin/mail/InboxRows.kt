@@ -38,6 +38,12 @@ internal fun mergeMailRows(previous: List<Letter>, requested: Set<Long>, found: 
 
 internal data class MailBaseline(val snapshot: InboxSnapshot, val version: Long)
 
+internal fun inboxRowStamp(time: Long, format: SimpleDateFormat): String =
+    if (time == 0L) "" else format.format(Date(time))
+
+internal fun inboxRowStamp(time: Long): String =
+    if (time == 0L) "" else SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(time))
+
 private fun prepareRows(accounts: List<Account>, previous: List<InboxRow>): List<InboxRow> {
     val byId = previous.associateBy { it.mail.identity }
     val format by lazy(LazyThreadSafetyMode.NONE) { SimpleDateFormat("MM-dd HH:mm", Locale.CHINA) }
@@ -47,17 +53,49 @@ private fun prepareRows(accounts: List<Account>, previous: List<InboxRow>): List
         when {
             old?.mail === mail -> old
             old != null && old.mail.sameContent(mail) -> InboxRow(mail, "", old)
-            else -> InboxRow(mail, if (mail.time == 0L) "" else format.format(Date(mail.time)))
+            else -> InboxRow(mail, inboxRowStamp(mail.time, format))
         }
     }
 }
 
-internal class InboxSnapshot private constructor(val accounts: List<Account>, private val all: List<InboxRow>) {
-    constructor(accounts: List<Account>) : this(accounts, prepareRows(accounts, emptyList()))
+internal class InboxSnapshot private constructor(
+    val accounts: List<Account>,
+    val letters: List<Letter>,
+    private var previousRows: List<InboxRow>? = null,
+    private var previousSnapshot: java.lang.ref.WeakReference<InboxSnapshot>? = null,
+    initialRows: List<InboxRow>? = null
+) {
+    constructor(accounts: List<Account>) : this(accounts, orderedInboxLetters(accounts))
 
-    fun rowsFor(slot: Int): List<InboxRow> = if (slot < 0) all else all.filter { it.mail.slot == slot }
+    @Volatile private var materialized: List<InboxRow>? = initialRows
+
+    fun lettersFor(slot: Int): List<Letter> =
+        if (slot < 0) letters else letters.filter { it.slot == slot }
+
+    private fun materialize(): List<InboxRow> {
+        materialized?.let { return it }
+        synchronized(this) {
+            materialized?.let { return it }
+            val prior = previousRows ?: previousSnapshot?.get()?.materialized
+            val built = prepareRows(accounts, prior ?: emptyList())
+            materialized = built
+            previousRows = null
+            previousSnapshot = null
+            return built
+        }
+    }
+
+    fun rowsFor(slot: Int): List<InboxRow> {
+        val all = materialize()
+        return if (slot < 0) all else all.filter { it.mail.slot == slot }
+    }
 
     fun reloaded(next: List<Account>): InboxSnapshot {
+        val oldRows = materialized
+        val nextLetters = orderedInboxLetters(next)
+        if (oldRows == null) {
+            return InboxSnapshot(next, nextLetters, previousSnapshot = java.lang.ref.WeakReference(this))
+        }
         // UID/flag changes usually preserve the exact ordering. Reuse the
         // prepared rows even on the worker, without sorting the whole inbox.
         val edits = mutableMapOf<Long, Letter>()
@@ -71,13 +109,14 @@ internal class InboxSnapshot private constructor(val accounts: List<Account>, pr
                 old.identity == mail.identity && old.time == mail.time
             })
         }
-        if (!sameOrder) return InboxSnapshot(next, prepareRows(next, all))
-        if (edits.isEmpty()) return InboxSnapshot(next, all)
-        return InboxSnapshot(next, all.map { row ->
+        if (!sameOrder) return InboxSnapshot(next, nextLetters, previousRows = oldRows)
+        if (edits.isEmpty()) return InboxSnapshot(next, nextLetters, initialRows = oldRows)
+        val patched = oldRows.map { row ->
             val mail = edits[row.mail.identity] ?: return@map row
             if (row.mail.sameContent(mail)) InboxRow(mail, "", row)
             else InboxRow(mail, if (mail.time == 0L) "" else "${row.date} ${row.time}")
-        })
+        }
+        return InboxSnapshot(next, nextLetters, initialRows = patched)
     }
 
     // Flags and removals cannot change time order. Patch both views with the
@@ -94,9 +133,33 @@ internal class InboxSnapshot private constructor(val accounts: List<Account>, pr
                 else mail.afterBatch(action).also { edits[mail.identity] = it }
             })
         }
-        return InboxSnapshot(next, all.mapNotNull { row ->
+        val nextLetters = letters.mapNotNull { mail ->
+            if (mail.identity in edits) edits[mail.identity] else mail
+        }
+        val oldRows = materialized
+        if (oldRows == null) {
+            return InboxSnapshot(next, nextLetters, previousSnapshot = java.lang.ref.WeakReference(this))
+        }
+        val patched = oldRows.mapNotNull { row ->
             if (row.mail.identity !in edits) row else edits[row.mail.identity]?.let { InboxRow(it, "", row) }
-        })
+        }
+        return InboxSnapshot(next, nextLetters, initialRows = patched)
+    }
+
+    internal fun updated(mail: Letter): InboxSnapshot {
+        val next = accounts.map { acc ->
+            if (acc.slot != mail.slot) acc else {
+                val slotMail = mail.copy(slot = acc.slot)
+                val exists = acc.messages.any { it.uid == mail.uid }
+                val messages = if (exists) acc.messages.map { if (it.uid == mail.uid) slotMail else it }
+                               else acc.messages + slotMail
+                acc.copy(messages = messages)
+            }
+        }
+        val nextLetters = orderedInboxLetters(next)
+        val oldRows = materialized
+        return if (oldRows != null) InboxSnapshot(next, nextLetters, previousRows = oldRows)
+               else InboxSnapshot(next, nextLetters, previousSnapshot = java.lang.ref.WeakReference(this))
     }
 }
 
@@ -247,13 +310,4 @@ internal fun selectedThreadMail(groups: Map<String, List<InboxThread>>, ids: Set
 // Apply both flags only when both fields are intentionally being replaced.
 internal fun Letter.withFlagsFrom(flags: Letter): Letter = copy(unread = flags.unread, star = flags.star)
 
-internal fun InboxSnapshot.withUpdated(mail: Letter): InboxSnapshot =
-    InboxSnapshot(accounts.map { acc ->
-        if (acc.slot != mail.slot) acc else {
-            val slotMail = mail.copy(slot = acc.slot)
-            val exists = acc.messages.any { it.uid == mail.uid }
-            val messages = if (exists) acc.messages.map { if (it.uid == mail.uid) slotMail else it }
-                           else acc.messages + slotMail
-            acc.copy(messages = messages)
-        }
-    })
+internal fun InboxSnapshot.withUpdated(mail: Letter): InboxSnapshot = updated(mail)

@@ -17,6 +17,7 @@ internal class Accounts(private val ctx:Context){
  }
  private val slots=java.util.concurrent.ConcurrentHashMap<Int,Cache>()
  fun db(i:Int)=slots.computeIfAbsent(i){Cache(ctx,it)}
+ fun trimMemory(){for(cache in slots.values) runCatching{ cache.trimBodyMemory() }}
  private fun slotIds():List<Int>{
   val ids=ctx.databaseList().mapNotNull{Regex("mail-([0-9]+)[.]db").matchEntire(it)?.groupValues?.get(1)?.toIntOrNull()}
   return (listOf(0)+ids).distinct().sorted()

@@ -44,4 +44,100 @@ fun main() = runBlocking {
         "hidden", false, debounceMillis = 0L, loadBodies = loader)
     check(requested == listOf(3L) && filtered.groups.isEmpty())
     println("MailSearch: debounce cancellation, local body, encrypted body loader, grouping, filters and folder scope OK")
+    val now = System.currentTimeMillis()
+    val book = ContactBook(people = listOf(
+        SavedContact(name = "Alice VIP", emails = listOf("Alice@Example.com", "ALIAS@Example.org"), vip = true),
+        SavedContact(name = "Bob", emails = listOf("bob@example.com"), vip = false)
+    ))
+    val l1 = Letter(1L, "Alice <alice@example.com>", "Re: Project Alpha", now - 1000L, true, false, body = null, slot = 0)
+    val l2 = Letter(2L, "Bob <bob@example.com>", "Weekly Needle Report", now - 2000L, false, true, body = null, slot = 0)
+    val l3 = Letter(3L, "Carol <carol@example.com>", "Re: Project Alpha", now - 3000L, false, false, body = "already needle loaded", slot = 0)
+    val l4 = Letter(4L, "Needle Sender <needle@example.org>", "Hello", now - 4000L, true, false, body = null, slot = 1)
+    val l5 = Letter(5L, "Eve <eve@example.com>", "Misc", now - 5000L, false, false, body = null, slot = 0)
+    val l6 = Letter(6L, "Frank <frank@example.com>", "Other", now - 6000L, false, false, body = "plain", slot = 0)
+    val letters = listOf(l1, l2, l3, l4, l5, l6)
+    var requestedUids: List<Long> = emptyList()
+    val letterLoader: suspend (List<Letter>) -> Map<Long, String> = { mails ->
+        requestedUids = mails.map { it.uid }
+        buildMap<Long, String> {
+            for (mail in mails) {
+                when (mail.uid) {
+                    1L -> put(mail.identity, "hidden needle body")
+                    5L -> put(mail.identity, "no match here")
+                }
+            }
+        }
+    }
+    val fullText = searchLoadedLetters(letters, pages, MailTab.ALL, book, "  NEEDLE  ", false,
+        debounceMillis = 0L, loadBodies = letterLoader)
+    check(requestedUids == listOf(1L, 2L, 4L, 5L))
+    check(fullText.folder.isEmpty())
+    val fullThreads = fullText.groups.values.flatten()
+    check(fullThreads.map { it.mails.single().uid } == listOf(1L, 2L, 3L, 4L))
+    val fullByUid = fullThreads.associateBy { it.mails.single().uid }
+    check(fullByUid.keys == setOf(1L, 2L, 3L, 4L))
+    check(fullByUid.getValue(1L).mails.single().body == "hidden needle body")
+    check(fullByUid.getValue(2L).mails.single().body == null)
+    check(fullByUid.getValue(3L).mails.single().body == "already needle loaded")
+    check(fullByUid.getValue(4L).mails.single().body == null)
+    val aggregatedLetters = searchLoadedLetters(letters, pages, MailTab.ALL, book, "needle", true,
+        debounceMillis = 0L, loadBodies = letterLoader)
+    check(requestedUids == listOf(1L, 2L, 4L, 5L))
+    check(aggregatedLetters.folder.isEmpty())
+    val aggThreads = aggregatedLetters.groups.values.flatten()
+    check(aggThreads.size == 3)
+    val projectThread = aggThreads.single { it.key == "t:project alpha" }
+    check(projectThread.mails.map { it.uid } == listOf(1L, 3L))
+    check(projectThread.latest.mail.uid == 1L)
+    check(projectThread.count == 2 && projectThread.isThread)
+    check(aggThreads.flatMap { it.mails }.map { it.uid }.distinct().size == 4)
+    check(aggThreads.flatMap { it.mails }.map { it.uid }.toSet() == setOf(1L, 2L, 3L, 4L))
+    val f10 = Letter(10L, "Alice <alice@example.com>", "Status", now - 1000L, true, false, body = null, slot = 0)
+    val f11 = Letter(11L, "Alice <alice@example.com>", "Status read", now - 2000L, false, true, body = null, slot = 0)
+    val f12 = Letter(12L, "Bob <bob@example.com>", "Starred", now - 3000L, true, true, body = null, slot = 0)
+    val f13 = Letter(13L, "Alias <alias@example.org>", "Alias", now - 4000L, false, false, body = null, slot = 1)
+    val f14 = Letter(14L, "Bob <bob@example.com>", "Nothing", now - 5000L, false, false, body = null, slot = 0)
+    val f15 = Letter(15L, "Lookalike <alice@example.com.evil>", "Forged", now - 6000L, true, true, body = null, slot = 0)
+    val f16 = Letter(16L, "Alice <alice@example.com>\r\nBcc: x@example.org>", "Invalid", now - 7000L, true, false, body = null, slot = 0)
+    val filterLetters = listOf(f10, f11, f12, f13, f14, f15, f16)
+    var filterRequested: List<Long> = emptyList()
+    val filterLoader: suspend (List<Letter>) -> Map<Long, String> = { mails ->
+        filterRequested = mails.map { it.uid }
+        mails.associate { it.identity to "needle body" }
+    }
+    val unreadLetters = searchLoadedLetters(filterLetters, pages, MailTab.UNREAD, book, "needle", false,
+        debounceMillis = 0L, loadBodies = filterLoader)
+    check(filterRequested == listOf(10L, 12L, 15L, 16L))
+    check(unreadLetters.groups.values.flatten().map { it.mails.single().uid }.toSet() == setOf(10L, 12L, 15L, 16L))
+    check(unreadLetters.groups.values.flatten().none { it.mails.single().uid in setOf(11L, 13L, 14L) })
+    val starredLetters = searchLoadedLetters(filterLetters, pages, MailTab.STARRED, book, "needle", false,
+        debounceMillis = 0L, loadBodies = filterLoader)
+    check(filterRequested == listOf(11L, 12L, 15L))
+    check(starredLetters.groups.values.flatten().map { it.mails.single().uid }.toSet() == setOf(11L, 12L, 15L))
+    val vipLetters = searchLoadedLetters(filterLetters, pages, MailTab.VIP, book, "needle", false,
+        debounceMillis = 0L, loadBodies = filterLoader)
+    check(filterRequested == listOf(10L, 11L, 13L))
+    check(vipLetters.groups.values.flatten().map { it.mails.single().uid }.toSet() == setOf(10L, 11L, 13L))
+    check(vipLetters.groups.values.flatten().none { it.mails.single().uid in setOf(12L, 14L, 15L, 16L) })
+    var letterVisited = false
+    val guardedLetters = object : AbstractList<Letter>() {
+        override val size get() = 2
+        override fun get(index: Int): Letter {
+            letterVisited = true
+            return letters[index]
+        }
+    }
+    val abandonedLetters = launch(start = CoroutineStart.UNDISPATCHED) {
+        searchLoadedLetters(guardedLetters, pages, MailTab.ALL, book, "previous", false)
+        error("superseded letter search completed")
+    }
+    abandonedLetters.cancelAndJoin()
+    check(!letterVisited)
+    var remoteLoaderCalled = false
+    val remoteNoLoad: suspend (List<Letter>) -> Map<Long, String> = { remoteLoaderCalled = true; emptyMap() }
+    val remoteLetters = searchLoadedLetters(letters, pages, MailTab.SENT, book, "alice", false,
+        debounceMillis = 0L, loadBodies = remoteNoLoad)
+    check(!remoteLoaderCalled && remoteLetters.groups.isEmpty() && remoteLetters.folder == listOf(remote))
+    check(searchLoadedLetters(letters, pages, MailTab.SENT, book, "needle", false, debounceMillis = 0L).folder.isEmpty())
+    println("MailSearch letters: filter-first bodies, local full text, aggregation, VIP, cancellation and folder scope OK")
 }

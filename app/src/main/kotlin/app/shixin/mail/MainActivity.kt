@@ -28,6 +28,8 @@ import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.vector.*
 import android.os.Bundle
 import android.content.Intent
+import java.text.SimpleDateFormat
+import java.util.Locale
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.*
 import androidx.activity.enableEdgeToEdge
@@ -85,6 +87,7 @@ internal fun Modifier.readerSegmentGap(top:Dp,bottom:Dp):Modifier =
   layout(placeable.width,reported){placeable.place(0,-topPx)}
  }
 class MainActivity: ComponentActivity(){
+ private lateinit var stores: Accounts
  private external fun pageSize(n:Int):Int
  private val pendingOpen = mutableStateOf<Int?>(null)
  private fun handleOpenIntent(intent: Intent?) {
@@ -129,7 +132,7 @@ class MainActivity: ComponentActivity(){
    if(prefs.getInt("remoteImages",2)==0)edit.putInt("remoteImages",2)
    edit.apply()
   }
-  val stores=Accounts(applicationContext)
+  stores=Accounts(applicationContext)
   val vault=LocalVault.get(applicationContext)
   setContent { MailWindow {
    val a=colors.accentOnSurface;val muted=colors.onSurfaceVariant
@@ -193,11 +196,20 @@ class MainActivity: ComponentActivity(){
    var accountSlot by remember { mutableStateOf<Int?>(null) }
    var providerEdit by remember { mutableStateOf<Engine?>(null) }
    val visible = remember(snapshot, scopeSlot) { accounts.filter { scopeSlot < 0 || it.slot == scopeSlot } }
-   val inboxRows = remember(snapshot, scopeSlot) { snapshot.rowsFor(scopeSlot) }
-   val inboxBaseRows = remember(inboxRows, contactBook, filter) {
-       if (filter == MailTab.VIP) vipRows(inboxRows, contactBook) else inboxRows
+   val scopeLetters = remember(snapshot, scopeSlot) { snapshot.lettersFor(scopeSlot) }
+   val threadRowsState by produceState<Pair<String, List<InboxRow>>?>(null, snapshot, scopeSlot, filter, if (filter == MailTab.VIP) contactBook else null, threadKey) {
+       val key = threadKey
+       if (key == null) { value = null; return@produceState }
+       value = withContext(Dispatchers.Default) {
+           val filterId = filter.inboxFilter
+           val book = if (filter == MailTab.VIP) contactBook else null
+           val format = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
+           val rows = scopeLetters.asSequence().filter { mail ->
+               subjectKey(mail.title) == key && (filterId == null || matchesInboxFilter(mail, filterId, book))
+           }.map { mail -> InboxRow(mail, inboxRowStamp(mail.time, format)) }.toList()
+           key to rows
+       }
    }
-   val threadRows = remember(inboxBaseRows, threadKey) { threadKey?.let { threadRowsFor(inboxBaseRows, it) }.orEmpty() }
    val contactRecent by produceState<RecentContactsResult?>(null, snapshot, scopeSlot) {
        val source = snapshot
        val slot = scopeSlot
@@ -221,7 +233,7 @@ class MainActivity: ComponentActivity(){
    LaunchedEffect(contactHomeState, contactStore.ready, recentReady, contactScope, recentList, contactBook.people) {
        contactHomeState.syncRecent(contactStore.ready, recentReady, contactScope, recentList, contactBook.people)
    }
-   val rows = remember(snapshot, scopeSlot) { inboxRows.map { it.mail } }
+   val rows = scopeLetters
    val unreadCount = remember(snapshot, scopeSlot) { rows.count { it.unread } }
    val user=visible.firstOrNull()?.address.orEmpty()
    val more=visible.any{it.more};val last=visible.minOfOrNull{it.last}?:0L
@@ -272,6 +284,39 @@ class MainActivity: ComponentActivity(){
    val size=17
    var search by remember{mutableStateOf("")}
    val scope=rememberCoroutineScope();val list=androidx.compose.foundation.lazy.rememberLazyListState()
+   val pager=remember(scopeSlot,filter,count,groupBySubject,if(filter==MailTab.VIP) contactBook else null){
+       filter.inboxFilter?.let{ LocalInboxPager(emptyList(),it,contactBook,groupBySubject,pageSize(count)) }
+   }
+   var localPageData by remember(pager){mutableStateOf<InboxPageData?>(null)}
+   var localPageSnapshot by remember(pager){mutableStateOf<InboxSnapshot?>(null)}
+   var localPageRequest by remember(pager){mutableIntStateOf(1)}
+   var localPageLoading by remember(pager){mutableStateOf(pager!=null)}
+   LaunchedEffect(pager,snapshot,scopeSlot,localPageRequest){
+       val active=pager ?: return@LaunchedEffect
+       val source=snapshot
+       localPageLoading=true
+       try{
+           val data=withContext(Dispatchers.Default){
+               val updated=active.updateSource(source.lettersFor(scopeSlot))
+               if(active.loadedPages==0 && active.totalMails>0) active.ensurePages(1)
+               else if(localPageRequest>active.loadedPages) active.ensurePages(localPageRequest)
+               else updated
+           }
+           localPageData=data
+           localPageSnapshot=source
+       }finally{
+           localPageLoading=false
+       }
+   }
+   val preloadDue by remember(pager,localPageData,localPageLoading){
+       derivedStateOf{
+           pager!=null && localPageData?.hasMore==true && !localPageLoading &&
+               inboxPreloadDue(list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: -1,list.layoutInfo.totalItemsCount)
+       }
+   }
+   LaunchedEffect(preloadDue,localPageData?.loadedPages){
+       if(preloadDue) localPageRequest=maxOf(localPageRequest,(localPageData?.loadedPages ?: 0)+1)
+   }
    val syncMutex=remember{Mutex()}
    class SettingsOwnerMutexes(private val limit:Int=10) {
     private val guard=Any()
@@ -712,9 +757,14 @@ class MainActivity: ComponentActivity(){
    }
    val feed=rememberFolderFeed(stores,vault,visible,filter,count,page==0 && !busy)
    val folderItem=feed.current
-   val mailResults = rememberMailResults(inboxBaseRows, feed.pages, filter, search.trim(), groupBySubject, stores)
-   val folderResults = mailResults?.folder.orEmpty()
-   val groups = mailResults?.groups.orEmpty()
+   val query=search.trim()
+   val mailResults = rememberMailResults(scopeLetters, feed.pages, filter, query, groupBySubject, contactBook, stores)
+   val folderResults = if (filter.remote) mailResults?.folder.orEmpty() else emptyList()
+   val groups = when {
+       filter.remote -> mailResults?.groups.orEmpty()
+       query.isEmpty() -> localPageData?.groups.orEmpty()
+       else -> mailResults?.groups.orEmpty()
+   }
    fun backFrom(top:String){
        if(top=="reader" && stack.lastOrNull()=="reader" && (readerReplySession!=null || readerReplyMenuOpen)){
            val requester=readerCloseRequester
@@ -746,11 +796,21 @@ class MainActivity: ComponentActivity(){
    BackHandler(page==1 && (contactSearching||contactQuery.isNotEmpty())){contactSearching=false;contactQuery=""}
    var selection by remember(inbox,scopeSlot,filter,search,if(filter==MailTab.VIP) contactBook else null){mutableStateOf<Set<Long>?>(null)}
    val selecting=selection!=null
-   val chosen=remember(groups,selection){selectedThreadMail(groups,selection.orEmpty())}
+   val localAllLetters=remember(pager,localPageData){pager?.filteredLetters().orEmpty()}
+   val localEmptyQuery=!filter.remote && query.isEmpty()
+   val chosen=remember(groups,selection,localAllLetters,localEmptyQuery){
+       if(localEmptyQuery){
+           val ids=selection.orEmpty()
+           if(ids.isEmpty())emptyList() else localAllLetters.filter{it.identity in ids}.distinctBy{it.identity}
+       }else selectedThreadMail(groups,selection.orEmpty())
+   }
    val groupIds=remember(groups,selecting){
     if(selecting)groups.mapValues{(_,items)->items.flatMapTo(linkedSetOf()){thread->thread.mails.mapTo(linkedSetOf()){it.identity}}} else emptyMap()
    }
-   val allIds=remember(groupIds){groupIds.values.flatten().toSet()}
+   val allIds=remember(groupIds,localAllLetters,localEmptyQuery){
+       if(localEmptyQuery)localAllLetters.mapTo(linkedSetOf()){it.identity}
+       else groupIds.values.flatten().toSet()
+   }
    var tray by remember(inbox,scopeSlot,filter,search,busy,selecting){mutableStateOf<RevealedMail?>(null)}
    var toTrash by remember(inbox,scopeSlot,filter,search){mutableStateOf<List<Letter>>(emptyList())}
    var remoteSelection by remember(inbox,scopeSlot,filter,search){mutableStateOf<Set<String>?>(null)}
@@ -1180,7 +1240,7 @@ class MainActivity: ComponentActivity(){
                             if (!ready && !busy) { busy=true; initialAttempt++ }
                         }
                     }
-                } else if (mailResults == null) {
+                } else if (query.isNotEmpty() && mailResults == null) {
                     item(key = "inbox-search", contentType = "status") {
                         T("正在搜索…", 15, c=muted, m=Modifier.padding(18.dp))
                     }
@@ -1201,6 +1261,15 @@ class MainActivity: ComponentActivity(){
                         openItem={item->feed.current=item;push("folder")},
                         book=contactBook,own=ownAddresses){editor=it;push("editor")}
                 }else{
+                val localPage = localPageData
+                val localLoading = !filter.remote && query.isEmpty() && pager != null &&
+                    (localPage == null || (localPage.loadedPages == 0 &&
+                        (localPageLoading || localPageSnapshot !== snapshot)))
+                if (localLoading) {
+                    item(key = "inbox-local-loading", contentType = "status") {
+                        T("正在读取本地邮件…", 15, c = muted, m = Modifier.padding(18.dp))
+                    }
+                } else {
                 if (groups.isEmpty() && ready) item(key = "inbox-empty", contentType = "empty") {
                     T(if (user.isEmpty()) "请到「设置 → 我的邮箱」添加邮箱。" else "暂无匹配的本地邮件",
                         15, c = muted, m = Modifier.padding(18.dp))
@@ -1255,6 +1324,7 @@ class MainActivity: ComponentActivity(){
                                 toggleRead={tray=null;update(x,if(x.unread)BatchAction.READ else BatchAction.UNREAD)},open={openMail(x)},tapEnabled=true) { InboxSummary(row, title == "更早", preview, contactBook, ownAddresses) }
                         }
                     }
+                }
                 }
                 }
                 if (footerVisible) {
@@ -1508,17 +1578,21 @@ class MainActivity: ComponentActivity(){
        val readerVipKeys = remember(filter, scopeSlot) {
            if (filter == MailTab.VIP) {
                val book = contactBook
-               snapshot.rowsFor(scopeSlot).mapNotNull { row ->
-                   row.contactKey.takeIf { it.isNotEmpty() && book.byEmail[it]?.vip == true }
+               snapshot.lettersFor(scopeSlot).mapNotNull { mail ->
+                   val key = contactFrom(mail.from)?.key.orEmpty()
+                   key.takeIf { it.isNotEmpty() && book.byEmail[it]?.vip == true }
                }.toSet()
            } else null
        }
        val readerList=remember(snapshot,scopeSlot,readerVipKeys){
-           val all=snapshot.rowsFor(-1)
-           val scoped=if(readerVipKeys==null) all else snapshot.rowsFor(scopeSlot).filter { it.contactKey in readerVipKeys }
-           val mails=scoped.map{it.mail}
+           val all=snapshot.lettersFor(-1)
+           val scoped=if(readerVipKeys==null) all else snapshot.lettersFor(scopeSlot).filter { mail ->
+               val key=contactFrom(mail.from)?.key.orEmpty()
+               key.isNotEmpty() && key in readerVipKeys
+           }
+           val mails=scoped
            val list=if(open!=0L && mails.none{it.identity==open}){
-               val keep=all.firstOrNull{it.mail.identity==open}?.mail
+               val keep=all.firstOrNull{it.identity==open}
                if(keep!=null) mails+keep else mails
            }else mails
            list to list.joinToString(","){it.identity.toString()}
@@ -1912,7 +1986,22 @@ class MainActivity: ComponentActivity(){
        )
       }
       "thread" -> {
-       if (threadRows.isEmpty()) {
+       val threadData = threadRowsState
+       val threadLoading = threadKey != null && threadData?.first != threadKey
+       val threadRows = if (threadLoading) emptyList() else threadData?.second.orEmpty()
+       if (threadLoading) {
+        com.itos.coui.layout.Scaffold(
+         topBar = {
+          com.itos.coui.topappbar.TopAppBar(
+           title = { T("邮件会话", 17, true) },
+           navigationIcon = { RoundBack { backFrom("thread") } })
+         }
+        ) { pad ->
+         Box(Modifier.fillMaxSize().padding(pad).padding(18.dp)) {
+          T("正在读取会话…", 15, c = muted)
+         }
+        }
+       } else if (threadRows.isEmpty()) {
         LaunchedEffect(stack.lastOrNull()) { if (stack.lastOrNull() == "thread") backFrom("thread") }
        } else {
         val rowsInThread = threadRows
@@ -2033,7 +2122,7 @@ class MainActivity: ComponentActivity(){
            target=target,
            store=contactStore,
            noticeResolver=noticeResolver,
-           rows=inboxRows,
+           mails=scopeLetters,
            onClose={contactOverlay=null},
            onWrite={address->openCompose(address){contactOverlay=null}},
            onMail={letter->
@@ -2046,6 +2135,16 @@ class MainActivity: ComponentActivity(){
        )
    }
   }}
+ }
+ override fun onTrimMemory(level: Int) {
+  super.onTrimMemory(level)
+  if (::stores.isInitialized && (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN || level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL || level == android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE)) {
+   runCatching { stores.trimMemory(); RenderMemoryCache.shared.clear() }
+  }
+ }
+ override fun onLowMemory() {
+  super.onLowMemory()
+  if (::stores.isInitialized) runCatching { stores.trimMemory(); RenderMemoryCache.shared.clear() }
  }
 }
 
@@ -2318,25 +2417,22 @@ private class HidingMailInset(
 // previous query or mailbox can never supply targets for a batch action.
 @Composable
 private fun rememberMailResults(
-    rows: List<InboxRow>, pages: Map<Int, FolderPage>, tab: MailTab,
-    query: String, aggregate: Boolean, stores: Accounts
+    letters: List<Letter>, pages: Map<Int, FolderPage>, tab: MailTab,
+    query: String, aggregate: Boolean, contactBook: ContactBook, stores: Accounts
 ): MailResults? {
-    val local = if (tab.remote) emptyList() else rows
-    val remote = if (tab.remote) pages else emptyMap()
-    if (query.isEmpty()) {
-        // Clearing the query and optimistic flag updates remain immediate.
-        return remember(local, remote, tab, aggregate) {
-            val filter = tab.inboxFilter
-            if (filter == null) MailResults(folder = folderResults(remote.values, ""))
-            else MailResults(groups = inboxThreadGroups(local, filter, "", aggregate = aggregate))
+    if (tab.remote) {
+        if (query.isEmpty()) {
+            return remember(pages) { MailResults(folder = folderResults(pages.values, "")) }
         }
+    } else if (query.isEmpty()) {
+        return null
     }
     // Debounce typing only. A refresh or a flag change must not restart the timer.
     val deadline = remember(query) { android.os.SystemClock.uptimeMillis() + SEARCH_DEBOUNCE_MS }
-    val result = remember(local, remote, tab, query, aggregate) { mutableStateOf<MailResults?>(null) }
+    val result = remember(letters, pages, tab, query, aggregate, contactBook) { mutableStateOf<MailResults?>(null) }
     LaunchedEffect(result) {
         val remaining = (deadline - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L)
-        result.value = searchLoadedMail(local, remote.values, tab, query, aggregate, remaining) { mails ->
+        result.value = searchLoadedLetters(letters, pages.values, tab, contactBook, query, aggregate, remaining) { mails ->
             withContext(Dispatchers.IO) {
                 val out = HashMap<Long, String>(mails.size)
                 for ((slot, list) in mails.groupBy { it.slot }) {

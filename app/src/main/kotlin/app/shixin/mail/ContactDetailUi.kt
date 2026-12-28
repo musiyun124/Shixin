@@ -45,6 +45,8 @@ import androidx.compose.ui.window.DialogProperties
 import com.itos.coui.icon.Icon
 import com.itos.coui.layout.Divider
 import com.itos.coui.theme.CouiTheme
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 private enum class ContactOverlayScreen { DETAIL, EDIT, PICKER }
 
@@ -53,7 +55,7 @@ internal fun ContactOverlay(
     target: MailContact,
     store: ContactStore,
     noticeResolver: NoticeResolver,
-    rows: List<InboxRow>,
+    mails: List<Letter>,
     onClose: () -> Unit,
     onWrite: (String) -> Unit,
     onMail: (Letter) -> Unit
@@ -87,12 +89,21 @@ internal fun ContactOverlay(
     val aliases = resolved?.emails?.filter { it.isNotBlank() }
         ?: listOfNotNull(targetAddress.takeIf { it.isNotBlank() })
     val aliasKey = aliases.joinToString("\u0000") { it.trim().lowercase() }
-    val related = remember(rows, aliasKey) {
+    val related = remember(mails, aliasKey) {
         val wanted = aliasKey.split('\u0000').filter { it.isNotEmpty() }.toSet()
         if (wanted.isEmpty()) emptyList()
-        else rows.filter { row -> row.contactKey.isNotEmpty() && row.contactKey in wanted }
-            .sortedByDescending { it.mail.time }
-            .distinctBy { it.mail.identity }
+        else {
+            val format = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
+            mails.asSequence()
+                .filter { mail ->
+                    val key = contactFrom(mail.from)?.key.orEmpty()
+                    key.isNotEmpty() && key in wanted
+                }
+                .sortedByDescending { it.time }
+                .distinctBy { it.identity }
+                .map { mail -> InboxRow(mail, inboxRowStamp(mail.time, format)) }
+                .toList()
+        }
     }
 
     fun clearErrors() {
