@@ -322,7 +322,7 @@ internal class Cache(ctx:Context,val slot:Int){
    val indexed=db.delete("mail_index","id=?",arrayOf(id))
    val legacy=db.delete("entries","id=?",arrayOf(id))
    check(indexed+legacy==1)
-   deleteEntry("mail_body",id)
+   deleteEntry("mail_body",mail.uid)
    db.setTransactionSuccessful()
   }finally{db.endTransaction()}
   forgetBodyLocked(mail.uid)
