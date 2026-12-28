@@ -5,7 +5,12 @@ plugins {
 // Keep the existing local signing configuration. Only the APK for device testing
 // disables runtime debugging; an ordinary assembleDebug can still use a debugger.
 val deviceApk = providers.gradleProperty("shixinDeviceApk").orNull == "true"
-val shrinkEvaluation = providers.gradleProperty("shixinShrinkEvaluation").orNull == "true"
+// Release defaults to R8 minification and resource shrinking. The existing
+// shixinShrinkEvaluation property remains an explicit override: false builds the
+// unshrunk baseline, true enables shrinking; unset means true. Invalid values fail.
+val releaseShrinkEnabled = providers.gradleProperty("shixinShrinkEvaluation")
+ .map { it.toBooleanStrict() }
+ .getOrElse(true)
 android {
  if (deviceApk) {
   buildTypes { getByName("debug") { isDebuggable = false } }
@@ -17,15 +22,15 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 169
-  versionName = "0.6.149"
+  versionCode = 170
+  versionName = "0.6.150"
   ndk { abiFilters += "arm64-v8a" }
  }
  buildFeatures { compose = true }
  buildTypes {
   release {
-   isMinifyEnabled = shrinkEvaluation
-   isShrinkResources = shrinkEvaluation
+   isMinifyEnabled = releaseShrinkEnabled
+   isShrinkResources = releaseShrinkEnabled
    proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
   }
  }

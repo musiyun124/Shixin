@@ -1,7 +1,7 @@
-# Evaluation-only R8 rules. This file is registered for the Release build type on every
-# build, but R8 consumes it only when minification runs. Passing
-# -PshixinShrinkEvaluation=true enables minify/shrinkResources for evaluation only;
-# default Release/Debug behavior is unchanged.
+# R8 rules for Release. This file is registered for the Release build type on every
+# build, but R8 consumes it only when minification runs. Release enables minify and
+# shrinkResources by default; -PshixinShrinkEvaluation=false builds the unshrunk
+# baseline, while =true explicitly enables shrinking. Debug is unchanged.
 
 # JNI entry points in libshixin.so (symbols are derived from these names and descriptors).
 -keep class app.shixin.mail.MainActivity { native <methods>; }

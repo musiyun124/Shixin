@@ -70,61 +70,15 @@ jobs:
           esac
           ./gradlew --no-daemon --no-configuration-cache :app:testDebugUnitTest "$task"
           python3 - <<'PY'
-          import glob, sys, xml.etree.ElementTree as ET
+          import importlib.util, json, sys
+          from pathlib import Path
 
-          wanted = ["AttachmentTransferTest", "AttachmentStageTest", "GoogleAttachmentStreamTest", "CacheStorageTest", "ReaderPagePolicyTest", "ReaderLayerPolicyTest", "SharedRenderTest", "ExportPreviewLeaseTest", "InboxPagingRegressionTest", "MailSearchRegressionTest", "MailReloadGateRegressionTest", "MailCacheFormatRegressionTest", "RenderCacheRegressionTest", "ContactDisplayTest"]
-          seen = {}
-
-          def fail(msg):
-              sys.exit(f"::error::Unit test result verification failed: {msg}")
-
-          files = sorted(glob.glob("app/build/test-results/testDebugUnitTest/TEST-app.shixin.mail.*.xml"))
-          if not files:
-              fail("no JUnit XML files found (test task may be NO-SOURCE)")
-
-          for path in files:
-              try:
-                  root = ET.parse(path).getroot()
-              except Exception as exc:
-                  fail(f"cannot parse {path}: {exc}")
-              if root.tag != "testsuite":
-                  fail(f"{path}: unexpected root <{root.tag}>")
-              name = root.get("name", "")
-              if not name.startswith("app.shixin.mail.") or path != f"app/build/test-results/testDebugUnitTest/TEST-{name}.xml":
-                  fail(f"{path}: suite name mismatch ({name!r})")
-              short = name.rsplit(".", 1)[-1]
-              if short not in wanted:
-                  continue
-              if short in seen:
-                  fail(f"duplicate suite {short}")
-              counts = {}
-              for key in ("tests", "skipped", "errors", "failures"):
-                  raw = root.get(key)
-                  if raw is None or not raw.isdigit():
-                      fail(f"{short}: invalid {key} attribute {raw!r}")
-                  counts[key] = int(raw)
-              cases = len(root.findall("testcase"))
-              bad = []
-              for case in root.findall("testcase"):
-                  for child in case:
-                      if child.tag in ("failure", "error", "skipped"):
-                          bad.append(f"{case.get('name', '?')}:{child.tag}")
-              if bad:
-                  fail(f"{short}: testcase failure/error/skipped present: {', '.join(bad)}")
-              print(f"{short}: tests={counts['tests']} testcases={cases} skipped={counts['skipped']} errors={counts['errors']} failures={counts['failures']}")
-              if counts["tests"] <= 0 or cases <= 0:
-                  fail(f"{short}: no test cases executed")
-              if cases != counts["tests"]:
-                  fail(f"{short}: tests={counts['tests']} but {cases} testcase elements")
-              if counts["skipped"] or counts["errors"] or counts["failures"]:
-                  fail(f"{short}: skipped/errors/failures not zero")
-              seen[short] = counts
-
-          missing = [s for s in wanted if s not in seen]
-          if missing:
-              fail(f"missing required suites: {', '.join(missing)}")
-          print("Verified required suites:", ", ".join(wanted))
-          print(f"Total verified tests: {sum(c['tests'] for c in seen.values())}")
+          checker_path = Path.cwd() / "tools" / "check-shrink-evaluation.py"
+          spec = importlib.util.spec_from_file_location("check_shrink_evaluation", checker_path)
+          checker = importlib.util.module_from_spec(spec)
+          sys.modules[spec.name] = checker
+          spec.loader.exec_module(checker)
+          print(json.dumps(checker.verify_junit(), ensure_ascii=False, indent=2))
           PY
           unzip -tq "$apk"
           abis=$(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" && NF >= 3 {print $2}' | sort -u)
@@ -140,6 +94,61 @@ jobs:
             (cd dist && sha256sum ./*.apk > SHA256SUMS)
           else
             echo "apk_sha256=$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+            mkdir -p evaluation/mapping
+            cp "$apk" evaluation/shrunk-unsigned.apk
+            cp -a app/build/outputs/mapping/release/. evaluation/mapping/
+            test -s evaluation/mapping/mapping.txt
+            test -s evaluation/mapping/seeds.txt
+            python3 -m unittest discover -s tools -p test_shrink_checker.py -v 2>&1 | tee evaluation/checker-tests.log
+            python3 - <<'PY'
+          import hashlib, importlib.util, json, os, sys
+          from pathlib import Path
+
+          root = Path.cwd()
+          candidate = root / "evaluation" / "shrunk-unsigned.apk"
+          checker_path = root / "tools" / "check-shrink-evaluation.py"
+          spec = importlib.util.spec_from_file_location("check_shrink_evaluation", checker_path)
+          checker = importlib.util.module_from_spec(spec)
+          sys.modules[spec.name] = checker
+          spec.loader.exec_module(checker)
+
+          summary = checker.apk_summary(candidate)
+          mapping = checker.verify_mapping(candidate)
+          source_so = root / "app" / "src" / "main" / "jniLibs" / "arm64-v8a" / "libshixin.so"
+          if not source_so.is_file():
+              sys.exit(f"::error::Release evidence failed: missing source-built JNI library {source_so}")
+          source_sha = hashlib.sha256(source_so.read_bytes()).hexdigest()
+          if summary["jniLibSha256"] != source_sha:
+              sys.exit(
+                  "::error::Release evidence failed: JNI sha256 mismatch "
+                  f"apk={summary['jniLibSha256']} source={source_sha}"
+              )
+          commit = os.environ.get("GITHUB_SHA")
+          if not commit:
+              sys.exit("::error::Release evidence failed: GITHUB_SHA is not set")
+          evidence = {
+              "schemaVersion": 1,
+              "scope": "single_official_release_apk_static_checks",
+              "commit": commit,
+              "apkSummary": summary,
+              "jniLibSha256MatchesSource": True,
+              "sourceJniLibSha256": source_sha,
+              "mappingEvidence": mapping,
+              "checkerTestsLog": "evaluation/checker-tests.log",
+              "limitations": [
+                  "no_device_verification",
+                  "no_real_account_verification",
+                  "no_r8_runtime_verification",
+                  "mapping_evidence_is_static_only",
+              ],
+          }
+          out = root / "evaluation" / "release-checks.json"
+          out.write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+          print(f"Release evidence: commit={commit} apk_sha256={summary['sha256']} fileBytes={summary['fileBytes']} entries={summary['entries']}")
+          print(f"JNI sha256 matches source: {source_sha}")
+          print(f"Mapping verified: classes={sorted(mapping['classRhsOriginal'])} jni={mapping['jni']}")
+          print(f"Wrote {out}")
+          PY
           fi
       - name: Upload unit test results
         if: always()
@@ -149,6 +158,17 @@ jobs:
           path: app/build/test-results/testDebugUnitTest/TEST-*.xml
           if-no-files-found: error
           retention-days: 7
+      - name: Upload release shrink evaluation evidence
+        if: always() && inputs.variant == 'release'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shixin-release-evidence-${{ github.sha }}
+          path: |
+            evaluation/mapping/
+            evaluation/release-checks.json
+            evaluation/checker-tests.log
+          if-no-files-found: error
+          retention-days: 30
       - name: Upload verified debug APK
         if: inputs.variant == 'debug'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
