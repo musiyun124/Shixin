@@ -63,6 +63,8 @@ jobs:
           esac
           ./gradlew --no-daemon --no-configuration-cache "$task"
           unzip -tq "$apk"
+          abis=$(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" && NF >= 3 {print $2}' | sort -u)
+          [[ "$abis" == arm64-v8a ]] || { echo "Unexpected APK ABIs: $abis"; exit 1; }
           unzip -p "$apk" lib/arm64-v8a/libshixin.so > "$RUNNER_TEMP/packaged.so"
           readelf -h "$RUNNER_TEMP/packaged.so" | grep 'Machine:.*AArch64'
           tools="$ANDROID_HOME/build-tools/37.0.0"
