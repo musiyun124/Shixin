@@ -77,7 +77,7 @@ private fun <T> measureCase(size: Int, name: String, cases: JSONArray, sink: Lon
 class InboxScaleEvaluationTest {
     @Test(timeout = 180_000L)
     fun evaluatesSyntheticInboxScaleBaselinesAndWritesReport() {
-        val now = Instant.parse("2026-12-28T12:00:00Z").toEpochMilli
+        val now = Instant.parse("2026-12-28T12:00:00Z").toEpochMilli()
         val sizes = listOf(100, 1000, 5000)
         val cases = JSONArray()
         val sink = LongArray(1)
