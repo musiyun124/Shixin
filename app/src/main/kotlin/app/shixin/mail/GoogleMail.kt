@@ -101,18 +101,40 @@ internal class GoogleMail(private val bearer:String){
   val part=get("messages/${Uri.encode(gid)}?format=full&fields=$fields",2*1024*1024).getJSONObject("payload")
   return googleFiles(part,source)
  }
- internal fun fileBytes(gid:String,source:String,file:RemoteFile,max:Int):ByteArray {
+ internal fun fileBytes(gid:String,source:String,file:RemoteFile,max:Int,out:java.io.OutputStream,
+                        checkActive:()->Unit,progress:(Long)->Unit):Long {
   if(file.source!=source) throw FileUnavailable()
-  if(file.size>max) throw FileLimit()
-  val maxJson=4*((max+2)/3)+256*1024
-  val path="messages/${Uri.encode(gid)}"
-  val data=if(file.partId.isNotBlank()) {
-   get("$path/attachments/${Uri.encode(file.partId)}?fields=data,size",maxJson)
-  } else {
-   val root=get("$path?format=full&fields=payload",maxJson).getJSONObject("payload")
-   inlineGoogleFile(root,source,file)
-  }
-  return decodeGoogleFile(data,file.size,max)
+  if(max<0 || file.size>max) throw FileLimit()
+  checkActive()
+  // Re-list first so a stale path, size or part id can never steer the transfer.
+  if(file !in listFiles(gid,source)) throw FileUnavailable()
+  checkActive()
+  val path=if(file.partId.isNotBlank()) "messages/${Uri.encode(gid)}/attachments/${Uri.encode(file.partId)}?fields=data,size"
+           else "messages/${Uri.encode(gid)}?format=full&fields=payload"
+  val maxJson=4L*((max.toLong()+2L)/3L)+256L*1024L
+  val c=URL("https://gmail.googleapis.com/gmail/v1/users/me/$path").openConnection() as HttpsURLConnection
+  try{
+   c.instanceFollowRedirects=false;c.useCaches=false;c.connectTimeout=12000;c.readTimeout=20000
+   c.setRequestProperty("Authorization","Bearer $bearer")
+   c.setRequestProperty("Accept","application/json")
+   checkActive()
+   val status=c.responseCode
+   checkActive()
+   if(status!=200){
+    val errBody=if(status==403||status==429)errorBody(c) else ""
+    when(gmailHttpOutcome(status,errBody)){
+     GmailHttpOutcome.CONSENT -> throw NeedsConsent()
+     GmailHttpOutcome.RATE_LIMITED -> throw GmailRateLimited()
+     GmailHttpOutcome.NOT_FOUND -> throw GmailNotFound()
+     else -> check(status==200)
+    }
+   }
+   if(c.contentLengthLong>maxJson) throw FileLimit()
+   val sink=AttachmentOutput(out,max,checkActive,progress)
+   c.inputStream.use{streamGoogleAttachment(it,file,max,sink,checkActive)}
+   sink.ensureActive()
+   return sink.written
+  }finally{c.disconnect()}
  }
  fun destinations():List<MoveTarget> {
   val labels=get("labels?fields=labels(id,name,type)").getJSONArray("labels")

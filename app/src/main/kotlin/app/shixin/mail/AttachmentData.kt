@@ -77,9 +77,21 @@ internal fun imapFiles(root: Part, source: String): List<RemoteFile> {
     visit(root, emptyList())
     return result
 }
-internal fun imapFileBytes(root: Part, target: RemoteFile, source: String, max: Int): ByteArray {
+internal fun imapFileStream(
+    root: Part, target: RemoteFile, source: String, max: Int,
+    out: java.io.OutputStream, checkActive: () -> Unit, progress: (Long) -> Unit
+): Long {
     if (source != target.source || target.path.size > 10) throw FileUnavailable()
     if (target !in imapFiles(root,source)) throw FileUnavailable()
+    checkActive()
     val part = target.path.fold(root) { p, index -> (p.content as Multipart).getBodyPart(index) }
-    return part.inputStream.use { it.readCapped(max) }
+    checkActive()
+    return part.inputStream.use { streamAttachment(it, max, out, checkActive, progress) }
+}
+
+// Compatibility wrapper for byte-array callers; new code streams to an OutputStream.
+internal fun imapFileBytes(root: Part, target: RemoteFile, source: String, max: Int): ByteArray {
+    val out = ByteArrayOutputStream(minOf(32768, maxOf(max, 0)))
+    imapFileStream(root, target, source, max, out, {}, {})
+    return out.toByteArray()
 }

@@ -1371,6 +1371,8 @@ class MainActivity: ComponentActivity(){
              Setting("按主题聚合邮件",groupBySubject,"同一主题的邮件合并为一组，可跨邮箱"){groupBySubject=it;prefs.edit().putBoolean("groupBySubject",it).apply()}
              Divider()
              Setting("自动隐藏底栏",autoHideBar,"上滑浏览时隐藏底栏，下滑时重新显示"){autoHideBar=it;prefs.edit().putBoolean("autoHideBar",it).apply();if(!it)barVisible=true}
+             Divider()
+             CacheStorageItem(vault)
             }
             Group(title="运行与权限"){
              Item(onClick={push("permission-status")},
@@ -1947,7 +1949,7 @@ class MainActivity: ComponentActivity(){
                   onOriginal={readerOriginalModeKeys.remove(pageModeKey);readerCompletedKeys.remove(pageModeKey);translatingIds.remove(mail.identity)},state=aiState,
                   language=translationLanguage)
              }
-             IncomingFiles(pageAcc,mail,stores,!busy && page==pagerState.settledPage)
+             IncomingFiles(pageAcc,mail,stores,!busy && page==pagerState.settledPage,active=page==pagerState.settledPage && stack.lastOrNull()=="reader")
             }
            }
           }

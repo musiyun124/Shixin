@@ -31,8 +31,8 @@ internal class LocalVault private constructor(ctx:Context) : SQLiteOpenHelper(ct
         const val SETTINGS = "settings"
         const val DRAFT = "draft"
         const val TRANSLATION = "translation"
-        const val RENDER = "render"
-        const val FILES = "files"
+        const val RENDER = CacheStorageRules.RENDER
+        const val FILES = CacheStorageRules.FILES
         const val FOLDER = "folder"
     }
     override fun onCreate(db:SQLiteDatabase) {
@@ -107,5 +107,19 @@ internal class LocalVault private constructor(ctx:Context) : SQLiteOpenHelper(ct
     fun clearTranslations() = synchronized(GoogleCacheLock) {
         GoogleCacheLock.generation++
         writableDatabase.delete("local_data","kind=?",arrayOf(TRANSLATION))
+    }
+    // Positive whitelist: only rebuildable RENDER/FILES rows are estimated or deleted.
+    fun reclaimableCacheStats(): CacheEstimate {
+        if (CacheStorageRules.RECLAIMABLE_KINDS.isEmpty()) return CacheEstimate(0, 0)
+        return readableDatabase.rawQuery(CacheStorageRules.statsSql(), CacheStorageRules.selectionArgs())
+            .use { cur ->
+                if (cur.moveToFirst()) CacheEstimate(cur.getLong(0), cur.getLong(1)) else CacheEstimate(0, 0)
+            }
+    }
+    fun clearReclaimableCache(): Int {
+        if (CacheStorageRules.RECLAIMABLE_KINDS.isEmpty()) return 0
+        return writableDatabase.delete(
+            "local_data", CacheStorageRules.selectionSql(), CacheStorageRules.selectionArgs()
+        )
     }
 }
