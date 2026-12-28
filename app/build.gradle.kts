@@ -5,6 +5,7 @@ plugins {
 // Keep the existing local signing configuration. Only the APK for device testing
 // disables runtime debugging; an ordinary assembleDebug can still use a debugger.
 val deviceApk = providers.gradleProperty("shixinDeviceApk").orNull == "true"
+val shrinkEvaluation = providers.gradleProperty("shixinShrinkEvaluation").orNull == "true"
 android {
  if (deviceApk) {
   buildTypes { getByName("debug") { isDebuggable = false } }
@@ -21,6 +22,13 @@ android {
   ndk { abiFilters += "arm64-v8a" }
  }
  buildFeatures { compose = true }
+ buildTypes {
+  release {
+   isMinifyEnabled = shrinkEvaluation
+   isShrinkResources = shrinkEvaluation
+   proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+  }
+ }
  packaging {
   resources {
    merges += setOf("META-INF/NOTICE.md", "META-INF/LICENSE.md")

@@ -1,0 +1,99 @@
+name: Shrink Evaluation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Check Android SDK components
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -f "$ANDROID_HOME/platforms/android-37.1/android.jar" || ! -x "$ANDROID_HOME/build-tools/37.0.0/zipalign" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.1' 'build-tools;37.0.0'
+          fi
+          test -f "$ANDROID_HOME/platforms/android-37.1/android.jar"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/zipalign"
+      - name: Test Rust rules and cross-compile the ARM64 JNI library
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-linux-android
+          rustc --test core/src/lib.rs -o "$RUNNER_TEMP/core-tests"
+          "$RUNNER_TEMP/core-tests"
+          out=app/src/main/jniLibs/arm64-v8a
+          mkdir -p "$out"
+          rustc --target aarch64-linux-android --crate-type lib -C panic=abort -O \
+            --emit=obj core/src/lib.rs -o "$RUNNER_TEMP/core.o"
+          lld="$(rustc --print target-libdir)/../bin/rust-lld"
+          "$lld" -flavor gnu -shared -z defs -z max-page-size=16384 -soname libshixin.so \
+            "$RUNNER_TEMP/core.o" -o "$out/libshixin.so"
+          readelf -h "$out/libshixin.so" | grep 'Machine:.*AArch64'
+      - name: Build baseline and run JUnit
+        shell: bash
+        env:
+          SHIXIN_SCALE_REPORT: ${{ github.workspace }}/evaluation/inbox-scale.json
+        run: |
+          set -euo pipefail
+          mkdir -p evaluation
+          start=$(date +%s)
+          ./gradlew --no-daemon --no-configuration-cache --no-build-cache -PshixinShrinkEvaluation=false :app:testDebugUnitTest :app:assembleRelease
+          echo $(( $(date +%s) - start )) > evaluation/baseline-build-seconds.txt
+          cp app/build/outputs/apk/release/app-release-unsigned.apk evaluation/baseline.apk
+      - name: Resolve release runtime dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evaluation
+          ./gradlew --no-daemon --no-configuration-cache --no-build-cache -PshixinShrinkEvaluation=false :app:dependencies --configuration releaseRuntimeClasspath > evaluation/release-dependencies.txt
+          test -s evaluation/release-dependencies.txt
+      - name: Build shrunk candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          start=$(date +%s)
+          ./gradlew --no-daemon --no-configuration-cache --no-build-cache -PshixinShrinkEvaluation=true :app:assembleRelease
+          echo $(( $(date +%s) - start )) > evaluation/candidate-build-seconds.txt
+          cp app/build/outputs/apk/release/app-release-unsigned.apk evaluation/shrunk-unsigned.apk
+          mkdir -p evaluation/mapping
+          cp -R app/build/outputs/mapping/release/. evaluation/mapping/
+          test -f evaluation/mapping/mapping.txt
+      - name: Verify alignment and evaluation evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          for apk in evaluation/baseline.apk evaluation/shrunk-unsigned.apk; do
+            unzip -tq "$apk"
+            "$tools/zipalign" -c -P 16 4 "$apk"
+          done
+          python3 tools/check-shrink-evaluation.py
+      - name: Upload evaluation
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shixin-shrink-evaluation-${{ github.sha }}
+          path: evaluation/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload JUnit XML
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shixin-shrink-junit-${{ github.sha }}
+          path: app/build/test-results/testDebugUnitTest/TEST-*.xml
+          if-no-files-found: error
+          retention-days: 7
