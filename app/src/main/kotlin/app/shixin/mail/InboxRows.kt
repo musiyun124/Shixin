@@ -11,7 +11,7 @@ internal class InboxRow @JvmOverloads constructor(val mail: Letter, stamp: Strin
     val contactKey: String = reuse?.contactKey ?: contactFrom(mail.from)?.key.orEmpty()
     val subject: String = reuse?.subject ?: oneLine(mail.title).ifBlank { "（无主题）" }
     val sender: String = reuse?.sender ?: senderLabel(mail.from)
-    val snippet: String = reuse?.snippet ?: mail.body?.let { inboxSnippet(it, subject, mail.html) }.orEmpty()
+    val snippet: String = reuse?.snippet ?: mail.body?.let { inboxSnippet(it, subject, mail.html) } ?: mail.preview.orEmpty()
     val date: String = reuse?.date ?: stamp.take(5)
     val time: String = reuse?.time ?: stamp.takeLast(5)
 }
@@ -20,7 +20,7 @@ internal fun Letter.sameSource(other: Letter): Boolean = slot == other.slot && u
     messageId == other.messageId && time == other.time && from == other.from && title == other.title
 
 internal fun Letter.sameContent(other: Letter): Boolean =
-    sameSource(other) && body == other.body && html == other.html
+    sameSource(other) && body == other.body && html == other.html && preview == other.preview
 
 // An absent row is a deletion only if its UID was explicitly requested.
 internal fun mergeMailRows(previous: List<Letter>, requested: Set<Long>, found: Map<Long, Letter>): List<Letter> {

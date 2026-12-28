@@ -86,12 +86,14 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
    var skipped=0
    val rows=messages.map{m->
     val id=f.getUID(m);require(id>0);val prior=old[id]
-    val body=prior?.cached()?:if(eager){
+    val envelope=Letter(id,m.from?.firstOrNull()?.let{(it as? javax.mail.internet.InternetAddress)?.toUnicodeString()?:it.toString()}?:"未知发件人",m.subject?:"无主题",m.sentDate?.time?:0,!m.isSet(Flags.Flag.SEEN),m.isSet(Flags.Flag.FLAGGED),slot=db.slot,replyTo=runCatching{(m.replyTo?.singleOrNull() as? javax.mail.internet.InternetAddress)?.address}.getOrNull().orEmpty(),messageId=(m as? com.sun.mail.imap.IMAPMessage)?.messageID.orEmpty(),rawSize=m.size.takeIf{it>0}?.toLong(),rawSizeApprox=false)
+    val reuse=prior!=null && prior.sameSource(envelope) && db.hasBody(prior)
+    val body=if(reuse)null else if(eager){
      val fetched=runCatching{text(m)}.getOrNull()?.takeIf{it.plain.isNotBlank()||hasRenderableMailHtml(it.html)}
      if(fetched==null)skipped++
      fetched
     }else null
-    Letter(id,m.from?.firstOrNull()?.let{(it as? javax.mail.internet.InternetAddress)?.toUnicodeString()?:it.toString()}?:"未知发件人",m.subject?:"无主题",m.sentDate?.time?:0,!m.isSet(Flags.Flag.SEEN),m.isSet(Flags.Flag.FLAGGED),body?.plain,slot=db.slot,html=body?.html,replyTo=runCatching{(m.replyTo?.singleOrNull() as? javax.mail.internet.InternetAddress)?.address}.getOrNull().orEmpty(),messageId=(m as? com.sun.mail.imap.IMAPMessage)?.messageID.orEmpty(),rawSize=m.size.takeIf{it>0}?.toLong(),rawSizeApprox=false)
+    if(body==null)envelope else envelope.copy(body=body.plain,html=body.html)
    }
    val synced=JSONObject().put("v",validity)
    if(anchor==null)synced.put("last",System.currentTimeMillis())

@@ -15,7 +15,8 @@ internal class MailResults(
 // Only immutable inputs from the composition cross the dispatcher boundary.
 internal suspend fun searchLoadedMail(
     rows: List<InboxRow>, pages: Collection<FolderPage>, tab: MailTab,
-    query: String, aggregate: Boolean, debounceMillis: Long = SEARCH_DEBOUNCE_MS
+    query: String, aggregate: Boolean, debounceMillis: Long = SEARCH_DEBOUNCE_MS,
+    loadBodies: suspend (List<Letter>) -> Map<Long, String> = { emptyMap() }
 ): MailResults {
     require(query.isNotBlank())
     delay(debounceMillis)
@@ -24,7 +25,19 @@ internal suspend fun searchLoadedMail(
         if (filter == null) {
             MailResults(folder = folderResults(pages, query) { ensureActive() })
         } else {
-            MailResults(groups = inboxThreadGroups(rows, filter, query, aggregate = aggregate) { ensureActive() })
+            // Bodies live in a separate encrypted table; decrypt only the rows
+            // that pass the active filter and have no in-memory body yet.
+            val missing = rows.asSequence().map { it.mail }.filter { mail ->
+                mail.body == null && (filter == 0 || filter == 3 ||
+                    (filter == 1 && mail.unread) || (filter == 2 && mail.star))
+            }.toList()
+            val loaded = if (missing.isEmpty()) emptyMap() else loadBodies(missing)
+            val prepared = if (loaded.isEmpty()) rows else rows.map { row ->
+                val mail = row.mail
+                val text = if (mail.body == null) loaded[mail.identity] else null
+                if (text == null) row else InboxRow(mail.copy(body = text), "", row)
+            }
+            MailResults(groups = inboxThreadGroups(prepared, filter, query, aggregate = aggregate) { ensureActive() })
         }
     }
 }

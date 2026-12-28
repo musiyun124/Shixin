@@ -30,5 +30,18 @@ fun main() = runBlocking {
     val folder = searchLoadedMail(rows, pages, MailTab.SENT, "alice", false)
     check(folder.groups.isEmpty() && folder.folder == listOf(remote))
     check(searchLoadedMail(rows, pages, MailTab.SENT, "needle", false).folder.isEmpty())
-    println("MailSearch: debounce cancellation, local body, grouping, filters and folder scope OK")
+    val bodyless = Letter(3L, "Bob", "Other", 9L, true, false, body = null, slot = 0, preview = "preview only")
+    var requested: List<Long> = emptyList()
+    val loader: suspend (List<Letter>) -> Map<Long, String> = { mails ->
+        requested = mails.map { it.uid }
+        mails.associate { it.identity to "hidden needle body" }
+    }
+    val loaded = searchLoadedMail(rows + InboxRow(bodyless, ""), pages, MailTab.ALL, "hidden", false,
+        debounceMillis = 0L, loadBodies = loader)
+    check(requested == listOf(3L))
+    check(loaded.groups.values.flatten().single().mails.single().mail.body == "hidden needle body")
+    val filtered = searchLoadedMail(listOf(InboxRow(bodyless.copy(unread = false), "")), pages, MailTab.UNREAD,
+        "hidden", false, debounceMillis = 0L, loadBodies = loader)
+    check(requested == listOf(3L) && filtered.groups.isEmpty())
+    println("MailSearch: debounce cancellation, local body, encrypted body loader, grouping, filters and folder scope OK")
 }

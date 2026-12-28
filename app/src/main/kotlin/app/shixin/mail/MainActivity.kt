@@ -21,6 +21,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
@@ -711,7 +712,7 @@ class MainActivity: ComponentActivity(){
    }
    val feed=rememberFolderFeed(stores,vault,visible,filter,count,page==0 && !busy)
    val folderItem=feed.current
-   val mailResults = rememberMailResults(inboxBaseRows, feed.pages, filter, search.trim(), groupBySubject)
+   val mailResults = rememberMailResults(inboxBaseRows, feed.pages, filter, search.trim(), groupBySubject, stores)
    val folderResults = mailResults?.folder.orEmpty()
    val groups = mailResults?.groups.orEmpty()
    fun backFrom(top:String){
@@ -1460,6 +1461,11 @@ class MainActivity: ComponentActivity(){
        if(live==null||owner==null){
            LaunchedEffect(stack.lastOrNull()){if(stack.lastOrNull()=="preview")backFrom("preview")}
        }else{
+           LaunchedEffect(live.identity,live.slot,live.body==null){
+               if(live.body==null){
+                   withContext(Dispatchers.IO){runCatching{stores.db(live.slot).hydrate(live)}.getOrNull()}
+               }
+           }
            val previewScroll=key(live.identity){rememberScrollState()}
            var details by remember(live.identity){mutableStateOf(false)}
            com.itos.coui.layout.Scaffold(
@@ -1559,15 +1565,29 @@ class MainActivity: ComponentActivity(){
             snapshotFlow{pagerState.settledPage}.collect{ page->
                 val target=latestMailList.value.getOrNull(page) ?: return@collect
                 if(open!=target.identity)open=target.identity
-                val old=needsMailLayout(target.html)
-                if(target.body==null || old){ interruptSync(true); if(!busy)sync(id=target.uid,mark=auto && target.unread) }
-                else if(auto && target.unread)update(target,BatchAction.READ)
+                if(target.body==null){
+                    val hydrated=withContext(Dispatchers.IO){runCatching{stores.db(target.slot).hydrate(target)}.getOrNull()}
+                    if(latestMailList.value.getOrNull(pagerState.settledPage)?.identity!=target.identity)return@collect
+                    if(hydrated!=null && (hydrated.body!=null || hydrated.html!=null)){
+                        if(needsMailLayout(hydrated.html)){ interruptSync(true); if(!busy)sync(id=target.uid,mark=auto && target.unread) }
+                        else if(auto && target.unread)update(target,BatchAction.READ)
+                    }else{
+                        interruptSync(true); if(!busy)sync(id=target.uid,mark=auto && target.unread)
+                    }
+                }else if(needsMailLayout(target.html)){
+                    interruptSync(true); if(!busy)sync(id=target.uid,mark=auto && target.unread)
+                }else if(auto && target.unread)update(target,BatchAction.READ)
             }
         }
         val current=mailList.getOrNull(pagerState.currentPage) ?: mailList.getOrNull(startIndex) ?: mailList.first()
         val acc=accounts.firstOrNull{it.slot==current.slot}
         if(acc==null){LaunchedEffect(stack.lastOrNull(),readerReplySession==null){if(stack.lastOrNull()=="reader" && readerReplySession==null)backFrom("reader")}}
         else {
+         LaunchedEffect(stack.lastOrNull(),current.identity,current.slot,current.body==null){
+             if(stack.lastOrNull()=="reader" && current.body==null){
+                 withContext(Dispatchers.IO){runCatching{stores.db(current.slot).hydrate(current)}.getOrNull()}
+             }
+         }
          val exportVisible=remember(current.identity){mutableStateOf(false)}
          var exportMemory by remember(current.identity){mutableStateOf<ExportTranslationMemory?>(null)}
          var exportLiveVersion by remember(current.identity){mutableStateOf("")}
@@ -2299,7 +2319,7 @@ private class HidingMailInset(
 @Composable
 private fun rememberMailResults(
     rows: List<InboxRow>, pages: Map<Int, FolderPage>, tab: MailTab,
-    query: String, aggregate: Boolean
+    query: String, aggregate: Boolean, stores: Accounts
 ): MailResults? {
     val local = if (tab.remote) emptyList() else rows
     val remote = if (tab.remote) pages else emptyMap()
@@ -2316,7 +2336,17 @@ private fun rememberMailResults(
     val result = remember(local, remote, tab, query, aggregate) { mutableStateOf<MailResults?>(null) }
     LaunchedEffect(result) {
         val remaining = (deadline - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L)
-        result.value = searchLoadedMail(local, remote.values, tab, query, aggregate, remaining)
+        result.value = searchLoadedMail(local, remote.values, tab, query, aggregate, remaining) { mails ->
+            withContext(Dispatchers.IO) {
+                val out = HashMap<Long, String>(mails.size)
+                for ((slot, list) in mails.groupBy { it.slot }) {
+                    ensureActive()
+                    val cache = stores.db(slot)
+                    out.putAll(cache.loadBodyTexts(list))
+                }
+                out
+            }
+        }
     }
     return result.value
 }

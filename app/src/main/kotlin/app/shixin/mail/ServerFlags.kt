@@ -5,9 +5,18 @@ package app.shixin.mail
 internal fun changedEnvelopes(rows: List<Letter>, prior: Map<Long, Letter>): List<Letter> =
     rows.mapNotNull { row ->
         val old = prior[row.uid] ?: return@mapNotNull row
-        val merged = if (row.rawSize == null && old.rawSize != null && old.sameSource(row))
-            row.copy(rawSize = old.rawSize, rawSizeApprox = old.rawSizeApprox) else row
-        merged.takeUnless { it == old }
+        val newHasBody = row.body != null || row.html != null
+        var merged = row
+        if (old.sameSource(row)) {
+            if (merged.rawSize == null && old.rawSize != null)
+                merged = merged.copy(rawSize = old.rawSize, rawSizeApprox = old.rawSizeApprox)
+            // Sync rows without a body keep the stored preview and must compare
+            // equal even when the old row has a body overlaid from memory.
+            if (!newHasBody && merged.preview == null)
+                merged = merged.copy(preview = old.preview)
+        }
+        val reference = if (newHasBody) old else old.copy(body = null, html = null)
+        merged.takeUnless { it == reference }
     }
 
 // Buffer only confirmed, idempotent flag edits. A failed flush must not be
