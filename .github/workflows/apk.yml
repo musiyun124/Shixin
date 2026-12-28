@@ -26,8 +26,15 @@ jobs:
           distribution: temurin
           java-version: '25'
           cache: gradle
-      - name: Install Android SDK components
-        run: sdkmanager 'platforms;android-37.1' 'build-tools;37.0.0'
+      - name: Check Android SDK components
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ ! -f "$ANDROID_HOME/platforms/android-37.1/android.jar" || ! -x "$ANDROID_HOME/build-tools/37.0.0/zipalign" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.1' 'build-tools;37.0.0'
+          fi
+          test -f "$ANDROID_HOME/platforms/android-37.1/android.jar"
+          test -x "$ANDROID_HOME/build-tools/37.0.0/zipalign"
       - name: Test Rust rules and cross-compile the ARM64 JNI library
         shell: bash
         run: |
