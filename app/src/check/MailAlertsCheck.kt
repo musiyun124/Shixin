@@ -71,6 +71,21 @@ fun main() {
     val emptyBox = imapScan(0L, 0L, 9L, 1L)
     check(!emptyBox.notify && emptyBox.marker == 0L)
 
+    // Muting skips notification fetches but still detects mail for cache/status.
+    val uids = listOf(0L, -1L, 103L, 100L)
+    val muted = imapArrivals(uids, notifyNewMail = false) { it }
+    check(muted.hasNewMail && muted.forAlerts.isEmpty())
+    val gap = imapArrivals(listOf(0L, -1L), notifyNewMail = false) { it }
+    check(!gap.hasNewMail && gap.forAlerts.isEmpty())
+    val enabled = imapArrivals(uids, notifyNewMail = true) { it }
+    check(enabled.hasNewMail && enabled.forAlerts.map { it.second } == listOf(100L, 103L))
+
+    // An absent profile cursor must not suppress the normal history request.
+    check(gmailHistoryUnchanged("900", "900"))
+    check(!gmailHistoryUnchanged("900", "901"))
+    check(!gmailHistoryUnchanged("900", ""))
+    check(!gmailHistoryUnchanged(" ", " "))
+
     // Gmail history parsing deduplicates message ids and ignores other entries.
     val history = JSONObject("""{
       "historyId": "900",

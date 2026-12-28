@@ -124,7 +124,6 @@ class MainActivity: ComponentActivity(){
     }
    }
   }
-  runCatching { MailAlertController.apply(applicationContext) }
   if(!prefs.getBoolean("imageDefaultV2",false)){
    val edit=prefs.edit().putBoolean("imageDefaultV2",true)
    if(prefs.getInt("remoteImages",2)==0)edit.putInt("remoteImages",2)
@@ -132,10 +131,6 @@ class MainActivity: ComponentActivity(){
   }
   val stores=Accounts(applicationContext)
   val vault=LocalVault.get(applicationContext)
-  // Read local cache before the first frame so cold start never flashes the "no mailbox" empty state.
-  // Capture the bus version before the load so bumps during this load are not lost.
-  val initialBusVersion=MailDataBus.version.value
-  val initialAccounts=runCatching{stores.load()}.getOrNull()
   setContent { MailWindow {
    val a=colors.accentOnSurface;val muted=colors.onSurfaceVariant
    val toast=LocalShixinToast.current
@@ -154,20 +149,14 @@ class MainActivity: ComponentActivity(){
    var threadSelection by remember(threadKey){mutableStateOf<Set<Long>?>(null)}
    var contactOverlay by remember { mutableStateOf<MailContact?>(null) }
    var previewMail by remember { mutableStateOf<Letter?>(null) }
-   var snapshot by remember { mutableStateOf(InboxSnapshot(initialAccounts ?: emptyList())) }
-   var ready by remember { mutableStateOf(initialAccounts != null) }
-   // A failed initial load must not mark the initial bus version as applied:
-   // the fallback snapshot and any rejected pending reload stay recoverable.
-   val reloadGate = remember { MailReloadGate(if (initialAccounts != null) initialBusVersion else -1L) }
-   var snapshotVersion by remember { mutableLongStateOf(if (initialAccounts != null) initialBusVersion else -1L) }
-   val settingsOptimism = remember {
-       mutableStateOf(
-           AccountSettingsOptimismState().reconcile(
-               initialAccounts.orEmpty().associate { it.settingsKey() to it.settings },
-               if (initialAccounts != null) initialBusVersion else -1L
-           )
-       )
-   }
+   // The first StateFlow emission (including version 0) drives the initial load.
+   // An empty placeholder is not a loaded mailbox and must not trigger account setup.
+   var snapshot by remember { mutableStateOf(InboxSnapshot(emptyList())) }
+   var ready by remember { mutableStateOf(false) }
+   var initialAttempt by remember { mutableIntStateOf(0) }
+   val reloadGate = remember(initialAttempt) { MailReloadGate(-1L) }
+   var snapshotVersion by remember { mutableLongStateOf(-1L) }
+   val settingsOptimism = remember { mutableStateOf(AccountSettingsOptimismState()) }
    fun applyLoadedSnapshot(next: InboxSnapshot, version: Long) {
        if (version < snapshotVersion) return
        snapshot = next
@@ -255,7 +244,7 @@ class MainActivity: ComponentActivity(){
    var activeKind by remember{mutableStateOf(0)}
    var activeJob by remember{mutableStateOf<kotlinx.coroutines.Job?>(null)}
    val activeSeq=remember{intArrayOf(0)}
-   val mailReady=!busy || activeKind==1 || activeKind==2
+   val mailReady=ready && (!busy || activeKind==1 || activeKind==2)
    fun interruptSync(cancelDownload:Boolean){
        val active=activeKind
        if(active==0)return
@@ -428,9 +417,11 @@ class MainActivity: ComponentActivity(){
      }
     )
    }
-   LaunchedEffect(Unit){
+   LaunchedEffect(Unit) {
+       withContext(Dispatchers.IO) { runCatching { MailAlertController.apply(applicationContext) } }
+   }
+   LaunchedEffect(reloadGate){
     val gate=reloadGate
-    gate.observe(MailDataBus.version.value)
     MailDataBus.version.collectLatest{v->
      gate.observe(v)
      while(gate.pendingVersion!=null){
@@ -441,16 +432,29 @@ class MainActivity: ComponentActivity(){
        break
       }
       val loaded=try{
-       withContext(Dispatchers.IO){runCatching{stores.load()}.getOrNull()}
+       withContext(Dispatchers.IO) {
+        val loadedAccounts = stores.load()
+        ensureActive()
+        InboxSnapshot(loadedAccounts)
+       }
       }catch(e:CancellationException){
        gate.abandon(request)
        throw e
+      }catch(e:Exception){
+       null
       }
       when(gate.finish(request,loaded!=null,optimisticEpoch,MailDataBus.version.value)){
-       ReloadOutcome.APPLIED->if(loaded!=null){applyLoadedSnapshot(InboxSnapshot(loaded),request.version);ready=true}
+       ReloadOutcome.APPLIED->if(loaded!=null){
+        applyLoadedSnapshot(loaded,request.version)
+        if(!ready && activeKind==0) busy=false
+        ready=true
+       }
        ReloadOutcome.RETRY_NOW->continue
        ReloadOutcome.RETRY_LATER->delay(200)
-       ReloadOutcome.GIVE_UP->break
+       ReloadOutcome.GIVE_UP->{
+        if(!ready && activeKind==0) busy=false
+        break
+       }
       }
      }
     }
@@ -484,10 +488,6 @@ class MainActivity: ComponentActivity(){
     catch(e:javax.mail.AuthenticationFailedException){if(seq==activeSeq[0]){note="登录失败，请在「设置 → 我的邮箱」中更新授权码";failed?.invoke()}}
     catch(e:Exception){if(seq==activeSeq[0]){note="操作失败，请检查网络、授权码或缓存后重试";failed?.invoke()}}
     finally{if(seq==activeSeq[0]){busy=false;activeKind=0;activeJob=null;loadingOlder=false;olderScope=null}}}
-   }
-   LaunchedEffect(Unit){
-    if(initialAccounts!=null){busy=false;ready=true;note=""}
-    else{busy=false;job(""){""}}
    }
    fun finishGoogle(token:String?){
     busy=false
@@ -768,7 +768,9 @@ class MainActivity: ComponentActivity(){
    }
    val feed=rememberFolderFeed(stores,vault,visible,filter,count,page==0 && !busy)
    val folderItem=feed.current
-   val folderResults=remember(feed.pages,search){folderResults(feed.pages.values,search)}
+   val mailResults = rememberMailResults(inboxBaseRows, feed.pages, filter, search.trim(), groupBySubject)
+   val folderResults = mailResults?.folder.orEmpty()
+   val groups = mailResults?.groups.orEmpty()
    fun backFrom(top:String){
        if(top=="reader" && stack.lastOrNull()=="reader" && (readerReplySession!=null || readerReplyMenuOpen)){
            val requester=readerCloseRequester
@@ -798,7 +800,6 @@ class MainActivity: ComponentActivity(){
    val state=com.itos.coui.search.rememberCouiSearchBarState(searching)
    BackHandler(inbox && (searching||search.isNotEmpty())){searching=false;search=""}
    BackHandler(page==1 && (contactSearching||contactQuery.isNotEmpty())){contactSearching=false;contactQuery=""}
-   val groups = remember(inboxBaseRows, filter, search, groupBySubject) { filter.inboxFilter?.let { inboxThreadGroups(inboxBaseRows,it,search,aggregate=groupBySubject) }.orEmpty() }
    var selection by remember(inbox,scopeSlot,filter,search,if(filter==MailTab.VIP) contactBook else null){mutableStateOf<Set<Long>?>(null)}
    val selecting=selection!=null
    val chosen=remember(groups,selection){selectedThreadMail(groups,selection.orEmpty())}
@@ -1222,7 +1223,18 @@ class MainActivity: ComponentActivity(){
                     InboxRefresh(pullState, pulling, canPull)
                     }
                 }
-                if(filter.remote){
+                if (!ready) {
+                    item(key = "inbox-startup", contentType = "status") {
+                        if (busy) T("正在读取本地邮件…", 15, c=muted, m=Modifier.padding(18.dp))
+                        else Action("本地邮件读取失败，点击重试", true) {
+                            if (!ready && !busy) { busy=true; initialAttempt++ }
+                        }
+                    }
+                } else if (mailResults == null) {
+                    item(key = "inbox-search", contentType = "status") {
+                        T("正在搜索…", 15, c=muted, m=Modifier.padding(18.dp))
+                    }
+                } else if(filter.remote){
                     folderItems(feed,folderResults,filter,search,visible,vault,!busy && !folderBusy,
                         remoteSelection,preview,folderTray,localDrafts,footerVisible,
                         reveal={folderTray=it},
@@ -2337,4 +2349,31 @@ private class HidingMailInset(
             }
         }
     }
+}
+
+// A pending search has no actionable rows. Give each request its own state so a
+// previous query or mailbox can never supply targets for a batch action.
+@Composable
+private fun rememberMailResults(
+    rows: List<InboxRow>, pages: Map<Int, FolderPage>, tab: MailTab,
+    query: String, aggregate: Boolean
+): MailResults? {
+    val local = if (tab.remote) emptyList() else rows
+    val remote = if (tab.remote) pages else emptyMap()
+    if (query.isEmpty()) {
+        // Clearing the query and optimistic flag updates remain immediate.
+        return remember(local, remote, tab, aggregate) {
+            val filter = tab.inboxFilter
+            if (filter == null) MailResults(folder = folderResults(remote.values, ""))
+            else MailResults(groups = inboxThreadGroups(local, filter, "", aggregate = aggregate))
+        }
+    }
+    // Debounce typing only. A refresh or a flag change must not restart the timer.
+    val deadline = remember(query) { android.os.SystemClock.uptimeMillis() + SEARCH_DEBOUNCE_MS }
+    val result = remember(local, remote, tab, query, aggregate) { mutableStateOf<MailResults?>(null) }
+    LaunchedEffect(result) {
+        val remaining = (deadline - android.os.SystemClock.uptimeMillis()).coerceAtLeast(0L)
+        result.value = searchLoadedMail(local, remote.values, tab, query, aggregate, remaining)
+    }
+    return result.value
 }

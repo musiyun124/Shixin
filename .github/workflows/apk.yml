@@ -1,0 +1,73 @@
+name: Build Shixin APK
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: APK 类型（正式签名留在本机）
+        type: choice
+        required: true
+        default: release
+        options: [release, debug]
+
+permissions:
+  contents: read
+
+jobs:
+  apk:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '25'
+          cache: gradle
+      - name: Install Android SDK components
+        run: sdkmanager 'platforms;android-37.1' 'build-tools;37.0.0'
+      - name: Test Rust rules and cross-compile the ARM64 JNI library
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup target add aarch64-linux-android
+          rustc --test core/src/lib.rs -o "$RUNNER_TEMP/core-tests"
+          "$RUNNER_TEMP/core-tests"
+          out=app/src/main/jniLibs/arm64-v8a
+          mkdir -p "$out"
+          rustc --target aarch64-linux-android --crate-type lib -C panic=abort -O \
+            --emit=obj core/src/lib.rs -o "$RUNNER_TEMP/core.o"
+          lld="$(rustc --print target-libdir)/../bin/rust-lld"
+          "$lld" -flavor gnu -shared -z defs -z max-page-size=16384 -soname libshixin.so \
+            "$RUNNER_TEMP/core.o" -o "$out/libshixin.so"
+          readelf -h "$out/libshixin.so" | grep 'Machine:.*AArch64'
+      - name: Build and check APK
+        shell: bash
+        env:
+          VARIANT: ${{ inputs.variant }}
+        run: |
+          set -euo pipefail
+          case "$VARIANT" in
+            release) task=:app:assembleRelease; apk=app/build/outputs/apk/release/app-release-unsigned.apk ;;
+            debug) task=:app:assembleDebug; apk=app/build/outputs/apk/debug/app-debug.apk ;;
+            *) exit 2 ;;
+          esac
+          ./gradlew --no-daemon --no-configuration-cache "$task"
+          unzip -tq "$apk"
+          unzip -p "$apk" lib/arm64-v8a/libshixin.so > "$RUNNER_TEMP/packaged.so"
+          readelf -h "$RUNNER_TEMP/packaged.so" | grep 'Machine:.*AArch64'
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          "$tools/zipalign" -c -P 16 4 "$apk"
+          if [[ "$VARIANT" == debug ]]; then "$tools/apksigner" verify "$apk"; fi
+          mkdir -p dist
+          cp "$apk" dist/
+          (cd dist && sha256sum ./*.apk > SHA256SUMS)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shixin-${{ inputs.variant }}-${{ github.sha }}
+          path: dist/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

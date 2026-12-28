@@ -30,9 +30,11 @@ internal data class FolderPage(val items: List<FolderMessage>, val next: String?
 internal fun FolderPage.appendPage(page: FolderPage): FolderPage =
     FolderPage((items + page.items).distinctBy { it.key }, page.next?.takeUnless { it == next })
 
-internal fun folderResults(pages: Collection<FolderPage>, search: String): List<FolderMessage> {
+internal fun folderResults(pages: Collection<FolderPage>, search: String,
+                           checkActive: () -> Unit = {}): List<FolderMessage> {
     val query = search.trim()
     return pages.asSequence().flatMap { it.items.asSequence() }.filter {
+        checkActive()
         query.isEmpty() || it.mail.title.contains(query, true) || it.mail.from.contains(query, true)
     }.sortedByDescending { it.mail.time }.toList()
 }

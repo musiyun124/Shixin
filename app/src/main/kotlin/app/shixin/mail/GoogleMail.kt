@@ -364,6 +364,7 @@ internal class GoogleMail(private val bearer:String){
  fun discoverNew(prevHistoryId:String?):GmailDiscovery{
   val current=get("profile?fields=historyId").optString("historyId")
   if(prevHistoryId.isNullOrBlank())return GmailDiscovery(emptyList(),current,baseline=true)
+  if(gmailHistoryUnchanged(prevHistoryId,current))return GmailDiscovery(emptyList(),current)
   val ids=LinkedHashSet<String>()
   var pageToken:String?=null
   var lastEntryId:String?=null

@@ -83,6 +83,19 @@ internal fun imapScan(prevValidity: Long, prevMarker: Long, validity: Long, uidN
     return ImapScan(true, last, start, last)
 }
 
+// A UIDNEXT gap alone is not evidence of new mail. When muted, only a valid UID
+// is needed for cache sync; never pass messages to the notification fetch path.
+internal data class ImapArrivals<T>(val hasNewMail: Boolean, val forAlerts: List<Pair<T, Long>>)
+
+internal inline fun <T> imapArrivals(messages: List<T>, notifyNewMail: Boolean, uidOf: (T) -> Long): ImapArrivals<T> {
+    if (!notifyNewMail) return ImapArrivals(messages.any { uidOf(it) > 0L }, emptyList())
+    val withUid = messages.mapNotNull { msg ->
+        val uid = uidOf(msg)
+        if (uid <= 0L) null else msg to uid
+    }.sortedBy { it.second }
+    return ImapArrivals(withUid.isNotEmpty(), withUid)
+}
+
 internal data class PendingAlert(
     val id: String,
     val from: String,
@@ -179,6 +192,9 @@ internal fun gmailAlertKey(gmailId: String): String = "g:$gmailId"
 internal fun imapAlertKey(validity: Long, uid: Long): String = "i:$validity:$uid"
 
 internal fun notificationIdentity(owner: String, mailKey: String): String = "$owner:$mailKey"
+
+internal fun gmailHistoryUnchanged(previous: String, current: String): Boolean =
+    current.isNotBlank() && current == previous
 
 internal fun gmailNewMessageIds(history: JSONObject): List<String> {
     val entries = history.optJSONArray("history") ?: return emptyList()

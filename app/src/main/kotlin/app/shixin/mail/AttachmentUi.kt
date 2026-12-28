@@ -95,18 +95,35 @@ private fun makePreview(data:Download):Preview {
     return Preview.Picture(checkNotNull(BitmapFactory.decodeByteArray(bytes,0,bytes.size,opts)))
 }
 
+// Serialize only the blocking cache operations: a cancelled write may still be in SQLite
+// when the next effect starts. Network calls never occupy this dispatcher.
+@OptIn(ExperimentalCoroutinesApi::class)
+private val fileCacheIO = Dispatchers.IO.limitedParallelism(1)
+private suspend fun <T> fileCache(block: CoroutineScope.() -> T): T? = withContext(fileCacheIO) {
+    try { block() }
+    catch (e: CancellationException) { throw e }
+    catch (_: Exception) { null } // Metadata cache failures must not prevent listing attachments.
+}
+
 @Composable internal fun IncomingFiles(account:Account, mail:Letter, stores:Accounts, enabled:Boolean) {
     val context = LocalContext.current.applicationContext
     val scope = rememberCoroutineScope()
-    var files by remember(mail.identity) { mutableStateOf<List<RemoteFile>?>(null) }
+    val vault = remember { LocalVault.get(context) }
+    val owner = remember(account.slot, account.address) { account.owner }
+    val fileRef = remember(owner, mail.identity, mail.messageId, mail.time) {
+        fingerprint("sx-files-v1", owner, mail.slot.toString(), mail.uid.toString(), mail.messageId, mail.time.toString())
+    }
+    var files by remember(fileRef) { mutableStateOf<List<RemoteFile>?>(null) }
+    var attempt by remember(fileRef) { mutableIntStateOf(0) }
+    var listing by remember(fileRef, enabled, attempt) { mutableStateOf(false) }
     var shown by remember { mutableIntStateOf(10) }
     var progress by remember { mutableStateOf("") }
-    var error by remember { mutableStateOf("") }
+    var error by remember(fileRef) { mutableStateOf("") }
     // One message-scoped in-memory download. Never persist attachment contents in saved instance state.
     var local by remember { mutableStateOf<Download?>(null) }
     var preview by remember { mutableStateOf<Preview?>(null) }
     var pendingSave by remember { mutableStateOf<Download?>(null) }
-    val ready=enabled && progress.isEmpty() && pendingSave==null
+    val ready=enabled && !listing && progress.isEmpty() && pendingSave==null
     fun source()=FileSource(context,stores.db(account.slot),account,mail)
     fun trouble(e:Exception):String = when (e) {
         is FileLimit -> "附件超过 12 MiB，或邮件结构、响应过大。"
@@ -115,27 +132,32 @@ private fun makePreview(data:Download):Preview {
         is javax.mail.AuthenticationFailedException -> "请到「账户」检查邮箱授权码。"
         else -> "无法获取附件，请检查网络及邮箱状态。"
     }
-    var attempt by remember(mail.identity) { mutableIntStateOf(0) }
-    val vault=remember{LocalVault.get(context)}
-    val fileRef=remember(mail.identity,account.owner){fingerprint("sx-files-v1",account.owner,mail.slot.toString(),mail.uid.toString(),mail.messageId,mail.time.toString())}
-    // Metadata is cached locally, so reopening a message shows its attachments immediately
-    // without a network request and without flashing a loading line.
-    LaunchedEffect(mail.identity, enabled, attempt) {
+    LaunchedEffect(fileRef, enabled, attempt) {
         if (!enabled || files != null) return@LaunchedEffect
-        val cached=runCatching{vault.read(account.owner,LocalVault.FILES,fileRef)}.getOrNull()
-        if(cached!=null){
-            runCatching{decodeRemoteFiles(cached)}.onSuccess{ files=it; return@LaunchedEffect }
+        if (attempt == 0) {
+            val cached = fileCache { vault.read(owner, LocalVault.FILES, fileRef)?.let(::decodeRemoteFiles) }
+            if (cached != null) {
+                files = cached
+                return@LaunchedEffect
+            }
+        } else {
+            // Await invalidation before fetching; never reuse stale metadata if deletion fails.
+            fileCache { vault.delete(owner, LocalVault.FILES, fileRef) }
         }
         error=""
-        val ticker=launch{ delay(400); if(files==null) progress="正在获取附件列表…" }
+        val ticker = launch { delay(400); listing = true }
         try {
-            val listed=withContext(Dispatchers.IO){source().list()}
-            files=listed
-            runCatching{vault.write(account.owner,LocalVault.FILES,fileRef,encodeRemoteFiles(listed))}
+            val listed = withContext(Dispatchers.IO) { source().list() }
+            fileCache {
+                val encoded = encodeRemoteFiles(listed)
+                ensureActive()
+                vault.write(owner, LocalVault.FILES, fileRef, encoded)
+            }
+            files = listed
         }
         catch (e:CancellationException) { throw e }
-        catch (e:Exception) { error=trouble(e) }
-        finally { ticker.cancel(); progress="" }
+        catch (e:Exception) { ensureActive(); error=trouble(e) }
+        finally { ticker.cancel(); listing=false }
     }
     val save=rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val file = pendingSave
@@ -194,12 +216,12 @@ private fun makePreview(data:Download):Preview {
     }
     Column(Modifier.fillMaxWidth()) {
         val list=files
-        if(progress.isNotEmpty()) Text(text=progress,kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)
+        val status = if (listing) "正在获取附件列表…" else progress
+        if(status.isNotEmpty()) Text(text=status,kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)
         if(error.isNotEmpty()) {
             Text(text=error,kind=CouiTextKind.ItemSummary)
             Action("重试",ready){
                 error=""; files=null
-                runCatching{vault.delete(account.owner,LocalVault.FILES,fileRef)}
                 attempt++
             }
         }

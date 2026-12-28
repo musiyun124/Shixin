@@ -111,10 +111,11 @@ internal fun inboxGroups(rows: List<InboxRow>, filter: Int, search: String,
 // filed under the day of its newest mail and keeps its members time-descending.
 internal fun inboxThreadGroups(rows: List<InboxRow>, filter: Int, search: String,
                                now: Long = System.currentTimeMillis(),
-                               aggregate: Boolean = false): Map<String, List<InboxThread>> {
+                               aggregate: Boolean = false,
+                               checkActive: () -> Unit = {}): Map<String, List<InboxThread>> {
     val (today, yesterday) = dayBounds(now)
     val query = search.trim()
-    val kept = rows.filter { keepRow(it.mail, filter, query) }
+    val kept = rows.filter { checkActive(); keepRow(it.mail, filter, query) }
     val threads = if (!aggregate) kept.map { InboxThread("m:${it.mail.identity}", listOf(it)) } else {
         val buckets = linkedMapOf<String, MutableList<InboxRow>>()
         for (row in kept) {

@@ -559,10 +559,10 @@ private object MailAlertEngine {
         }
 
         val messages = folder.getMessagesByUID(scan.startUid, scan.endUid).filterNotNull()
-        val withUid = messages.mapNotNull { msg ->
-            val uid = runCatching { folder.getUID(msg) }.getOrDefault(0L)
-            if (uid <= 0L) null else msg to uid
-        }.sortedBy { it.second }
+        val arrivals = imapArrivals(messages, acc.cfg.notifyNewMail) { msg ->
+            runCatching { folder.getUID(msg) }.getOrDefault(0L)
+        }
+        val withUid = arrivals.forAlerts
         if (withUid.isNotEmpty()) {
             val profile = FetchProfile().apply {
                 add(FetchProfile.Item.ENVELOPE)
@@ -589,26 +589,19 @@ private object MailAlertEngine {
             pending.add(pendingAlertFromMail(mail, order = uid, needsMetadata = false))
         }
 
-        var accepted = 0
-        var summarized = 0
+        var discovered = arrivals.hasNewMail
         var queueFailed = false
+        if (arrivals.hasNewMail) statusStore.setCachePending(owner, true)
         if (pending.isNotEmpty()) {
-            statusStore.setCachePending(owner, true)
-        }
-        if (acc.cfg.notifyNewMail && pending.isNotEmpty()) {
             val result = queue.enqueuePlanned(owner, pending, "imap:$validity:$prevMarker")
-            accepted = result.accepted
-            summarized = result.summarized
+            discovered = result.accepted > 0 || result.summarized > 0
             queueFailed = result.failed
-            if (!result.failed) {
-                commitCursor(p.edit().putLong(validityKey, validity).putLong(uidKey, scan.marker))
-            }
-        } else {
+        }
+        if (!queueFailed) {
             commitCursor(p.edit().putLong(validityKey, validity).putLong(uidKey, scan.marker))
         }
-        val discovered = if (acc.cfg.notifyNewMail) accepted > 0 || summarized > 0 else pending.isNotEmpty()
         statusStore.markNewMail(owner, discovered)
-        syncCacheIfNeeded(force = pending.isNotEmpty())
+        syncCacheIfNeeded(force = arrivals.hasNewMail)
         if (cacheFailure is AccountChanged) return CheckOutcome(true, gone = true)
         drainPending(ctx, acc, null)
         if (cacheFailure != null) return CheckOutcome(false, syncFailureLabel(cacheFailure))

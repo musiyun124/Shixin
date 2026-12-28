@@ -7,8 +7,28 @@ private fun assertApplied(gate: MailReloadGate, expectedVersion: Long) {
 }
 
 fun main() {
-    // 1. Initial load: capture bus version before stores.load(); a bump during that load
-    // must remain pending even though the collector starts with the newer value.
+    // Cold start uses the collector itself. Version 0 must load once, with no bump.
+    run {
+        val gate = MailReloadGate(-1L)
+        gate.observe(0L)
+        val first = checkNotNull(gate.begin(0L, blocked = false))
+        check(first.version == 0L)
+        check(gate.finish(first, true, 0L, 0L) == ReloadOutcome.APPLIED)
+        gate.observe(0L)
+        assertApplied(gate, 0L)
+    }
+    // A bus change during the initial read must not publish a stale snapshot.
+    run {
+        val gate = MailReloadGate(-1L)
+        gate.observe(0L)
+        val first = checkNotNull(gate.begin(0L, blocked = false))
+        check(gate.finish(first, true, 0L, 1L) == ReloadOutcome.RETRY_NOW)
+        check(gate.appliedVersion == -1L)
+        val latest = checkNotNull(gate.begin(0L, blocked = false))
+        check(gate.finish(latest, true, 0L, 1L) == ReloadOutcome.APPLIED)
+        assertApplied(gate, 1L)
+    }
+    // 1. An already loaded snapshot must not suppress a newer version.
     run {
         val gate = MailReloadGate(initialAppliedVersion = 5L)
         gate.observe(6L) // bump happened while onCreate loaded the initial snapshot
