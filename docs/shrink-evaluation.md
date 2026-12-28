@@ -28,7 +28,7 @@
 ## 实际 CI 发现与验收方法
 
 - 历史记录：旧 run 52373112828 成功生成两个 APK、140 个 JUnit 通过，但因旧 mapping 解析失败未通过；该失败仅为历史记录，已修正，不再代表当前状态。
-- 最终云端验证：Actions run 52377366436（受测 code commit 716bfcf6967b8fc207ba1538a17e9245ff656d5c）全绿。15 组 140 项 JUnit XML 逐组零 error/fail/skip；7 项 Python 静态验收器回归通过。Rust 2 项无原日志，未新增通过宣称，待主 Agent 核实。
+- 最终云端验证：Actions run [52377366436](https://github.com/musiyun124/Shixin/actions/runs/52377366436)（受测 code commit 716bfcf6967b8fc207ba1538a17e9245ff656d5c）全绿。15 组 140 项 JUnit XML 逐组零 error/fail/skip；7 项 Python 静态验收器回归通过。Rust 2 项通过，零失败、零忽略（已核对原始云端日志）。
 - 体积与结构：同代码 unsigned 基线 33751748 bytes（SHA-256 `738ee624dfd6a00d290e36e5f923fc204060c437d02a36c15ce5a40ff1e50899`）→ 候选 6202731 bytes（SHA-256 `b34f7bb17e87ea13a089faeec8346ef4612a269873d0f57d6b661423ff219b45`），减少 81.62249%。3 项 JNI 声明静态校验通过；同代码基线/候选间 so、7 项 JavaMail 服务及 3 个许可文件 hash 一致。
 - 性能口径：100/1000/5000 × 7 = 21 case，1 warmup、3 samples；5000 规模中位数：首屏 0.469 ms、遍历 100 页 51.093 ms、搜索 2.359 ms。仅单次 JVM 合成工作负载（排序/IO 不含，fake 正文），不是手机耗时，不是 R8 提速证据；小规模首屏反更慢，可能受 JIT 影响，不作横向改善比较。
 - R8 mapping 会省略保留原名的 native 方法，不能要求 mapping 中出现对应方法行。验收仍以 class mapping 原名、seeds 三方法精确声明、候选 DEX 实际 native 方法的类名/方法名/描述符/ACC_NATIVE 与 code_off 0 三重验证为准；这不等于证明 JNI 执行通过。
