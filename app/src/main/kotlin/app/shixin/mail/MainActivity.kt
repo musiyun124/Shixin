@@ -172,6 +172,7 @@ class MainActivity: ComponentActivity(){
    var optimisticOps by remember { mutableIntStateOf(0) }
    val orderMutex = remember { Mutex() }
    val accounts = snapshot.accounts
+   val contactCanCreate = canCreateContact(accounts.size)
    val contactStore = rememberContactStore(vault)
    val noticeResolverState = remember { mutableStateOf<NoticeResolver?>(null) }
    LaunchedEffect(snapshot.accounts, contactStore.notices) {
@@ -1027,9 +1028,11 @@ class MainActivity: ComponentActivity(){
           com.itos.coui.topappbar.CollapsingTopAppBar(state=contactHeader,searchState=contactState,title="联系人"){
            com.itos.coui.search.SearchBar(state=contactState,query=contactQuery,onQueryChange={contactQuery=it},onExpandedChange={contactSearching=it;if(!it)contactQuery=""},placeholder="搜索姓名或邮箱",cancelText="取消",clearDescription="清空",shadowProgress=contactHeader.collapsedFraction,enabled=!busy)
           }
-          if(!contactSearching){
+          if(!contactSearching && contactCanCreate){
            Box(Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(top=4.dp,end=2.dp)){
-            TopIconAction(addContactIcon,"新建联系人",true){ contactOverlay=MailContact("","") }
+            TopIconAction(addContactIcon,"新建联系人",true){
+                if(canCreateContact(accounts.size)) contactOverlay=MailContact("","")
+            }
            }
           }
          }
@@ -1332,7 +1335,9 @@ class MainActivity: ComponentActivity(){
                manageMailboxes={manageMailboxes()},compose={address,closeOrigin->openCompose(address,closeOrigin)},
                store=contactStore,recent=recentList,
                noticeResolver=noticeResolver,homeState=contactHomeState,recentReady=recentReady,
-               onOpen={ contactOverlay=it },onAdd={ contactOverlay=MailContact("","") })
+               canCreate=contactCanCreate,
+               onOpen={ contactOverlay=it },
+               onAdd={ if(canCreateContact(accounts.size)) contactOverlay=MailContact("","") })
           }
           else->{
            val sectionPad=remember(behavior.state,pad,density){behavior.state.contentPadding(pad,density)}
@@ -2179,6 +2184,7 @@ class MainActivity: ComponentActivity(){
            store=contactStore,
            noticeResolver=noticeResolver,
            mails=scopeLetters,
+           canCreate=contactCanCreate,
            onClose={contactOverlay=null},
            onWrite={address->openCompose(address){contactOverlay=null}},
            onMail={letter->

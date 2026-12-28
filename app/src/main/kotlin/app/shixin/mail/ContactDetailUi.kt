@@ -23,6 +23,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -56,6 +57,7 @@ internal fun ContactOverlay(
     store: ContactStore,
     noticeResolver: NoticeResolver,
     mails: List<Letter>,
+    canCreate: Boolean,
     onClose: () -> Unit,
     onWrite: (String) -> Unit,
     onMail: (Letter) -> Unit
@@ -69,12 +71,13 @@ internal fun ContactOverlay(
     var activeId by remember(target) { mutableStateOf<String?>(null) }
     var screen by remember(target) {
         mutableStateOf(
-            if (targetAddress.isBlank()) ContactOverlayScreen.EDIT else ContactOverlayScreen.DETAIL
+            if (targetAddress.isBlank() && canCreate) ContactOverlayScreen.EDIT
+            else ContactOverlayScreen.DETAIL
         )
     }
     var editState by remember(target) {
         mutableStateOf(
-            if (targetAddress.isBlank()) ContactEditState.new() else null
+            if (targetAddress.isBlank() && canCreate) ContactEditState.new() else null
         )
     }
     var localError by remember(target) { mutableStateOf("") }
@@ -129,6 +132,10 @@ internal fun ContactOverlay(
 
     fun startEdit(person: SavedContact?) {
         if (store.saving) return
+        if (person == null && !canCreate) {
+            localError = contactCreateDeniedMessage(canCreate).orEmpty()
+            return
+        }
         clearErrors()
         editState = if (person != null) ContactEditState.edit(person)
                     else ContactEditState.new(target.name, targetAddress)
@@ -153,6 +160,10 @@ internal fun ContactOverlay(
     fun saveEdit() {
         if (!store.ready || store.saving) return
         val state = editState ?: return
+        if (!contactSaveAllowed(canCreate, state.originalId == null)) {
+            localError = contactCreateDeniedMessage(canCreate).orEmpty()
+            return
+        }
         val problem = validateContactEdit(book, state)
         if (problem != null) {
             localError = problem
@@ -188,6 +199,10 @@ internal fun ContactOverlay(
             })
             return
         }
+        if (!canCreate) {
+            localError = contactCreateDeniedMessage(canCreate).orEmpty()
+            return
+        }
         if (targetAddress.isBlank()) return
         if (!isValidContactEmail(targetAddress)) {
             localError = "邮箱格式不正确：$targetAddress"
@@ -211,6 +226,10 @@ internal fun ContactOverlay(
 
     fun appendTo(existing: SavedContact) {
         if (!store.ready || store.saving) return
+        if (!canCreate) {
+            localError = contactCreateDeniedMessage(canCreate).orEmpty()
+            return
+        }
         val address = targetAddress.trim()
         if (address.isEmpty() || !isValidContactEmail(address)) {
             localError = if (address.isEmpty()) "请先填写邮箱地址" else "邮箱格式不正确：$address"
@@ -252,6 +271,29 @@ internal fun ContactOverlay(
         }
     }
 
+    // If the last account disappears while a new draft or picker is open, leave only that
+    // new flow. Existing detail/edit views stay open so saved contacts remain accessible.
+    val isNewDraft = screen == ContactOverlayScreen.EDIT && editState?.originalId == null
+    LaunchedEffect(canCreate, screen, isNewDraft) {
+        if (canCreate) return@LaunchedEffect
+        if (shouldCloseNewContactDraft(canCreate, isNewDraft)) {
+            clearErrors()
+            discardConfirm = false
+            editState = null
+            if (targetAddress.isNotBlank() || activeId != null) {
+                screen = ContactOverlayScreen.DETAIL
+            } else {
+                onClose()
+            }
+        } else if (screen == ContactOverlayScreen.PICKER) {
+            localError = ""
+            discardConfirm = false
+            screen = ContactOverlayScreen.DETAIL
+        } else if (targetAddress.isBlank() && activeId == null) {
+            onClose()
+        }
+    }
+
     androidx.compose.ui.window.Dialog(
         onDismissRequest = { handleBack() },
         properties = DialogProperties(
@@ -270,7 +312,8 @@ internal fun ContactOverlay(
                         ContactEditPage(
                             title = if (state.originalId == null) "新建联系人" else "编辑联系人",
                             state = state,
-                            enabled = store.ready && !store.saving,
+                            enabled = store.ready && !store.saving &&
+                                contactSaveAllowed(canCreate, state.originalId == null),
                             ready = store.ready,
                             saving = store.saving,
                             error = localError.ifBlank { store.error.orEmpty() },
@@ -303,12 +346,15 @@ internal fun ContactOverlay(
                         noticeResolver = noticeResolver,
                         related = related,
                         localError = localError,
+                        canCreate = canCreate,
                         onClearLocal = { localError = "" },
                         onBack = { handleBack() },
                         onEdit = { startEdit(resolved) },
                         onCreateNew = { startEdit(null) },
                         onAppendExisting = {
-                            if (store.ready && !store.saving) {
+                            if (!canCreate) {
+                                localError = contactCreateDeniedMessage(canCreate).orEmpty()
+                            } else if (store.ready && !store.saving) {
                                 localError = ""
                                 screen = ContactOverlayScreen.PICKER
                             }
@@ -530,6 +576,7 @@ private fun ContactDetailPage(
     noticeResolver: NoticeResolver,
     related: List<InboxRow>,
     localError: String,
+    canCreate: Boolean,
     onClearLocal: () -> Unit,
     onBack: () -> Unit,
     onEdit: () -> Unit,
@@ -552,6 +599,7 @@ private fun ContactDetailPage(
     val primaryManual = primaryEmail.isNotBlank() && noticeResolver.manualValue(primaryEmail) != null
     val canSetNotice = isValidContactEmail(primaryEmail)
     val canModify = store.ready && !store.saving
+    val canToggleVip = canModify && contactSaveAllowed(canCreate, person == null)
     val dark = CouiTheme.isDark
 
     fun applyNotice(value: Boolean?) {
@@ -639,14 +687,14 @@ private fun ContactDetailPage(
                             .semantics {
                                 contentDescription = if (person?.vip == true) "取消 VIP" else "设为 VIP"
                             }
-                            .clickable(enabled = canModify, role = Role.Button, onClick = onToggleVip),
+                            .clickable(enabled = canToggleVip, role = Role.Button, onClick = onToggleVip),
                         contentAlignment = Alignment.Center
                     ) {
                         VipCrown(filled = person?.vip == true, modifier = Modifier.size(22.dp))
                     }
                 }
             }
-            if (person == null) {
+            if (person == null && canCreate) {
                 MailForm {
                     ContactActionEntry(
                         icon = contactPlusIcon,

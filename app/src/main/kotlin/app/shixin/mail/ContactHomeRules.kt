@@ -11,6 +11,26 @@ internal const val CONTACT_RECENT_FOLD_DEFAULT = false
 
 internal enum class ContactAction { NEW, MAILBOXES, TOGGLE_RECENT }
 
+// Pure account gate for every "new contact" boundary (top bar, empty states, row/section
+// actions, overlay detail/picker/new/edit, and save). Creating a contact requires at least
+// one configured mailbox account; viewing and editing already saved contacts never does.
+// The single predicate keeps UI visibility and execution checks from drifting apart.
+internal fun canCreateContact(accountCount: Int): Boolean = accountCount > 0
+
+internal const val CONTACT_CREATE_NEEDS_ACCOUNT = "请先添加邮箱账户，再新建联系人。"
+
+// Existing saved contacts remain editable even after every account is removed; only new
+// drafts (originalId == null) are gated on account presence.
+internal fun contactSaveAllowed(canCreate: Boolean, isNew: Boolean): Boolean = !isNew || canCreate
+
+internal fun contactCreateDeniedMessage(canCreate: Boolean): String? =
+    if (canCreate) null else CONTACT_CREATE_NEEDS_ACCOUNT
+
+// When the last account disappears while a new-only overlay (new draft or picker) is open,
+// the overlay should leave just that new flow; saved details/edits stay open.
+internal fun shouldCloseNewContactDraft(canCreate: Boolean, isNewDraft: Boolean): Boolean =
+    !canCreate && isNewDraft
+
 // Pure fold controller for the home recent section. Defaults to expanded so all
 // unsaved recent addresses are visible without a secondary page.
 internal data class ContactRecentFoldState(val collapsed: Boolean = false) {
@@ -550,11 +570,14 @@ internal fun buildContactListModel(
         val total = savedHits.size + recentHits.size
         if (total == 0) {
             if (recentReady) {
+                // Without a mailbox account there is no NEW action; only the mailbox guide.
                 entries.add(MessageEntry(
                     key = "msg:search-empty",
                     text = "没有匹配的联系人",
-                    primaryKey = if (accountsEmpty) ContactAction.NEW else null,
-                    primaryLabel = if (accountsEmpty) "新建联系人" else null
+                    primaryKey = null,
+                    primaryLabel = null,
+                    secondaryKey = if (accountsEmpty) ContactAction.MAILBOXES else null,
+                    secondaryLabel = if (accountsEmpty) "我的邮箱" else null
                 ))
             }
         } else {
@@ -670,12 +693,13 @@ internal fun buildContactListModel(
         }
 
         if (savedIndex.isEmpty() && visibleRecent.isEmpty() && recentReady) {
+            val canCreate = !accountsEmpty
             entries.add(MessageEntry(
                 key = "msg:empty",
                 text = if (accountsEmpty) "添加邮箱并收信后，这里会显示最近联系人。"
                        else "暂无已保存的联系人或最近联系人。",
-                primaryKey = ContactAction.NEW,
-                primaryLabel = "新建联系人",
+                primaryKey = if (canCreate) ContactAction.NEW else null,
+                primaryLabel = if (canCreate) "新建联系人" else null,
                 secondaryKey = if (accountsEmpty) ContactAction.MAILBOXES else null,
                 secondaryLabel = if (accountsEmpty) "我的邮箱" else null
             ))

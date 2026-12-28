@@ -77,6 +77,7 @@ internal fun ContactsPage(
     noticeResolver: NoticeResolver,
     homeState: ContactHomeState,
     recentReady: Boolean,
+    canCreate: Boolean,
     onOpen: (MailContact) -> Unit,
     onAdd: () -> Unit
 ) {
@@ -247,7 +248,7 @@ internal fun ContactsPage(
 
     fun handleAction(action: ContactAction) {
         when (action) {
-            ContactAction.NEW -> if (enabled) onAdd()
+            ContactAction.NEW -> if (enabled && canCreate) onAdd()
             ContactAction.MAILBOXES -> if (enabled) manageMailboxes()
             ContactAction.TOGGLE_RECENT -> if (enabled) {
                 recentFold = recentFold.toggle()
@@ -271,6 +272,7 @@ internal fun ContactsPage(
 
     fun toggleRowVip(row: RowEntry) {
         if (!store.ready || store.saving) return
+        if (row.savedId == null && !canCreate) return
         store.change({ current -> current.withRowVipToggled(row) })
     }
 
@@ -323,6 +325,7 @@ internal fun ContactsPage(
                         entry = entry,
                         enabled = enabled,
                         canMutate = store.ready && !store.saving,
+                        canCreate = canCreate,
                         onOpenContact = { row ->
                             if (enabled) onOpen(MailContact(row.name, row.address))
                         },
@@ -486,7 +489,8 @@ internal fun ContactHomeRow(
     onDelete: (RowEntry) -> Unit,
     onHideRecent: (String) -> Unit,
     allowDelete: Boolean = true,
-    canMutate: Boolean = true
+    canMutate: Boolean = true,
+    canCreate: Boolean = true
 ) {
     val anchor = rememberCouiMenuAnchor()
     var menuOpen by remember { mutableStateOf(false) }
@@ -507,11 +511,12 @@ internal fun ContactHomeRow(
             if (entry.recent) add(ContactRowMenu.HIDE to "隐藏近期")
         }
     }
-    val menuItems = remember(menuActions, enabled, canMutate) {
+    val menuItems = remember(menuActions, enabled, canMutate, canCreate, saved) {
         menuActions.mapIndexed { index, item ->
             val action = item.first
             val actionEnabled = enabled && when (action) {
-                ContactRowMenu.VIP, ContactRowMenu.HIDE, ContactRowMenu.DELETE -> canMutate
+                ContactRowMenu.VIP -> canMutate && (saved || canCreate)
+                ContactRowMenu.HIDE, ContactRowMenu.DELETE -> canMutate
                 ContactRowMenu.WRITE, ContactRowMenu.COPY, ContactRowMenu.OPEN -> true
             }
             CouiMenuItem(index, item.second, enabled = actionEnabled)

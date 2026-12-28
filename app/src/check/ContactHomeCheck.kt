@@ -554,15 +554,43 @@ fun main() {
         accountsEmpty = false, ready = true, error = null, indexReady = true,
         recentReady = true
     )
-    check(trulyEmpty.entries.filterIsInstance<MessageEntry>().single().key == "msg:empty")
+    check(trulyEmpty.entries.filterIsInstance<MessageEntry>().single().let {
+        it.key == "msg:empty" && it.primaryKey == ContactAction.NEW &&
+            it.primaryLabel == "新建联系人" && it.secondaryKey == null && it.secondaryLabel == null
+    })
     val trulyEmptyNoAccounts = buildContactListModel(
         emptyList(), emptyList(), emptySet(), "",
         accountsEmpty = true, ready = true, error = null, indexReady = true,
         recentReady = true
     )
     check(trulyEmptyNoAccounts.entries.filterIsInstance<MessageEntry>().single().let {
-        it.key == "msg:empty" && it.secondaryKey == ContactAction.MAILBOXES
+        it.key == "msg:empty" && it.primaryKey == null && it.primaryLabel == null &&
+            it.secondaryKey == ContactAction.MAILBOXES && it.secondaryLabel == "我的邮箱"
     })
+    val noAccountSearchEmpty = buildContactListModel(
+        emptyList(), emptyList(), emptySet(), "missing",
+        accountsEmpty = true, ready = true, error = null, indexReady = true
+    )
+    check(noAccountSearchEmpty.entries.filterIsInstance<MessageEntry>().single().let {
+        it.key == "msg:search-empty" && it.primaryKey == null && it.primaryLabel == null &&
+            it.secondaryKey == ContactAction.MAILBOXES && it.secondaryLabel == "我的邮箱"
+    })
+    val accountSearchEmpty = buildContactListModel(
+        emptyList(), emptyList(), emptySet(), "missing",
+        accountsEmpty = false, ready = true, error = null, indexReady = true
+    )
+    check(accountSearchEmpty.entries.filterIsInstance<MessageEntry>().single().let {
+        it.key == "msg:search-empty" && it.primaryKey == null && it.secondaryKey == null
+    })
+    check(!canCreateContact(0) && canCreateContact(1))
+    check(!contactSaveAllowed(canCreate = false, isNew = true))
+    check(contactSaveAllowed(canCreate = false, isNew = false))
+    check(contactSaveAllowed(canCreate = true, isNew = true))
+    check(contactCreateDeniedMessage(false) == CONTACT_CREATE_NEEDS_ACCOUNT)
+    check(contactCreateDeniedMessage(true) == null)
+    check(shouldCloseNewContactDraft(false, isNewDraft = true))
+    check(!shouldCloseNewContactDraft(false, isNewDraft = false))
+    check(!shouldCloseNewContactDraft(true, isNewDraft = true))
 
     val errorModel = buildContactListModel(
         emptyList(), emptyList(), emptySet(), "",
