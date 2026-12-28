@@ -24,3 +24,9 @@
 - GMS：`play-services-auth` 等依赖通过 consumer rules 声明保留项，但仍需检查 R8 后登录、授权与 Gmail API 路径是否正常。
 - 资源收缩：`isShrinkResources` 可能影响通过名称动态引用的资源；JavaMail 服务资源与许可文件须在候选 APK 中确认仍存在。
 - 验证边界：本阶段只允许生成 unsigned 候选 APK 用于与未收缩构建做体积和结构比对；纯 JVM 测试不能证明 R8 收缩后的运行时行为，也不能替代真机验证。必须先完成真机安装与关键流程验证（启动、账户登录、收信/发信、附件 JNI、WebView 阅读与导出、Gmail 授权、翻译、通知等），确认无回归后，才可讨论在后续阶段正式启用生产 Release 收缩。目前尚未宣称通过验证。
+
+## 实际 CI 发现与验收方法
+
+- 实际 CI run 52373112828 成功生成两个 APK，140 个 JUnit 通过，但整体因旧 mapping 解析失败而未通过。现已修正，待新 CI 验收。
+- R8 mapping 会省略保留原名的 native 方法，不能要求 mapping 中出现对应方法行。验收仍以 class mapping 原名、seeds 三方法精确声明、候选 DEX 实际 native 方法的类名/方法名/描述符/ACC_NATIVE 与 code_off 0 三重验证为准；这不等于证明 JNI 执行通过。
+- 实际云端出现 `play-services-auth:21.5.0` 的 `Invalid stack map table constructor mismatch` 警告，尚未消除，不能作为生产混淆兼容通过；不添加 `dontwarn` 压制。

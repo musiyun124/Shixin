@@ -80,6 +80,7 @@ jobs:
             unzip -tq "$apk"
             "$tools/zipalign" -c -P 16 4 "$apk"
           done
+          python3 -m unittest discover -s tools -p test_shrink_checker.py -v 2>&1 | tee evaluation/checker-tests.log
           python3 tools/check-shrink-evaluation.py
       - name: Upload evaluation
         if: always()
