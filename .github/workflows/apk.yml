@@ -72,7 +72,7 @@ jobs:
           python3 - <<'PY'
           import glob, sys, xml.etree.ElementTree as ET
 
-          wanted = ["AttachmentTransferTest", "AttachmentStageTest", "GoogleAttachmentStreamTest", "CacheStorageTest"]
+          wanted = ["AttachmentTransferTest", "AttachmentStageTest", "GoogleAttachmentStreamTest", "CacheStorageTest", "ReaderPagePolicyTest", "ReaderLayerPolicyTest", "SharedRenderTest", "ExportPreviewLeaseTest"]
           seen = {}
 
           def fail(msg):
