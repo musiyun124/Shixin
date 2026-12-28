@@ -58,7 +58,7 @@ internal fun <R> withMailStore(user:String,key:String,explicit:AccountSettings?,
   return action(store)
  }finally{runCatching { store.close() }}
 }
-internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eager:Boolean,one:Long=0,mark:Boolean=false,expected:AccountIdentity?=null):Int {
+internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eager:Boolean,one:Long=0,mark:Boolean=false,expected:AccountIdentity?=null,source:Letter?=null):Int {
  val initial=db.info()
  val ident=accountIdentity(initial) ?: throw AccountChanged()
  if(ident.user!=user || ident.oauth) throw AccountChanged()
@@ -67,26 +67,22 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
    val meta=db.info();val validity=f.uidValidity;require(validity>0)
    val reset=meta.optLong("v")!=validity
    if(one>0){
+    if(reset || accountIdentity(meta)!=ident)throw AccountChanged()
     // One-message body downloads need only that row; avoid decrypting the whole mailbox.
-    val row=db.find(one)
+    val row=db.find(one)?:throw AccountChanged()
+    if(source!=null && !row.sameSource(source))throw AccountChanged()
     val msg=f.getMessageByUID(one)?:error("missing")
     val content=text(msg)
     if(content==null||(content.plain.isBlank()&&!hasRenderableMailHtml(content.html)))return@withInbox 1
     val knownSize=msg.size.takeIf{it>0}?.toLong()
-    val base=row?.let{it.copy(rawSize=it.rawSize?:knownSize)}?:Letter(one,
-      msg.from?.firstOrNull()?.let{(it as? javax.mail.internet.InternetAddress)?.toUnicodeString()?:it.toString()}?:"未知发件人",
-      msg.subject?:"无主题",msg.sentDate?.time?:0,!msg.isSet(Flags.Flag.SEEN),msg.isSet(Flags.Flag.FLAGGED),
-      slot=db.slot,
-      replyTo=runCatching{(msg.replyTo?.singleOrNull() as? javax.mail.internet.InternetAddress)?.address}.getOrNull().orEmpty(),
-      messageId=(msg as? com.sun.mail.imap.IMAPMessage)?.messageID.orEmpty(),
-      rawSize=knownSize,rawSizeApprox=false)
+    val base=row.copy(rawSize=row.rawSize?:knownSize)
     if(mark)msg.setFlag(Flags.Flag.SEEN,true)
-    db.saveFor(ident,base.copy(body=content.plain,html=content.html,unread=base.unread&&!mark));return@withInbox 0
+    db.saveBody(ident,base,content,mark);return@withInbox 0
    }
-   val old=if(reset)emptyMap() else db.list().associateBy{it.uid}
-   // With no cached rows left after a move, load the newest page and reset its paging state.
-   val anchor=if(older)old.keys.minOrNull() else null
+   val oldest=if(reset)null else db.oldestUid()
+   val anchor=if(older)oldest else null
    val (messages,start)=f.envelopePage(anchor,limit)
+   val old=if(reset)emptyMap() else db.findAll(messages.map { f.getUID(it) })
    var skipped=0
    val rows=messages.map{m->
     val id=f.getUID(m);require(id>0);val prior=old[id]
@@ -95,12 +91,12 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
      if(fetched==null)skipped++
      fetched
     }else null
-    Letter(id,m.from?.firstOrNull()?.let{(it as? javax.mail.internet.InternetAddress)?.toUnicodeString()?:it.toString()}?:"未知发件人",m.subject?:"无主题",m.sentDate?.time?:0,!m.isSet(Flags.Flag.SEEN),m.isSet(Flags.Flag.FLAGGED),body?.plain,html=body?.html,replyTo=runCatching{(m.replyTo?.singleOrNull() as? javax.mail.internet.InternetAddress)?.address}.getOrNull().orEmpty(),messageId=(m as? com.sun.mail.imap.IMAPMessage)?.messageID.orEmpty(),rawSize=m.size.takeIf{it>0}?.toLong(),rawSizeApprox=false)
+    Letter(id,m.from?.firstOrNull()?.let{(it as? javax.mail.internet.InternetAddress)?.toUnicodeString()?:it.toString()}?:"未知发件人",m.subject?:"无主题",m.sentDate?.time?:0,!m.isSet(Flags.Flag.SEEN),m.isSet(Flags.Flag.FLAGGED),body?.plain,slot=db.slot,html=body?.html,replyTo=runCatching{(m.replyTo?.singleOrNull() as? javax.mail.internet.InternetAddress)?.address}.getOrNull().orEmpty(),messageId=(m as? com.sun.mail.imap.IMAPMessage)?.messageID.orEmpty(),rawSize=m.size.takeIf{it>0}?.toLong(),rawSizeApprox=false)
    }
    val synced=JSONObject().put("v",validity)
    if(anchor==null)synced.put("last",System.currentTimeMillis())
-   if(older||reset||old.isEmpty())synced.put("more",start>1)
-   db.commit(ident,synced,rows,reset);skipped
+   if(older||oldest==null)synced.put("more",start>1)
+   db.commit(ident,synced,rows,reset,old);skipped
  }
 }
 internal fun imapFolderBody(message:Message):MailBody? = text(message)

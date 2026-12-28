@@ -19,7 +19,6 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
@@ -155,12 +154,12 @@ class MainActivity: ComponentActivity(){
    var ready by remember { mutableStateOf(false) }
    var initialAttempt by remember { mutableIntStateOf(0) }
    val reloadGate = remember(initialAttempt) { MailReloadGate(-1L) }
-   var snapshotVersion by remember { mutableLongStateOf(-1L) }
+   var baseline by remember { mutableStateOf(MailBaseline(snapshot,-1L)) }
    val settingsOptimism = remember { mutableStateOf(AccountSettingsOptimismState()) }
    fun applyLoadedSnapshot(next: InboxSnapshot, version: Long) {
-       if (version < snapshotVersion) return
+       if (version < baseline.version) return
        snapshot = next
-       snapshotVersion = version
+       baseline = MailBaseline(next,version)
        settingsOptimism.value = settingsOptimism.value.reconcile(
            next.accounts.associate { it.settingsKey() to it.settings },
            version
@@ -431,12 +430,9 @@ class MainActivity: ComponentActivity(){
        if(blocked){delay(50);continue}
        break
       }
+      val base=baseline
       val loaded=try{
-       withContext(Dispatchers.IO) {
-        val loadedAccounts = stores.load()
-        ensureActive()
-        InboxSnapshot(loadedAccounts)
-       }
+       withContext(Dispatchers.IO) { stores.snapshot(base,request.version) }
       }catch(e:CancellationException){
        gate.abandon(request)
        throw e
@@ -464,12 +460,13 @@ class MainActivity: ComponentActivity(){
     if(busy)return
     val seq=++activeSeq[0]
     val jobEpoch=optimisticEpoch
+    val base=baseline
     busy=true;note=message;activeKind=kind
     activeJob=scope.launch{try{
      val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
          val msg=action()
          val version=MailDataBus.version.value
-         Triple(msg, InboxSnapshot(stores.load()), version)
+         Triple(msg, stores.snapshot(base,version), version)
      }
      if(seq!=activeSeq[0])return@launch
      val accepted=reloadGate.tryApplySnapshot(
@@ -496,7 +493,7 @@ class MainActivity: ComponentActivity(){
     val visit = accountForm
     job("正在读取 Gmail…", done = { if (it.isEmpty() && accountForm === visit && stack.lastOrNull()=="account-form") { pop(); accountForm = null } }){
      try{
-      val api=GoogleMail(token);val addr=api.address();val all=stores.load()
+      val api=GoogleMail(token);val addr=api.address();val all=stores.headers()
       val existing=all.find{it.address.equals(addr,true)}
       if(existing!=null&&!existing.oauth)"该账号已用应用密码添加，未更改原账户"
       else{
@@ -579,7 +576,7 @@ class MainActivity: ComponentActivity(){
             }
         }
     }) {
-        val current=stores.load()
+        val current=stores.headers()
         val checked=visit.resolve(current,address)
         if(checked==null || checked.slot!=target.slot || checked.generation!=target.generation) "账户已变化，请返回重新选择"
         else {
@@ -701,60 +698,6 @@ class MainActivity: ComponentActivity(){
    LaunchedEffect(pendingRefresh){
        if(pendingRefresh>0 && ready && !busy) sync()
    }
-   fun update(x:Letter){
-    interruptSync(false)
-    if(busy && activeKind!=2)return
-    val account=accounts.firstOrNull{it.slot==x.slot}?:return
-    val current=account.messages.firstOrNull{it.uid==x.uid}?:return
-    val desired=current.copy(unread=x.unread,star=x.star)
-    if(desired==current)return
-    optimisticEpoch++
-    optimisticOps++
-    snapshot=snapshot.withUpdated(desired)
-    note=""
-    scope.launch{
-     try{
-     syncMutex.withLock{
-      val accNow=snapshot.accounts.firstOrNull{it.slot==x.slot}?:return@withLock
-      val latest=accNow.messages.firstOrNull{it.uid==x.uid}?:return@withLock
-      val cache=stores.db(x.slot)
-      val stored=withContext(Dispatchers.IO){runCatching{cache.find(x.uid)?.copy(slot=x.slot)}.getOrNull()}
-      if(stored==null){
-       val cur=snapshot.accounts.firstOrNull{it.slot==x.slot}?.messages?.firstOrNull{it.uid==x.uid}
-       if(cur!=null && cur.unread==latest.unread && cur.star==latest.star)
-        snapshot=snapshot.withUpdated(cur.copy(unread=current.unread,star=current.star))
-       return@withLock
-      }
-      if(stored.unread==latest.unread && stored.star==latest.star)return@withLock
-      try{
-       val run=withContext(Dispatchers.IO){
-        MailSyncCoordinator.run(accNow.owner,SyncPolicy.WAIT){
-         val identity=AccountIdentity(accNow.address,accNow.oauth,accNow.generation)
-         if(cache.identity()!=identity) throw AccountChanged()
-         val owner=accNow.copy(messages=accNow.messages.map{if(it.uid==stored.uid)stored else it})
-         setServerFlags(applicationContext,cache,owner,stored,latest.unread,latest.star)
-         // The in-memory latest row may predate a body/HTML download still in flight;
-         // keep the cached content and patch only the flags the user changed.
-         cache.saveFor(identity,stored.copy(slot=x.slot).withFlagsFrom(latest))
-        }
-       }
-       if(run is SyncRun.Skipped){
-        val cur=snapshot.accounts.firstOrNull{it.slot==x.slot}?.messages?.firstOrNull{it.uid==x.uid}
-        if(cur!=null && cur.unread==latest.unread && cur.star==latest.star)
-         snapshot=snapshot.withUpdated(cur.copy(unread=stored.unread,star=stored.star))
-        note="账户正在同步，请稍后重试"
-       }
-      }catch(e:CancellationException){throw e}
-      catch(e:Exception){
-       val cur=snapshot.accounts.firstOrNull{it.slot==x.slot}?.messages?.firstOrNull{it.uid==x.uid}
-       if(cur!=null && cur.unread==latest.unread && cur.star==latest.star)
-        snapshot=snapshot.withUpdated(cur.copy(unread=stored.unread,star=stored.star))
-       note=stateSyncHint(e)
-      }
-     }
-     }finally{optimisticOps--}
-    }
-   }
    var editor by remember { mutableStateOf<EditDraft?>(null) }
    var folderConfirm by remember { mutableStateOf<Pair<FolderAction,List<FolderMessage>>?>(null) }
    var folderBusy by remember { mutableStateOf(false) }
@@ -829,41 +772,47 @@ class MainActivity: ComponentActivity(){
    BackHandler(inbox && (remoteSelecting || folderTray!=null)){
     if(!folderBusy){folderTray=null;remoteSelection=null;note=""}
    }
-   fun batch(mails:List<Letter>,action:BatchAction){
+   val optimisticInbox=remember { OptimisticInbox() }
+   fun batch(mails:List<Letter>,action:BatchAction,single:Boolean=false){
     if(mails.isEmpty())return
     interruptSync(action==BatchAction.TRASH)
     if(busy && activeKind!=2)return
-    tray=null;processed=0;loadingOlder=false;olderScope=null
-    val multi=selecting
+    val multi=!single && selecting
     val baseAccounts=accounts
-    val targets=mails
-    optimisticEpoch++
+    val edit=OptimisticInbox.Edit(mails,action)
+    val editEpoch=++optimisticEpoch
     optimisticOps++
-    snapshot=snapshot.optimisticBatch(targets,action)
-    if(multi)selection=null
-    if(threadSelection!=null)threadSelection=null
+    snapshot=optimisticInbox.begin(snapshot,edit)
+    if(!single){
+     tray=null;processed=0;loadingOlder=false;olderScope=null
+     if(multi)selection=null
+     if(threadSelection!=null)threadSelection=null
+    }
     note=""
-    scope.launch{
+    // Enter the fair mutex in tap order, including rapid repeated toggles.
+    scope.launch(start=kotlinx.coroutines.CoroutineStart.UNDISPATCHED){
+     var finished=false
      try{
-     syncMutex.withLock{
-      val result=withContext(Dispatchers.IO){
-       runMailBatch(applicationContext,stores,baseAccounts,targets,action){n->processed=n}
-      }
-      if(result.failed.isNotEmpty()){
-       val failed=targets.filter{it.identity in result.failed}
-       val restored=withContext(Dispatchers.IO){
-        failed.mapNotNull{m->runCatching{stores.db(m.slot).find(m.uid)?.copy(slot=m.slot)}.getOrNull()}
+      syncMutex.withLock{
+       val result=withContext(Dispatchers.IO){
+        runMailBatch(applicationContext,stores,baseAccounts,mails,action){n->if(!single)processed=n}
        }
-       snapshot=restored.fold(snapshot){acc,mail->acc.withUpdated(mail)}
-       if(multi)selection=result.failed
-       note="${result.failed.size} 封未完成。${result.reason}"
-      }else{
-       note=if(action==BatchAction.TRASH)"已将 ${targets.size} 封邮件移入回收站" else ""
+       snapshot=optimisticInbox.finish(snapshot,edit,result.failed)
+       finished=true
+       if(result.failed.isNotEmpty()){
+        if(multi && selection==null && optimisticEpoch==editEpoch)selection=result.failed
+        note=if(single)result.reason else "${result.failed.size} 封未完成。${result.reason}"
+       }else{
+        note=if(action==BatchAction.TRASH)"已将 ${mails.size} 封邮件移入回收站" else ""
+       }
       }
+     }finally{
+      if(!finished)snapshot=optimisticInbox.cancel(edit)
+      optimisticOps--
      }
-     }finally{optimisticOps--}
     }
    }
+   fun update(x:Letter,action:BatchAction)=batch(listOf(x),action,single=true)
    if(toTrash.isNotEmpty()){
     val targets=toTrash
     val owners=accounts.filter{account->targets.any{it.slot==account.slot}}
@@ -920,7 +869,7 @@ class MainActivity: ComponentActivity(){
                while (busy && open == x.identity) kotlinx.coroutines.delay(150)
                if (open == x.identity && !busy) sync(id = x.uid, mark = mark)
            }
-       } else if (mark) update(x.copy(unread = false))
+       } else if (mark) update(x,BatchAction.READ)
        push("reader")
    }
    fun runFolderActionNow(items:List<FolderMessage>, action:FolderAction){
@@ -1302,7 +1251,7 @@ class MainActivity: ComponentActivity(){
                                     }
                                 },star={tray=null;batch(listOf(x),if(x.star)BatchAction.UNSTAR else BatchAction.STAR)},
                                 trash={tray=null;toTrash=listOf(x)},
-                                toggleRead={tray=null;update(x.copy(unread=!x.unread))},open={openMail(x)},tapEnabled=true) { InboxSummary(row, title == "更早", preview, contactBook, ownAddresses) }
+                                toggleRead={tray=null;update(x,if(x.unread)BatchAction.READ else BatchAction.UNREAD)},open={openMail(x)},tapEnabled=true) { InboxSummary(row, title == "更早", preview, contactBook, ownAddresses) }
                         }
                     }
                 }
@@ -1375,11 +1324,11 @@ class MainActivity: ComponentActivity(){
                 orderMutex.withLock {
                     try {
                         val capturedEpoch=optimisticEpoch
+                        val base=baseline
                         val (version,next)=withContext(Dispatchers.IO){
                             stores.reorder(ordered)
-                            MailDataBus.bump()
                             val savedVersion=MailDataBus.version.value
-                            savedVersion to InboxSnapshot(stores.load())
+                            savedVersion to stores.snapshot(base,savedVersion)
                         }
                         if(reloadGate.tryApplySnapshot(
                                 capturedVersion=version,
@@ -1407,7 +1356,7 @@ class MainActivity: ComponentActivity(){
             onUpdate={ patch-> if(!busy){
                 val keyNow=acc.settingsKey()
                 val fallback=settingsOptimism.value.displayFor(keyNow,acc.settings)
-                val enqueued=settingsOptimism.value.enqueue(keyNow,patch,fallback,snapshotVersion)
+                val enqueued=settingsOptimism.value.enqueue(keyNow,patch,fallback,baseline.version)
                 settingsOptimism.value=enqueued.state
                 if(note==SETTINGS_SAVE_FAILED_MESSAGE || note==SETTINGS_SYNC_BUSY_MESSAGE ||
                     note==SETTINGS_ACCOUNT_CHANGED_MESSAGE || note==SETTINGS_SIDE_EFFECT_FAILED_MESSAGE)note=""
@@ -1416,7 +1365,7 @@ class MainActivity: ComponentActivity(){
             onOpenManual={if(!busy){note="";push("manual-config")}},
             onDelete={if(!busy)job("删除中…",done={if(it.isEmpty() && scopeSlot==acc.slot){selected=-1;search=""}}){
                 val run=MailSyncCoordinator.run(acc.owner,SyncPolicy.WAIT){
-                 if(stores.load().matchingAccount(acc)==null) throw MoveProblem("账户已变化，请刷新")
+                 if(stores.headers().matchingAccount(acc)==null) throw MoveProblem("账户已变化，请刷新")
                  vault.removeAccount(acc.owner);RenderMemoryCache.shared.removeOwner(acc.owner);stores.db(acc.slot).wipe()
                  runCatching { clearAlertAccountState(applicationContext,acc.owner) }
                 }
@@ -1612,7 +1561,7 @@ class MainActivity: ComponentActivity(){
                 if(open!=target.identity)open=target.identity
                 val old=needsMailLayout(target.html)
                 if(target.body==null || old){ interruptSync(true); if(!busy)sync(id=target.uid,mark=auto && target.unread) }
-                else if(auto && target.unread)update(target.copy(unread=false))
+                else if(auto && target.unread)update(target,BatchAction.READ)
             }
         }
         val current=mailList.getOrNull(pagerState.currentPage) ?: mailList.getOrNull(startIndex) ?: mailList.first()
@@ -1655,7 +1604,7 @@ class MainActivity: ComponentActivity(){
          val dismissReaderReplyMenu:()->Unit={ readerReplyMenuOpen=false }
          val runAction:(Int)->Unit={i->when(i){
           0->if(readerReplyMenuOpen)readerReplyMenuOpen=false else if(itemEnabled(0))readerReplyMenuOpen=true
-          1->update(current.copy(star=!current.star))
+          1->update(current,if(current.star)BatchAction.UNSTAR else BatchAction.STAR)
           2->if(!busy || activeKind==2)toTrash=listOf(current)
           3->if(!busy){when{
            translationComplete && currentOriginalMode->readerOriginalModeKeys.remove(currentModeKey)
@@ -2006,7 +1955,7 @@ class MainActivity: ComponentActivity(){
              }
             }, star = { threadTray = null; batch(listOf(x), if (x.star) BatchAction.UNSTAR else BatchAction.STAR) },
             trash = { threadTray = null; toTrash = listOf(x) },
-            toggleRead = { threadTray = null; update(x.copy(unread = !x.unread)) },
+            toggleRead = { threadTray = null; update(x,if(x.unread) BatchAction.READ else BatchAction.UNREAD) },
             open = { openMail(x) }, tapEnabled = true) { ThreadMailSummary(row, preview, contactBook, ownAddresses) }
           }
          }
@@ -2112,12 +2061,6 @@ private class RecentContactsResult(
     }
 }
 internal fun stamp(t:Long)=if(t==0L)"时间未知" else java.text.SimpleDateFormat("MM-dd HH:mm",java.util.Locale.CHINA).format(java.util.Date(t))
-private fun stateSyncHint(e: Exception): String = when (e) {
-    is MoveProblem -> e.hint
-    is NeedsConsent -> "Gmail 写入权限不足，请在「设置 → 我的邮箱」中重新授权"
-    is javax.mail.AuthenticationFailedException -> "登录失败，请在「设置 → 我的邮箱」中更新授权码"
-    else -> "状态同步失败，请检查网络或权限后重试"
-}
 internal val InboxSingle = RoundedCornerShape(22.dp)
 internal val InboxFirst = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp)
 internal val InboxLast = RoundedCornerShape(bottomStart = 22.dp, bottomEnd = 22.dp)

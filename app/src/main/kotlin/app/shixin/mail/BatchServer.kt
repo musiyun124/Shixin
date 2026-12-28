@@ -82,49 +82,61 @@ internal fun runMailBatch(
                 ?: throw MoveProblem("账户已变化，请刷新收件箱")
             val run = MailSyncCoordinator.run(account.owner, SyncPolicy.WAIT) {
                 val cache = stores.db(slot)
+                fun localFailure(): Nothing {
+                    runCatching { MailSyncStatusStore.get(ctx.applicationContext).setCachePending(account.owner, true) }
+                    throw MoveProblem("服务器已更新，本地缓存写入失败，请刷新核对")
+                }
                 val source = cache.info()
                 source.checkAccount(account)
-                val originals = account.messages.associateBy { it.uid }
-                // Resolve no-ops before connecting so they also succeed if the session fails.
+                val originals = if (pending.size == 1) null else account.messages.associateBy { it.uid }
+                // The previous optimistic edit may have failed while we waited for
+                // this owner. Resolve no-ops against disk, never against the UI.
                 for (copies in pending.values.toList()) {
                     val mail = copies.first()
-                    if (cache.slot != slot || mail.uid !in 1L..0xffffffffL || originals[mail.uid] != mail ||
+                    val original = if (originals == null) account.messages.firstOrNull { it.uid == mail.uid }
+                                   else originals[mail.uid]
+                    if (cache.slot != slot || mail.uid !in 1L..0xffffffffL || original?.sameSource(mail) != true ||
                         copies.any { it != mail }) {
                         finish(mail, "账户或邮件已变化，请返回收件箱刷新")
                     } else if (mail.afterBatch(action) == mail) {
-                        finish(mail, if (cache.matches(mail)) "" else "邮件缓存已变化，请刷新收件箱")
+                        val stored = cache.find(mail.uid)
+                        if (stored == null || !stored.sameSource(mail)) finish(mail, "邮件缓存已变化，请刷新收件箱")
+                        else if (stored.afterBatch(action) == stored) finish(mail)
                     }
                 }
                 if (pending.isNotEmpty()) withBatchWriter(ctx, account, source, action) { write ->
+                    val flags = ConfirmedFlags(persist = { batch ->
+                        try { cache.saveFlags(source, batch, action) }
+                        catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { localFailure() }
+                    }, complete = { finish(it) })
                     var consecutiveErrors = 0
-                    for (copies in pending.values.toList()) {
-                        val mail = copies.first()
-                        var confirmed = false
-                        try {
-                            cache.verifySource(account, source, mail)
-                            write(mail.uid)
-                            confirmed = true
-                            if (action == BatchAction.TRASH) cache.removeMoved(mail, source)
-                            else {
+                    try {
+                        for (copies in pending.values.toList()) {
+                            val mail = copies.first()
+                            try {
                                 cache.verifySource(account, source, mail)
-                                val next = checkNotNull(mail.afterBatch(action))
-                                // Do not overwrite a body/HTML downloaded after this batch snapshot.
-                                val fresh = cache.find(mail.uid) ?: mail
-                                cache.save(fresh.withFlagsFrom(next))
+                                write(mail.uid)
+                                consecutiveErrors = 0
+                            } catch (e: CancellationException) {
+                                throw e
+                            } catch (e: Exception) {
+                                if (e is NeedsConsent || e is AuthenticationFailedException || e is IOException ||
+                                    e is FolderClosedException || e is StoreClosedException) throw e
+                                if (e !is MoveProblem && ++consecutiveErrors >= 3) throw e
+                                finish(mail, e.batchHint())
+                                continue
                             }
-                            consecutiveErrors = 0
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (e: Exception) {
-                            if (confirmed) throw MoveProblem("服务器已更新，本地缓存写入失败，请刷新核对")
-                            if (e is NeedsConsent || e is AuthenticationFailedException || e is IOException ||
-                                e is FolderClosedException || e is StoreClosedException) throw e
-                            // Gmail's HTTP helper reports other status codes through a generic exception.
-                            if (e !is MoveProblem && ++consecutiveErrors >= 3) throw e
-                            finish(mail, e.batchHint())
-                            continue
+                            if (action == BatchAction.TRASH) {
+                                try { cache.removeMoved(mail, source) }
+                                catch (e: CancellationException) { throw e }
+                                catch (_: Exception) { localFailure() }
+                                finish(mail)
+                            } else flags.add(mail)
                         }
-                        finish(mail)
+                    } finally {
+                        // Also preserve acknowledged flags if a later request fails.
+                        flags.flush()
                     }
                 }
             }

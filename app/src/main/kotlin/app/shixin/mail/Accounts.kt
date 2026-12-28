@@ -11,26 +11,52 @@ internal class Accounts(private val ctx:Context){
  private fun saveOrder(accounts:List<Account>){
   orderPrefs.edit().putString("identities",org.json.JSONArray(accounts.map { it.orderKey }).toString()).apply()
  }
- @Synchronized fun reorder(accounts:List<Account>):List<Account>{
-  val next=orderedAccounts(load(),accounts.map { it.orderKey })
-  saveOrder(next)
-  return next
+ @Synchronized fun reorder(accounts:List<Account>){
+  saveOrder(orderedAccounts(headers(),accounts.map { it.orderKey }))
+  MailDataBus.reordered()
  }
  private val slots=java.util.concurrent.ConcurrentHashMap<Int,Cache>()
  fun db(i:Int)=slots.computeIfAbsent(i){Cache(ctx,it)}
- @Synchronized fun load():List<Account>{
+ private fun slotIds():List<Int>{
   val ids=ctx.databaseList().mapNotNull{Regex("mail-([0-9]+)[.]db").matchEntire(it)?.groupValues?.get(1)?.toIntOrNull()}
-  val loaded=(listOf(0)+ids).distinct().sorted().mapNotNull{i->
-   val c=db(i);val meta=c.info();val addr=meta.optString("user")
-   if(addr.isEmpty())null else {
-    val oauth=meta.optBoolean("oauth");val cfg=AccountSettings.from(meta,addr,oauth)
-    MailRouting.put(addr,cfg)
-    Account(i,addr,meta.optBoolean("more"),meta.optLong("last"),c.list().map{it.copy(slot=i)},oauth,cfg.accountName,cfg.senderNick,cfg.bccSelf,cfg.autoCache,cfg,meta.optString("gen"))
+  return (listOf(0)+ids).distinct().sorted()
+ }
+ private fun readAccount(i:Int,previous:Account?=null,change:SlotChange?=null,headersOnly:Boolean=false):Account? {
+  val c=db(i)
+  return c.withLock {
+   val meta=c.info()
+   val ident=accountIdentity(meta) ?: return@withLock null
+   val (addr,oauth,generation)=ident
+   val cfg=AccountSettings.from(meta,addr,oauth)
+   MailRouting.put(addr,cfg)
+   val ids=change?.uids
+   val messages=when {
+    headersOnly -> emptyList()
+    ids==null || previous==null || ident!=AccountIdentity(previous.address,previous.oauth,previous.generation) -> c.list()
+    else -> mergeMailRows(previous.messages,ids,c.findAll(ids))
    }
+   Account(i,addr,meta.optBoolean("more"),meta.optLong("last"),messages,oauth,cfg.accountName,cfg.senderNick,cfg.bccSelf,cfg.autoCache,cfg,generation)
   }
-  val ordered=orderedAccounts(loaded,readOrder())
-  saveOrder(ordered) // Normalizes deleted identities and appends newly created accounts.
-  return ordered
+ }
+ @Synchronized fun headers():List<Account> = slotIds().mapNotNull { readAccount(it,headersOnly=true) }
+
+ // Only the last accepted disk snapshot is a valid baseline. Never include
+ // speculative UI edits, or advance the baseline on a cancelled/rejected load.
+ @Synchronized fun snapshot(base:MailBaseline,version:Long):InboxSnapshot {
+  val changes=MailDataBus.changes(base.version,version)
+  if(changes!=null && version==base.version)return base.snapshot
+  val loaded=if(changes==null) slotIds().mapNotNull { readAccount(it) } else {
+   val bySlot=base.snapshot.accounts.associateBy { it.slot }.toMutableMap()
+   for((slot,change) in changes){
+    val account=readAccount(slot,bySlot[slot],change)
+    if(account==null)bySlot.remove(slot) else bySlot[slot]=account
+   }
+   bySlot.values.sortedBy { it.slot }
+  }
+  val keys=readOrder()
+  val ordered=orderedAccounts(loaded,keys)
+  if(version==MailDataBus.version.value && ordered.map { it.orderKey }!=keys)saveOrder(ordered)
+  return if(changes==null)InboxSnapshot(ordered) else base.snapshot.reloaded(ordered)
  }
  suspend fun fetch(targets:List<Account>,secret:String,limit:Int,older:Boolean,full:Boolean,id:Long,mark:Boolean,onFailure:(()->Unit)?=null):String=coroutineScope{
   targets.chunked(3).flatMap{batch->batch.map{acc->async(Dispatchers.IO){
@@ -47,7 +73,9 @@ internal class Accounts(private val ctx:Context){
       val status=MailSyncStatusStore.get(ctx.applicationContext)
       status.beginSync(acc.owner,acc.settings.syncMode)
       try{
-       val skipped=if(ident.oauth) GoogleMail.authorized(ctx,acc.address).sync(cache,acc.address,limit,older,auto,id,mark,expected=expected) else receive(cache,acc.address,secret.ifEmpty{info.getString("key")},limit,older,auto,id,mark,expected=expected)
+       val source=if(id>0)acc.messages.firstOrNull { it.uid==id } ?: throw AccountChanged() else null
+       val skipped=if(ident.oauth) GoogleMail.authorized(ctx,acc.address).sync(cache,acc.address,limit,older,auto,id,mark,expected=expected,source=source)
+        else receive(cache,acc.address,secret.ifEmpty{info.getString("key")},limit,older,auto,id,mark,expected=expected,source=source)
        status.markSuccess(acc.owner)
        if(id==0L && !older) status.setCachePending(acc.owner,false)
        skipped

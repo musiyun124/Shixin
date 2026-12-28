@@ -1,23 +1,33 @@
 package app.shixin.mail
 
-import javax.mail.Flags
+// The page belongs to one owner and UID namespace. A missing size estimate
+// must not erase a value that was probed while the network request was running.
+internal fun changedEnvelopes(rows: List<Letter>, prior: Map<Long, Letter>): List<Letter> =
+    rows.mapNotNull { row ->
+        val old = prior[row.uid] ?: return@mapNotNull row
+        val merged = if (row.rawSize == null && old.rawSize != null && old.sameSource(row))
+            row.copy(rawSize = old.rawSize, rawSizeApprox = old.rawSizeApprox) else row
+        merged.takeUnless { it == old }
+    }
 
-internal fun setServerFlags(ctx: android.content.Context, cache: Cache, account: Account, mail: Letter, unread: Boolean, star: Boolean) {
-    val meta = cache.info()
-    checkMoveOwner(account, mail, cache.slot, meta.optString("user"), meta.optBoolean("oauth"), meta.optString("gen"))
-    check(cache.matches(mail))
-    val readChange = unread.takeIf { it != mail.unread }
-    val starChange = star.takeIf { it != mail.star }
-    if (readChange == null && starChange == null) return
-    if (account.oauth) {
-        val gid = meta.getJSONObject("ids").getString(mail.uid.toString())
-        verifiedGoogle(ctx, account).setFlags(gid, readChange, starChange)
-    } else {
-        withWriteInbox(account.address, meta.getString("key")) { folder ->
-            require(folder.uidValidity == meta.optLong("v"))
-            val message = folder.getMessageByUID(mail.uid) ?: throw MoveProblem("邮件已不在收件箱，请刷新")
-            if (readChange != null) message.setFlag(Flags.Flag.SEEN, !readChange)
-            if (starChange != null) message.setFlag(Flags.Flag.FLAGGED, starChange)
-        }
+// Buffer only confirmed, idempotent flag edits. A failed flush must not be
+// retried by the finally block, and MOVE always commits immediately instead.
+internal class ConfirmedFlags(
+    private val persist: (List<Letter>) -> Unit,
+    private val complete: (Letter) -> Unit
+) {
+    private val buffered = ArrayList<Letter>(32)
+
+    fun add(mail: Letter) {
+        buffered.add(mail)
+        if (buffered.size >= 32) flush()
+    }
+
+    fun flush() {
+        if (buffered.isEmpty()) return
+        val batch = buffered.toList()
+        buffered.clear()
+        persist(batch)
+        batch.forEach(complete)
     }
 }

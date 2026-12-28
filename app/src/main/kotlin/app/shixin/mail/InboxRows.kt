@@ -7,25 +7,131 @@ import java.util.Locale
 
 // Prepared on the cache-loading worker. Lazy items may be disposed and reused many
 // times during a fling; they should never parse headers or clean preview text.
-internal class InboxRow(val mail: Letter, stamp: String) {
-    val contactKey: String = contactFrom(mail.from)?.key.orEmpty()
-    val subject = oneLine(mail.title).ifBlank { "（无主题）" }
-    val sender = senderLabel(mail.from)
-    val snippet = mail.body?.let { inboxSnippet(it, subject, mail.html) }.orEmpty()
-    val date = stamp.take(5)
-    val time = stamp.takeLast(5)
+internal class InboxRow @JvmOverloads constructor(val mail: Letter, stamp: String, reuse: InboxRow? = null) {
+    val contactKey: String = reuse?.contactKey ?: contactFrom(mail.from)?.key.orEmpty()
+    val subject: String = reuse?.subject ?: oneLine(mail.title).ifBlank { "（无主题）" }
+    val sender: String = reuse?.sender ?: senderLabel(mail.from)
+    val snippet: String = reuse?.snippet ?: mail.body?.let { inboxSnippet(it, subject, mail.html) }.orEmpty()
+    val date: String = reuse?.date ?: stamp.take(5)
+    val time: String = reuse?.time ?: stamp.takeLast(5)
 }
 
-internal class InboxSnapshot(val accounts: List<Account>) {
-    private val all = if (accounts.isEmpty()) emptyList<InboxRow>() else {
-        // Formatter is confined to this load, never shared across jobs.
-        val format = SimpleDateFormat("MM-dd HH:mm", Locale.CHINA)
-        accounts.flatMap { it.messages }.sortedByDescending { it.time }.map { mail ->
-            InboxRow(mail, if (mail.time == 0L) "" else format.format(Date(mail.time)))
+internal fun Letter.sameSource(other: Letter): Boolean = slot == other.slot && uid == other.uid &&
+    messageId == other.messageId && time == other.time && from == other.from && title == other.title
+
+internal fun Letter.sameContent(other: Letter): Boolean =
+    sameSource(other) && body == other.body && html == other.html
+
+// An absent row is a deletion only if its UID was explicitly requested.
+internal fun mergeMailRows(previous: List<Letter>, requested: Set<Long>, found: Map<Long, Letter>): List<Letter> {
+    if (requested.isEmpty()) return previous
+    val remaining = requested.toMutableSet()
+    val result = previous.mapNotNullTo(ArrayList<Letter>(previous.size)) { mail ->
+        if (!remaining.remove(mail.uid)) mail else found[mail.uid]?.let { if (mail == it) mail else it }
+    }
+    if (remaining.isNotEmpty()) {
+        remaining.mapNotNullTo(result) { found[it] }
+        result.sortByDescending { it.uid }
+    }
+    return result
+}
+
+internal data class MailBaseline(val snapshot: InboxSnapshot, val version: Long)
+
+private fun prepareRows(accounts: List<Account>, previous: List<InboxRow>): List<InboxRow> {
+    val byId = previous.associateBy { it.mail.identity }
+    val format by lazy(LazyThreadSafetyMode.NONE) { SimpleDateFormat("MM-dd HH:mm", Locale.CHINA) }
+    // Stable time sort retains account order and per-account UID order for ties.
+    return accounts.flatMap { it.messages }.sortedByDescending { it.time }.map { mail ->
+        val old = byId[mail.identity]
+        when {
+            old?.mail === mail -> old
+            old != null && old.mail.sameContent(mail) -> InboxRow(mail, "", old)
+            else -> InboxRow(mail, if (mail.time == 0L) "" else format.format(Date(mail.time)))
         }
     }
+}
+
+internal class InboxSnapshot private constructor(val accounts: List<Account>, private val all: List<InboxRow>) {
+    constructor(accounts: List<Account>) : this(accounts, prepareRows(accounts, emptyList()))
 
     fun rowsFor(slot: Int): List<InboxRow> = if (slot < 0) all else all.filter { it.mail.slot == slot }
+
+    fun reloaded(next: List<Account>): InboxSnapshot {
+        // UID/flag changes usually preserve the exact ordering. Reuse the
+        // prepared rows even on the worker, without sorting the whole inbox.
+        val edits = mutableMapOf<Long, Letter>()
+        val sameOrder = accounts.size == next.size && accounts.indices.all { i ->
+            val before = accounts[i].messages
+            val after = next[i].messages
+            before === after || (before.size == after.size && before.indices.all { j ->
+                val old = before[j]
+                val mail = after[j]
+                if (old !== mail) edits[mail.identity] = mail
+                old.identity == mail.identity && old.time == mail.time
+            })
+        }
+        if (!sameOrder) return InboxSnapshot(next, prepareRows(next, all))
+        if (edits.isEmpty()) return InboxSnapshot(next, all)
+        return InboxSnapshot(next, all.map { row ->
+            val mail = edits[row.mail.identity] ?: return@map row
+            if (row.mail.sameContent(mail)) InboxRow(mail, "", row)
+            else InboxRow(mail, if (mail.time == 0L) "" else "${row.date} ${row.time}")
+        })
+    }
+
+    // Flags and removals cannot change time order. Patch both views with the
+    // same Letter objects, without sorting or parsing previews on the UI thread.
+    fun optimisticBatch(mails: List<Letter>, action: BatchAction): InboxSnapshot {
+        if (mails.isEmpty()) return this
+        val targets = mails.groupBy { it.slot }.mapValues { (_, list) -> list.associateBy { it.uid } }
+        val edits = mutableMapOf<Long, Letter?>()
+        val next = accounts.map { acc ->
+            val ids = targets[acc.slot] ?: return@map acc
+            acc.copy(messages = acc.messages.mapNotNull { mail ->
+                val target = ids[mail.uid]
+                if (target == null || !mail.sameSource(target)) mail
+                else mail.afterBatch(action).also { edits[mail.identity] = it }
+            })
+        }
+        return InboxSnapshot(next, all.mapNotNull { row ->
+            if (row.mail.identity !in edits) row else edits[row.mail.identity]?.let { InboxRow(it, "", row) }
+        })
+    }
+}
+
+// Main-thread FIFO. The server writer is serialized by syncMutex. On partial
+// failure replay later intentions, not stale complete rows (including ABA edits).
+internal class OptimisticInbox {
+    class Edit(val targets: List<Letter>, val action: BatchAction)
+    private val pending = ArrayDeque<Edit>()
+    private var settled: InboxSnapshot? = null
+
+    fun begin(current: InboxSnapshot, edit: Edit): InboxSnapshot {
+        if (pending.isEmpty()) settled = current
+        pending.addLast(edit)
+        return current.optimisticBatch(edit.targets, edit.action)
+    }
+
+    // A cancelled waiter need not be at the head. Any writes already committed
+    // will also be delivered by the bus once optimistic operations drain.
+    fun cancel(edit: Edit): InboxSnapshot {
+        check(pending.remove(edit))
+        val before = checkNotNull(settled)
+        if (pending.isEmpty()) settled = null
+        return pending.fold(before) { state, later -> state.optimisticBatch(later.targets, later.action) }
+    }
+
+    fun finish(current: InboxSnapshot, edit: Edit, failed: Set<Long>): InboxSnapshot {
+        check(pending.removeFirst() === edit)
+        val before = checkNotNull(settled)
+        settled = null
+        if (pending.isEmpty() && failed.isEmpty()) return current
+        val confirmed = before.optimisticBatch(edit.targets.filterNot { it.identity in failed }, edit.action)
+        if (pending.isNotEmpty()) settled = confirmed
+        if (failed.isEmpty()) return current
+        return pending.fold(confirmed) { state, later -> state.optimisticBatch(later.targets, later.action) }
+    }
 }
 
 // One visible list entry: a single mail when aggregation is off, or a subject thread.
@@ -138,9 +244,7 @@ internal fun selectedThreadMail(groups: Map<String, List<InboxThread>>, ids: Set
         .flatMap { it.mails.asSequence() }.filter { it.identity in ids }
         .distinctBy { it.identity }.toList()
 
-// Optimistic inbox state: apply the local change right away and let the server sync
-// follow in the background. Rollback restores the persisted letter through withUpdated.
-// Apply only read/star flags to a freshly loaded cached row, keeping body, HTML and headers.
+// Apply both flags only when both fields are intentionally being replaced.
 internal fun Letter.withFlagsFrom(flags: Letter): Letter = copy(unread = flags.unread, star = flags.star)
 
 internal fun InboxSnapshot.withUpdated(mail: Letter): InboxSnapshot =
@@ -153,13 +257,3 @@ internal fun InboxSnapshot.withUpdated(mail: Letter): InboxSnapshot =
             acc.copy(messages = messages)
         }
     })
-
-internal fun InboxSnapshot.optimisticBatch(mails: List<Letter>, action: BatchAction): InboxSnapshot {
-    if (mails.isEmpty()) return this
-    val targets = mails.groupBy { it.slot }.mapValues { (_, list) -> list.mapTo(hashSetOf()) { it.uid } }
-    return InboxSnapshot(accounts.map { acc ->
-        val ids = targets[acc.slot] ?: return@map acc
-        val messages = acc.messages.mapNotNull { if (it.uid in ids) it.afterBatch(action) else it }
-        acc.copy(messages = messages)
-    })
-}

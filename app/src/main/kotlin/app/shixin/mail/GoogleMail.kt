@@ -313,20 +313,21 @@ internal class GoogleMail(private val bearer:String){
   val labels=changeLabels(gid,GoogleChange(false,add,remove))
   check(labels.containsAll(add) && remove.none{it in labels})
  }
- fun sync(cache:Cache,addr:String,limit:Int,older:Boolean,eager:Boolean,one:Long,mark:Boolean,expected:AccountIdentity?=null):Int{
+ fun sync(cache:Cache,addr:String,limit:Int,older:Boolean,eager:Boolean,one:Long,mark:Boolean,expected:AccountIdentity?=null,source:Letter?=null):Int{
   val meta=cache.info()
   val ident=accountIdentity(meta) ?: throw AccountChanged()
   if(!ident.user.equals(addr,true) || !ident.oauth || meta.has("key")) throw AccountChanged()
   if(expected!=null && ident!=expected) throw AccountChanged()
   if(!address().equals(addr,true))throw NeedsConsent()
-  val ids=meta.optJSONObject("ids")?:JSONObject();val old=cache.list().associateBy{it.uid}
+  val ids=meta.optJSONObject("ids")?:JSONObject()
   if(one>0){
    // A cache reset may have dropped the row or uid mapping; without envelope metadata
    // there is nothing safe to write back, so report skipped instead of throwing.
-   val x=old[one]?:return 1;val gid=ids.optString(one.toString()).takeIf{it.isNotBlank()}?:return 1
+   val x=cache.find(one)?:return 1;val gid=ids.optString(one.toString()).takeIf{it.isNotBlank()}?:return 1
+   if(source!=null && !x.sameSource(source))throw AccountChanged()
    val s=read(gid)?:return 1
    if(mark)setFlags(gid,unread=false,star=null)
-   cache.saveFor(ident,x.copy(body=s.plain,html=s.html,unread=x.unread&&!mark))
+   cache.saveBody(ident,x,s,mark)
    return 0
   }
   val next=if(older)"&pageToken="+Uri.encode(meta.getString("next")) else ""
@@ -334,21 +335,22 @@ internal class GoogleMail(private val bearer:String){
   val refs=page.optJSONArray("messages")?:org.json.JSONArray()
   val reverse=ids.keys().asSequence().associate{ids.getString(it) to it.toLong()}
   var counter=meta.optLong("seq");var skipped=0
-  val rows=(0 until refs.length()).map{i->
-   val gid=refs.getJSONObject(i).getString("id")
+  val gids=(0 until refs.length()).map { refs.getJSONObject(it).getString("id") }.distinct()
+  val old=cache.findAll(gids.mapNotNull { reverse[it] })
+  val rows=gids.map{gid->
    val uid=reverse[gid]?: (++counter).also{require(it<=0xffffffffL);ids.put(it.toString(),gid)}
    val prior=old[uid];val msg=get("messages/${Uri.encode(gid)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Reply-To&metadataHeaders=Message-ID&fields=id,labelIds,internalDate,sizeEstimate,payload(headers)")
    val headers=msg.optJSONObject("payload")?.optJSONArray("headers")?:org.json.JSONArray()
    val h=(0 until headers.length()).map{headers.getJSONObject(it)}.associate{it.optString("name").lowercase() to it.optString("value")}
    val flags=messageLabels(msg,gid).orEmpty()
    val text=prior?.cached()?:if(eager)read(gid).also{if(it==null)skipped++} else null
-   Letter(uid,h["from"]?:"未知发件人",h["subject"]?:"无主题",msg.optLong("internalDate"),"UNREAD" in flags,"STARRED" in flags,text?.plain,html=text?.html,replyTo=h["reply-to"].orEmpty(),messageId=h["message-id"].orEmpty(),rawSize=msg.optLong("sizeEstimate",-1L).takeIf{it>0L},rawSizeApprox=true)
+   Letter(uid,h["from"]?:"未知发件人",h["subject"]?:"无主题",msg.optLong("internalDate"),"UNREAD" in flags,"STARRED" in flags,text?.plain,slot=cache.slot,html=text?.html,replyTo=h["reply-to"].orEmpty(),messageId=h["message-id"].orEmpty(),rawSize=msg.optLong("sizeEstimate",-1L).takeIf{it>0L},rawSizeApprox=true)
   }
   val synced=JSONObject().put("seq",counter).put("ids",ids)
   if(!older)synced.put("last",System.currentTimeMillis())
   if(older||!meta.has("next")||!meta.optBoolean("paged"))synced.put("next",page.optString("nextPageToken")).put("more",page.has("nextPageToken"))
   if(older)synced.put("paged",true)
-  cache.commit(ident,synced,rows,false);return skipped
+  cache.commit(ident,synced,rows,false,old);return skipped
  }
  private fun inlinePart(p:JSONObject,cid:String,gid:String,depth:Int=0):String?{
   if(depth>8||cid.isBlank())return null
