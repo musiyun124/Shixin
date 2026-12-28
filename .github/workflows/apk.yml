@@ -72,7 +72,7 @@ jobs:
           python3 - <<'PY'
           import glob, sys, xml.etree.ElementTree as ET
 
-          wanted = ["AttachmentTransferTest", "AttachmentStageTest", "GoogleAttachmentStreamTest", "CacheStorageTest", "ReaderPagePolicyTest", "ReaderLayerPolicyTest", "SharedRenderTest", "ExportPreviewLeaseTest"]
+          wanted = ["AttachmentTransferTest", "AttachmentStageTest", "GoogleAttachmentStreamTest", "CacheStorageTest", "ReaderPagePolicyTest", "ReaderLayerPolicyTest", "SharedRenderTest", "ExportPreviewLeaseTest", "InboxPagingRegressionTest", "MailSearchRegressionTest", "MailReloadGateRegressionTest", "MailCacheFormatRegressionTest", "RenderCacheRegressionTest", "ContactDisplayTest"]
           seen = {}
 
           def fail(msg):
@@ -104,6 +104,13 @@ jobs:
                       fail(f"{short}: invalid {key} attribute {raw!r}")
                   counts[key] = int(raw)
               cases = len(root.findall("testcase"))
+              bad = []
+              for case in root.findall("testcase"):
+                  for child in case:
+                      if child.tag in ("failure", "error", "skipped"):
+                          bad.append(f"{case.get('name', '?')}:{child.tag}")
+              if bad:
+                  fail(f"{short}: testcase failure/error/skipped present: {', '.join(bad)}")
               print(f"{short}: tests={counts['tests']} testcases={cases} skipped={counts['skipped']} errors={counts['errors']} failures={counts['failures']}")
               if counts["tests"] <= 0 or cases <= 0:
                   fail(f"{short}: no test cases executed")
@@ -117,6 +124,7 @@ jobs:
           if missing:
               fail(f"missing required suites: {', '.join(missing)}")
           print("Verified required suites:", ", ".join(wanted))
+          print(f"Total verified tests: {sum(c['tests'] for c in seen.values())}")
           PY
           unzip -tq "$apk"
           abis=$(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" && NF >= 3 {print $2}' | sort -u)
@@ -133,6 +141,14 @@ jobs:
           else
             echo "apk_sha256=$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
           fi
+      - name: Upload unit test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: shixin-tests-${{ github.sha }}
+          path: app/build/test-results/testDebugUnitTest/TEST-*.xml
+          if-no-files-found: error
+          retention-days: 7
       - name: Upload verified debug APK
         if: inputs.variant == 'debug'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
