@@ -1439,6 +1439,7 @@ class MainActivity: ComponentActivity(){
             }
             Group(title="翻译"){Item(onClick={push("translation")},trailing={PreferenceArrow()}){Text(text="邮件翻译",kind=CouiTextKind.ItemTitle)}}
             Group(title="外观"){Item(onClick={push("appearance")},trailing={PreferenceArrow()}){Text(text="外观",kind=CouiTextKind.ItemTitle)}}
+            Group {Item(onClick={push("about")},trailing={PreferenceArrow()}){Text(text="关于",kind=CouiTextKind.ItemTitle)}}
            }
           }
          }
@@ -1563,6 +1564,11 @@ class MainActivity: ComponentActivity(){
        DetailPage("外观", onBack={backFrom("appearance")}) {
         AppearancePage(predictiveBack,backPreset,{ value-> predictiveBack=value;prefs.edit().putBoolean("predictiveBack",value).apply() },
             { value-> backPreset=value;prefs.edit().putString("backPreset",value).apply() })
+       }
+      }
+      "about" -> {
+       DetailPage("关于", onBack={backFrom("about")}) {
+        AboutPage()
        }
       }
       "translation" -> {
