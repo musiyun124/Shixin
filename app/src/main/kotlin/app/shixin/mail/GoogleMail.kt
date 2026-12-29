@@ -29,22 +29,20 @@ internal data class GmailDiscovery(
  val baseline:Boolean=false,
  val expired:Boolean=false
 )
+internal fun requireGmailAccessToken(hasResolution:Boolean,token:String?):String {
+ if(hasResolution)throw NeedsConsent()
+ return token?.takeIf{it.isNotBlank()}?:throw java.io.IOException("Gmail access token unavailable")
+}
+internal fun gmailWatchHistoryId(profile:JSONObject,expectedAddress:String):String {
+ val actual=profile.optString("emailAddress")
+ if(actual.isBlank() || !actual.equals(expectedAddress,true))throw NeedsConsent()
+ return profile.optString("historyId")
+}
 internal class GoogleMail(private val bearer:String){
  companion object{
   fun authorized(ctx:Context,addr:String):GoogleMail{
    val result=Tasks.await(Identity.getAuthorizationClient(ctx).authorize(googleRequest(addr)),30,java.util.concurrent.TimeUnit.SECONDS)
-   if(result.hasResolution())throw NeedsConsent()
-   return GoogleMail(result.accessToken?:throw NeedsConsent())
-  }
-  // Background watcher: try the interactive consent client first, then the silent GMS token helper.
-  fun authorizedBackground(ctx:Context,addr:String):GoogleMail?{
-   val app=ctx.applicationContext
-   try{return authorized(app,addr)}catch(e:Exception){}
-   return runCatching{
-    val token=com.google.android.gms.auth.GoogleAuthUtil.getToken(app,android.accounts.Account(addr,"com.google"),
-      "oauth2:https://www.googleapis.com/auth/gmail.modify")
-    if(token.isBlank())null else GoogleMail(token)
-   }.getOrNull()
+   return GoogleMail(requireGmailAccessToken(result.hasResolution(),result.accessToken))
   }
  }
  private fun get(path:String, maxBytes:Int = 4 * 1024 * 1024) = request(path,maxBytes,null)
@@ -386,8 +384,9 @@ internal class GoogleMail(private val bearer:String){
   val data=if(b.has("attachmentId"))get("messages/${Uri.encode(gid)}/attachments/${Uri.encode(b.getString("attachmentId"))}",540000) else b
   return raster(decodeGoogleFile(data,size,380000))
  }
- fun discoverNew(prevHistoryId:String?):GmailDiscovery{
-  val current=get("profile?fields=historyId").optString("historyId")
+ fun discoverNew(prevHistoryId:String?,expectedAddress:String):GmailDiscovery{
+  val profile=get("profile?fields=emailAddress,historyId")
+  val current=gmailWatchHistoryId(profile,expectedAddress)
   if(prevHistoryId.isNullOrBlank())return GmailDiscovery(emptyList(),current,baseline=true)
   if(gmailHistoryUnchanged(prevHistoryId,current))return GmailDiscovery(emptyList(),current)
   val ids=LinkedHashSet<String>()

@@ -22,6 +22,8 @@ import android.os.Build
 import android.os.IBinder
 import android.provider.Settings
 import android.util.Log
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.CommonStatusCodes
 import com.sun.mail.imap.IMAPFolder
 import com.sun.mail.imap.IMAPSSLStore
 import com.sun.mail.imap.IMAPStore
@@ -87,6 +89,14 @@ private fun commitCursor(editor: android.content.SharedPreferences.Editor) {
     if (!editor.commit()) throw IllegalStateException("cursor commit failed")
 }
 
+internal fun gmailAuthErrorKind(statusCode: Int): SyncErrorKind? = when (statusCode) {
+    CommonStatusCodes.NETWORK_ERROR,
+    CommonStatusCodes.TIMEOUT -> SyncErrorKind.NETWORK
+    CommonStatusCodes.SIGN_IN_REQUIRED,
+    CommonStatusCodes.RESOLUTION_REQUIRED -> SyncErrorKind.CONSENT
+    else -> null
+}
+
 private fun classifySyncError(e: Throwable): SyncErrorKind {
     var cur: Throwable? = e
     var depth = 0
@@ -95,6 +105,8 @@ private fun classifySyncError(e: Throwable): SyncErrorKind {
             is GmailRateLimited -> return SyncErrorKind.RATE_LIMIT
             is NeedsConsent -> return SyncErrorKind.CONSENT
             is AuthenticationFailedException -> return SyncErrorKind.AUTH
+            is ApiException -> gmailAuthErrorKind(cur.statusCode)?.let { return it }
+            is java.util.concurrent.TimeoutException -> return SyncErrorKind.NETWORK
             is UnknownHostException,
             is ConnectException,
             is SocketTimeoutException,
@@ -644,8 +656,9 @@ private object MailAlertEngine {
         val queue = MailQueueStore.get(app)
         val owner = acc.owner
         val prev = p.getString(historyKey, null)
-        val api = GoogleMail.authorizedBackground(ctx, acc.address) ?: throw NeedsConsent()
-        val discovery = api.discoverNew(prev)
+        val api = GoogleMail.authorized(app, acc.address)
+        if (!acc.stillCurrent(ctx)) return CheckOutcome(true, gone = true)
+        val discovery = api.discoverNew(prev, acc.address)
         if (!acc.stillCurrent(ctx)) return CheckOutcome(true, gone = true)
         var cacheFailure: Throwable? = null
 

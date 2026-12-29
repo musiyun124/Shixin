@@ -94,6 +94,14 @@ class ShrinkCheckerDexTests(unittest.TestCase):
             "candidate classes*.dex must not contain the extra gmail.send URL constant",
         )
 
+    def test_real_candidate_has_no_legacy_gmail_token_scope(self):
+        legacy_token_scope = b"oauth2:https://www.googleapis.com/auth/gmail.modify"
+        entries = _dex_entries()
+        self.assertFalse(
+            any(legacy_token_scope in dex for _name, dex in entries),
+            "candidate classes*.dex must not contain the legacy gmail.modify token scope marker",
+        )
+
     def test_truncated_dex_bytes_are_rejected(self):
         truncated = _first_dex_bytes()[: checker.DEX_HEADER_SIZE - 1]
         with self.assertRaises(SystemExit) as caught, redirect_stdout(io.StringIO()):
