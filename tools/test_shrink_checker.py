@@ -80,6 +80,20 @@ class ShrinkCheckerDexTests(unittest.TestCase):
         self.assertEqual(declaration["classDescriptor"], result["mappedMainActivityDescriptor"])
         self.assertGreaterEqual(declaration["classDataOff"], checker.DEX_HEADER_SIZE)
 
+    def test_real_candidate_gmail_scope_constants(self):
+        # Artifact constant check, not an OAuth authorization behavior test.
+        modify_url = b"https://www.googleapis.com/auth/gmail.modify"
+        send_url = b"https://www.googleapis.com/auth/gmail.send"
+        entries = _dex_entries()
+        self.assertTrue(
+            any(modify_url in dex for _name, dex in entries),
+            "candidate classes*.dex must contain the full gmail.modify URL constant",
+        )
+        self.assertFalse(
+            any(send_url in dex for _name, dex in entries),
+            "candidate classes*.dex must not contain the extra gmail.send URL constant",
+        )
+
     def test_truncated_dex_bytes_are_rejected(self):
         truncated = _first_dex_bytes()[: checker.DEX_HEADER_SIZE - 1]
         with self.assertRaises(SystemExit) as caught, redirect_stdout(io.StringIO()):

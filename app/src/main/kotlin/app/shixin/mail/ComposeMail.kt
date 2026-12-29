@@ -506,7 +506,7 @@ internal class MailEditorCloseHandle(
         if (attempt.get() != attemptId) return
         awaiting = null
         sending = false
-        message = "没有取得 Gmail 发送权限，未发送，草稿已保留"
+        message = "未获得 Gmail 授权，邮件未发送，草稿已保留"
     }
 
     fun deliver(attemptId: Int, account: Account, snapshot: Draft, token: String?) {
@@ -561,7 +561,7 @@ internal class MailEditorCloseHandle(
                 message = when (e) {
                     is FileUnavailable -> "草稿附件读取失败，未发送。请移除后重新添加附件。"
                     is javax.mail.AuthenticationFailedException -> "SMTP 登录失败，请核对 SMTP 服务及授权码"
-                    is NeedsConsent, is SendRejected -> "Gmail 未确认发送，请检查发送权限及已发送邮件"
+                    is NeedsConsent, is SendRejected -> "Gmail 未确认发送，请先核对「已发送」邮件，再检查 Gmail 授权"
                     else -> "未确认发送结果。草稿已保留，重发前请先核对已发送邮件。"
                 }
                 sending = false
@@ -622,7 +622,7 @@ internal class MailEditorCloseHandle(
                 return@launch
             }
             try {
-                val task = auth.authorize(googleRequest(account.address, send = true))
+                val task = auth.authorize(googleRequest(account.address))
                 val result = withContext(Dispatchers.IO) { Tasks.await(task, 30, TimeUnit.SECONDS) }
                 if (attempt.get() != attemptId || !accountStillValid(account)) {
                     if (attempt.get() == attemptId) {
@@ -909,7 +909,7 @@ internal class MailEditorCloseHandle(
                     appendLine("${index + 1}. ${f.name}（${byteLabel(f.size.toLong())}）")
                 }
             }
-            if (acc.oauth) appendLine("如需授权，允许 Gmail 发送权限后将直接发送。")
+            if (acc.oauth) appendLine("如需重新授权 Gmail，授权成功后将直接发送。")
             if (snap.uncertain) appendLine("此前的发送结果不确定，再次发送可能重复。")
         }
         Confirm("核对后发送", summary, "确认发送", { review = null }) { send(snap) }

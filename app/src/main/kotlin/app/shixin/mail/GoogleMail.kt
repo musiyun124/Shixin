@@ -11,10 +11,9 @@ import android.net.Uri
 import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
-internal fun googleRequest(address:String?=null,send:Boolean=false,selectAccount:Boolean=false):AuthorizationRequest {
- val scopes=mutableListOf(Scope("https://www.googleapis.com/auth/gmail.modify"))
- if(send)scopes.add(Scope("https://www.googleapis.com/auth/gmail.send"))
- val builder=AuthorizationRequest.builder().setRequestedScopes(scopes)
+internal fun googleRequest(address:String?=null,selectAccount:Boolean=false):AuthorizationRequest {
+ // gmail.modify also covers users.messages.send.
+ val builder=AuthorizationRequest.builder().setRequestedScopes(listOf(Scope("https://www.googleapis.com/auth/gmail.modify")))
  if(address!=null)builder.setAccount(android.accounts.Account(address,"com.google"))
  // A new mailbox must always ask which Google account to use. Without this the
  // Play service silently reuses the last consented account (even one just removed).
