@@ -22,8 +22,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 174
-  versionName = "0.6.154"
+  versionCode = 175
+  versionName = "0.6.155"
   ndk { abiFilters += "arm64-v8a" }
  }
  buildFeatures { compose = true }
@@ -41,7 +41,7 @@ android {
  }
 }
 dependencies {
- implementation("com.google.android.gms:play-services-auth:21.5.1")
+ implementation("com.google.android.gms:play-services-auth:22.0.0")
  implementation("androidx.navigation3:navigation3-ui:1.2.1")
  implementation("androidx.compose.material3:material3:1.4.0")
  implementation("org.jsoup:jsoup:1.18.3")
