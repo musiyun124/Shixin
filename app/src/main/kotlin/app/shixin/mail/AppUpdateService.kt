@@ -106,7 +106,7 @@ internal class AppUpdateService(private val context: Context) {
                 mutex.withLock {
                     val ctx = currentCoroutineContext()
                     ctx.ensureActive()
-                    val maxApkBytes = UpdatePolicy.MAX_APK_BYTES.toLong()
+                    val maxApkBytes = UpdatePolicy.MAX_APK_BYTES
                     if (update.apkBytes <= 0L || update.apkBytes > maxApkBytes) {
                         throw AppUpdateException("更新包大小异常，无法下载")
                     }
@@ -340,7 +340,7 @@ internal class AppUpdateService(private val context: Context) {
     private suspend fun verifyLocked(file: File, update: AppUpdate) {
         val ctx = currentCoroutineContext()
         ctx.ensureActive()
-        val maxApkBytes = UpdatePolicy.MAX_APK_BYTES.toLong()
+        val maxApkBytes = UpdatePolicy.MAX_APK_BYTES
         if (update.apkBytes <= 0L || update.apkBytes > maxApkBytes) {
             throw AppUpdateException("更新包大小异常")
         }
