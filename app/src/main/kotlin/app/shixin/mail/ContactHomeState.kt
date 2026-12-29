@@ -81,7 +81,7 @@ internal class ContactHomeState {
             current.sourcePeople == people
         ) return
         val sameScope = current != null && current.scopeKey == scopeKey
-        val oldRows = if (sameScope) current!!.rows else null
+        val oldRows = if (sameScope) current.rows else null
         val built = withContext(Dispatchers.Default) {
             ensureActive()
             val sourceBook = ContactBook(people, emptySet())

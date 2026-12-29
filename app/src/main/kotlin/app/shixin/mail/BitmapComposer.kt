@@ -69,8 +69,8 @@ internal object BitmapComposer {
                                         RectF(
                                             halfBorder,
                                             halfBorder,
-                                            (plan.outputWidthPx - halfBorder).toFloat(),
-                                            (slice.imageHeightPx - halfBorder).toFloat()
+                                            plan.outputWidthPx - halfBorder,
+                                            slice.imageHeightPx - halfBorder
                                         ),
                                         radiusPx.toFloat(),
                                         radiusPx.toFloat(),

@@ -5,7 +5,6 @@ import org.json.JSONObject
 
 // Offline fixtures only. The JVM harness injects an in-memory database and a Gson adapter.
 fun main() {
-    System.loadLibrary("shixin")
     val a = Account(0,"first@example.org",false,0,emptyList())
     val b = a.copy(slot=1,address="second@example.org")
     val vault = LocalVault()

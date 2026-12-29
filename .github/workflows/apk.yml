@@ -41,21 +41,6 @@ jobs:
           fi
           test -f "$ANDROID_HOME/platforms/android-37.1/android.jar"
           test -x "$ANDROID_HOME/build-tools/37.0.0/zipalign"
-      - name: Test Rust rules and cross-compile the ARM64 JNI library
-        shell: bash
-        run: |
-          set -euo pipefail
-          rustup target add aarch64-linux-android
-          rustc --test core/src/lib.rs -o "$RUNNER_TEMP/core-tests"
-          "$RUNNER_TEMP/core-tests"
-          out=app/src/main/jniLibs/arm64-v8a
-          mkdir -p "$out"
-          rustc --target aarch64-linux-android --crate-type lib -C panic=abort -O \
-            --emit=obj core/src/lib.rs -o "$RUNNER_TEMP/core.o"
-          lld="$(rustc --print target-libdir)/../bin/rust-lld"
-          "$lld" -flavor gnu -shared -z defs -z max-page-size=16384 -soname libshixin.so \
-            "$RUNNER_TEMP/core.o" -o "$out/libshixin.so"
-          readelf -h "$out/libshixin.so" | grep 'Machine:.*AArch64'
       - name: Build and check APK
         id: build
         shell: bash
@@ -81,10 +66,26 @@ jobs:
           print(json.dumps(checker.verify_junit(), ensure_ascii=False, indent=2))
           PY
           unzip -tq "$apk"
-          abis=$(unzip -Z1 "$apk" | awk -F/ '$1 == "lib" && NF >= 3 {print $2}' | sort -u)
+          entries=$(unzip -Z1 "$apk")
+          abis=$(awk -F/ '$1 == "lib" && NF >= 3 {print $2}' <<<"$entries" | sort -u)
           [[ "$abis" == arm64-v8a ]] || { echo "Unexpected APK ABIs: $abis"; exit 1; }
-          unzip -p "$apk" lib/arm64-v8a/libshixin.so > "$RUNNER_TEMP/packaged.so"
-          readelf -h "$RUNNER_TEMP/packaged.so" | grep 'Machine:.*AArch64'
+          if grep -Fq 'libshixin.so' <<<"$entries"; then
+            echo "Residual libshixin.so found in APK" >&2
+            exit 1
+          fi
+          libs=$(awk -F/ '$1 == "lib" && NF >= 3 {print}' <<<"$entries")
+          grep -Fxq 'lib/arm64-v8a/libandroidx.graphics.path.so' <<<"$libs" || {
+            echo "Missing lib/arm64-v8a/libandroidx.graphics.path.so" >&2
+            exit 1
+          }
+          while IFS= read -r lib; do
+            [[ -n "$lib" ]] || continue
+            unzip -p "$apk" "$lib" > "$RUNNER_TEMP/packaged.so"
+            header=$(readelf -h "$RUNNER_TEMP/packaged.so")
+            grep -q 'Class:.*ELF64' <<<"$header"
+            grep -q 'Data:.*little endian' <<<"$header"
+            grep -q 'Machine:.*AArch64' <<<"$header"
+          done <<<"$libs"
           tools="$ANDROID_HOME/build-tools/37.0.0"
           "$tools/zipalign" -c -P 16 4 "$apk"
           if [[ "$VARIANT" == debug ]]; then
@@ -100,8 +101,15 @@ jobs:
             test -s evaluation/mapping/mapping.txt
             test -s evaluation/mapping/seeds.txt
             python3 -m unittest discover -s tools -p test_shrink_checker.py -v 2>&1 | tee evaluation/checker-tests.log
+            ./gradlew --no-daemon --no-configuration-cache :app:dependencies --configuration releaseRuntimeClasspath > evaluation/release-dependencies.txt
+            test -s evaluation/release-dependencies.txt
+            grep -q '^releaseRuntimeClasspath' evaluation/release-dependencies.txt
+            if grep -q 'FAILED' evaluation/release-dependencies.txt; then
+              echo "Dependency resolution failure in evaluation/release-dependencies.txt" >&2
+              exit 1
+            fi
             python3 - <<'PY'
-          import hashlib, importlib.util, json, os, sys
+          import importlib.util, json, os, sys
           from pathlib import Path
 
           root = Path.cwd()
@@ -113,28 +121,19 @@ jobs:
           spec.loader.exec_module(checker)
 
           summary = checker.apk_summary(candidate)
+          native_libraries = summary["nativeLibraries"]
           mapping = checker.verify_mapping(candidate)
-          source_so = root / "app" / "src" / "main" / "jniLibs" / "arm64-v8a" / "libshixin.so"
-          if not source_so.is_file():
-              sys.exit(f"::error::Release evidence failed: missing source-built JNI library {source_so}")
-          source_sha = hashlib.sha256(source_so.read_bytes()).hexdigest()
-          if summary["jniLibSha256"] != source_sha:
-              sys.exit(
-                  "::error::Release evidence failed: JNI sha256 mismatch "
-                  f"apk={summary['jniLibSha256']} source={source_sha}"
-              )
           commit = os.environ.get("GITHUB_SHA")
           if not commit:
               sys.exit("::error::Release evidence failed: GITHUB_SHA is not set")
           evidence = {
-              "schemaVersion": 1,
+              "schemaVersion": 2,
               "scope": "single_official_release_apk_static_checks",
               "commit": commit,
               "apkSummary": summary,
-              "jniLibSha256MatchesSource": True,
-              "sourceJniLibSha256": source_sha,
               "mappingEvidence": mapping,
               "checkerTestsLog": "evaluation/checker-tests.log",
+              "releaseDependencies": "evaluation/release-dependencies.txt",
               "limitations": [
                   "no_device_verification",
                   "no_real_account_verification",
@@ -145,8 +144,8 @@ jobs:
           out = root / "evaluation" / "release-checks.json"
           out.write_text(json.dumps(evidence, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
           print(f"Release evidence: commit={commit} apk_sha256={summary['sha256']} fileBytes={summary['fileBytes']} entries={summary['entries']}")
-          print(f"JNI sha256 matches source: {source_sha}")
-          print(f"Mapping verified: classes={sorted(mapping['classRhsOriginal'])} jni={mapping['jni']}")
+          print(f"Native libraries: {sorted(native_libraries)}")
+          print(f"Mapping verified: mappedMainActivityClass={mapping['mappedMainActivityClass']} dexEntries={mapping['dexEntries']}")
           print(f"Wrote {out}")
           PY
           fi
@@ -167,6 +166,7 @@ jobs:
             evaluation/mapping/
             evaluation/release-checks.json
             evaluation/checker-tests.log
+            evaluation/release-dependencies.txt
           if-no-files-found: error
           retention-days: 30
       - name: Upload verified debug APK

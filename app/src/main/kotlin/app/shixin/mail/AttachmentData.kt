@@ -8,8 +8,17 @@ import javax.mail.Part
 import javax.mail.internet.MimeUtility
 
 internal object AttachmentPolicy {
-    external fun remaining(used: Long, current: Int, adding: Int): Int
-    external fun incomingLimit(): Int
+    private const val MIB = 1024 * 1024
+    private const val MAX_COUNT = 10
+    private const val OUTGOING = 8 * MIB
+    private const val INCOMING = 12 * MIB
+    // 按 MIME/Base64 编码前的原始大小计量；参数非法或超限返回 -1。
+    fun remaining(used: Long, current: Int, adding: Int): Int {
+        if (used !in 0L..OUTGOING.toLong() || current !in 0..MAX_COUNT ||
+            adding !in 0..(MAX_COUNT - current)) return -1
+        return OUTGOING - used.toInt()
+    }
+    fun incomingLimit(): Int = INCOMING
 }
 internal class FileLimit : Exception()
 internal class FileUnavailable : Exception()

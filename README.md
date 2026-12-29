@@ -50,21 +50,15 @@
 | --- | --- |
 | `app/src/main/kotlin/app/shixin/mail/` | Kotlin、Jetpack Compose、COUI 界面，邮件协议、阅读器与本地存储 |
 | `app/src/check/` | 离线逻辑测试与 Android ART 冒烟测试源码 |
-| `core/src/` | Rust `no_std` JNI 模块：分页和附件限制 |
 | `gradlew`、`gradle/wrapper/` | Gradle 9.6.0 Wrapper |
 | `app/build.gradle.kts`、`settings.gradle.kts`、`gradle.properties` | 构建配置 |
 
 ## 构建
 
-环境要求：JDK 21 或更新、Android SDK Platform 37（API 37.1）与 Build Tools 37.0.0、Rust 工具链（`rustc` 与 `ld.lld`，用于 `libshixin.so`）。用 `ANDROID_HOME` 或 `local.properties` 里的 `sdk.dir` 指定 SDK 位置。
+环境要求：JDK 21 或更新、Android SDK Platform 37（API 37.1）与 Build Tools 37.0.0。用 `ANDROID_HOME` 或 `local.properties` 里的 `sdk.dir` 指定 SDK 位置。
 
 ```bash
-# 1. 生成原生库 app/src/main/jniLibs/arm64-v8a/libshixin.so（该目录不入库）
-rustc --crate-type lib -C panic=abort -O --emit=obj core/src/lib.rs -o output/core.o
-ld.lld -shared -z defs -z max-page-size=16384 -soname libshixin.so output/core.o \
-  -o app/src/main/jniLibs/arm64-v8a/libshixin.so
-
-# 2. 构建 Release（未签名）
+# 构建 Release（未签名）
 ./gradlew :app:assembleRelease
 ```
 

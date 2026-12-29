@@ -547,7 +547,7 @@ private fun ExportDoneContent(
                     verticalAlignment = Alignment.Top,
                 ) {
                     BasicText(
-                        text = "提示：" + done.warning!!,
+                        text = "提示：" + done.warning,
                         style = compactExportTextStyle(warningColor, 11, 15),
                         maxLines = 4,
                         modifier = Modifier.weight(1f),
@@ -1355,7 +1355,7 @@ internal fun MailExportSheet(
                 }
                 Box(modifier = Modifier.fillMaxWidth().weight(1f, fill = true)) {
                     when {
-                        previewMode && doneState != null -> {
+                        previewMode -> {
                             ExportDoneContent(
                                 done = doneState,
                                 manager = manager,

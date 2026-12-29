@@ -333,7 +333,7 @@ private suspend fun requestStreaming(
                 ensureActive()
                 onItem(index,value)
             }
-            if(finished.error!=null)error(finished.error!!)
+            if(finished.error!=null)error(finished.error)
             if(!finished.complete || finished.items.size!=texts.size)error("流式译文不完整")
             finished.items
         } catch(e:Exception){

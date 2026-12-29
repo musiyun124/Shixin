@@ -1,5 +1,7 @@
 # Release R8 收缩配置（v0.6.150）
 
+> **当前迁移说明（工作树后续演进）**：以下内容为 v0.6.150 阶段的历史记录，保留原样不改动旧数据。当前工作树已移除 Rust/JNI 库（`core/src`、`libshixin.so` 及旧 JNI 规则/证据均不再适用），旧报告中的 JNI 体积、hash、静态校验与 mapping 说明不代表当前工作树；当前验收口径以 `.github/workflows/apk.yml` 与 `tools/check-shrink-evaluation.py` 为准（Release 静态证据仅验证 `apk_summary` 的 `nativeLibraries` 与 `verify_mapping` 的 `mappedMainActivityClass`/`dexEntries`，并记录 `releaseRuntimeClasspath` 依赖树且不得出现 `FAILED`）。
+
 ## 当前配置（0.6.150 / versionCode 170）
 
 - `app/build.gradle.kts` 将版本设为 `versionName = "0.6.150"`、`versionCode = 170`，用于覆盖已安装的 0.6.149（169）。

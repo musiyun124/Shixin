@@ -145,7 +145,7 @@ internal val detailChevron = outline("details", "M5 9L12 16L19 9", stroke = 2.4f
             val open = contact != null && onContact != null
             Row(
                 Modifier.fillMaxWidth().then(
-                    if (open) Modifier.clickable(role = Role.Button) { onContact?.invoke(contact!!) } else Modifier
+                    if (open) Modifier.clickable(role = Role.Button) { onContact(contact) } else Modifier
                 ),
                 verticalAlignment = Alignment.Top
             ) {

@@ -270,7 +270,7 @@ internal class ExportManager(private val activity: Activity) {
                 val warnings = ArrayList<String>()
                 if (layout.missingImages > 0) warnings += "${layout.missingImages} 张图片未能加载"
                 if (layout.pendingImages > 0) warnings += "部分图片未加载完成"
-                layout.warning?.let { w -> if (w != prepared.warning) warnings += w }
+                layout.warning?.let { w -> warnings += w }
                 state = ExportState.Done(files, config, warnings.distinct().joinToString("；").takeIf { it.isNotBlank() })
             } catch (ce: CancellationException) {
                 withContext(NonCancellable) { deleteQuietly(producedFiles) }

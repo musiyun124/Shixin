@@ -122,7 +122,7 @@ internal suspend fun measureExportRange(
         awaitExportFrames(view, 1)
     }
 
-    val result = lastLayout ?: throw ExportRenderException("无法测量邮件排版，请重新选择范围")
+    val result = lastLayout
     if (!result.height.isFinite() || result.height <= 0.0 || !result.cssWidth.isFinite() || result.cssWidth <= 0.0) {
         throw ExportRenderException("邮件排版高度无效，请重新选择范围")
     }

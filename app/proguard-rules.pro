@@ -3,10 +3,6 @@
 # shrinkResources by default; -PshixinShrinkEvaluation=false builds the unshrunk
 # baseline, while =true explicitly enables shrinking. Debug is unchanged.
 
-# JNI entry points in libshixin.so (symbols are derived from these names and descriptors).
--keep class app.shixin.mail.MainActivity { native <methods>; }
--keep class app.shixin.mail.AttachmentPolicy { native <methods>; }
-
 # JavaMail / Activation are reflective and loaded through provider/resource discovery.
 # Keep all members conservatively; do not strip service metadata or META-INF resources.
 -keep class javax.mail.** { *; }

@@ -27,21 +27,6 @@ jobs:
           fi
           test -f "$ANDROID_HOME/platforms/android-37.1/android.jar"
           test -x "$ANDROID_HOME/build-tools/37.0.0/zipalign"
-      - name: Test Rust rules and cross-compile the ARM64 JNI library
-        shell: bash
-        run: |
-          set -euo pipefail
-          rustup target add aarch64-linux-android
-          rustc --test core/src/lib.rs -o "$RUNNER_TEMP/core-tests"
-          "$RUNNER_TEMP/core-tests"
-          out=app/src/main/jniLibs/arm64-v8a
-          mkdir -p "$out"
-          rustc --target aarch64-linux-android --crate-type lib -C panic=abort -O \
-            --emit=obj core/src/lib.rs -o "$RUNNER_TEMP/core.o"
-          lld="$(rustc --print target-libdir)/../bin/rust-lld"
-          "$lld" -flavor gnu -shared -z defs -z max-page-size=16384 -soname libshixin.so \
-            "$RUNNER_TEMP/core.o" -o "$out/libshixin.so"
-          readelf -h "$out/libshixin.so" | grep 'Machine:.*AArch64'
       - name: Build baseline and run JUnit
         shell: bash
         env:

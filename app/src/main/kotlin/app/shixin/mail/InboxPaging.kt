@@ -3,6 +3,8 @@ package app.shixin.mail
 import java.text.SimpleDateFormat
 import java.util.Locale
 
+internal fun pageSize(n: Int): Int = if (n in 1..100) n else 50
+
 internal fun orderedInboxLetters(accounts: List<Account>): List<Letter> =
     accounts.flatMap { it.messages }.sortedByDescending { it.time }
 

@@ -69,7 +69,7 @@ private val PAIR_SKIP_TAGS = setOf("pre", "code", "script", "style", "noscript",
 private fun nearestBlockAncestor(start: Node?, body: Element): Element? {
     var cur: Node? = start
     while (cur != null) {
-        if (cur === body) return if (cur is Element) cur else null
+        if (cur === body) return body
         if (cur is Element) {
             if (cur.normalName() in PAIR_SKIP_TAGS) return null
             if (cur.tag().isBlock) return cur
@@ -295,7 +295,7 @@ private fun emitHtmlPairs(
         if (stampedCheck.containsKey(c)) return null
         var p = c.parent()
         while (p != null && p !== body) {
-            if (p is Element && (p.hasAttr(SX_PAIR_ATTR) || stampedCheck.containsKey(p))) return null
+            if (p.hasAttr(SX_PAIR_ATTR) || stampedCheck.containsKey(p)) return null
             p = p.parent()
         }
         stampedCheck[c] = true

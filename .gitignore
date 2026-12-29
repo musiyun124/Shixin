@@ -1,4 +1,4 @@
-# Android, Gradle, Kotlin and Rust build state
+# Android, Gradle and Kotlin build state
 .gradle/
 .kotlin/
 .tools/

@@ -87,7 +87,6 @@ internal fun Modifier.readerSegmentGap(top:Dp,bottom:Dp):Modifier =
  }
 class MainActivity: ComponentActivity(){
  private lateinit var stores: Accounts
- private external fun pageSize(n:Int):Int
  private val pendingOpen = mutableStateOf<Int?>(null)
  private fun handleOpenIntent(intent: Intent?) {
   val slot = intent?.getIntExtra("open_slot", Int.MIN_VALUE) ?: return
@@ -102,7 +101,7 @@ class MainActivity: ComponentActivity(){
   handleOpenIntent(intent)
  }
  override fun onCreate(state:Bundle?){
-  super.onCreate(state);enableEdgeToEdge();System.loadLibrary("shixin")
+  super.onCreate(state);enableEdgeToEdge()
   handleOpenIntent(intent)
   val prefs=getSharedPreferences("sample",MODE_PRIVATE)
   // Persist the last uncaught crash stack to filesDir/crash-last.txt (overwritten)

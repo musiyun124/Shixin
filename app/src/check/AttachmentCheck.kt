@@ -9,7 +9,6 @@ import javax.mail.internet.MimeBodyPart
 import javax.mail.internet.MimeMultipart
 
 fun main() {
-    System.loadLibrary("shixin")
     val mb=1024*1024
     check(AttachmentPolicy.incomingLimit()==12*mb)
     check(AttachmentPolicy.remaining(7L*mb,9,1)==mb)
@@ -61,5 +60,5 @@ fun main() {
     }
     val message=MimeMessage(s).apply { setContent(nested);saveChanges() }
     check(imapFiles(message,"A").map { it.path }==listOf(listOf(0,1),listOf(0,2),listOf(0,3)))
-    println("Attachments OK: Rust/JNI, size limits, filenames, nested MIME, SMTP/Bcc and Gmail payload, byte round trips")
+    println("Attachments OK: size limits, filenames, nested MIME, SMTP/Bcc and Gmail payload, byte round trips")
 }

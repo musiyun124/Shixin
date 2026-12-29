@@ -347,7 +347,7 @@ internal class Cache(ctx:Context,val slot:Int){
   val nextUnread=current.unread && !mark
   val nextRaw=current.rawSize ?: base.rawSize
   val oldBody=readStoredBodyLocked(current)
-  val contentChanged=oldBody?.plain!=body.plain || oldBody?.html!=body.html
+  val contentChanged=oldBody==null || oldBody.plain!=body.plain || oldBody.html!=body.html
   val stateChanged=contentChanged || current.unread!=nextUnread || current.rawSize!=nextRaw
   val preview=mailPreview(body.plain,body.html,current.title).takeIf{it.isNotEmpty()}
   if(stateChanged){
@@ -421,7 +421,7 @@ internal class Cache(ctx:Context,val slot:Int){
      writeIndexLocked(row,preview)
     }else{
      if(!sameSource)deleteBodyLocked(row.uid)
-     val preview=if(sameSource)old?.preview else null
+     val preview=if(sameSource)old.preview else null
      writeIndexLocked(row,preview)
     }
    }

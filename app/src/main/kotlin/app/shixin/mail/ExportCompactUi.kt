@@ -469,7 +469,7 @@ internal fun ExportCompactScopeOptions(
         val summary = when {
             !customEnabled -> "正文加载后可选择（不影响原始邮件）"
             customSelected && config.selection != null ->
-                "已选：${formatExportRangeSpan(config.selection!!)} · 点击修改"
+                "已选：${formatExportRangeSpan(config.selection)} · 点击修改"
             config.scope == ExportScope.CUSTOM && config.selection != null && !selectionValid ->
                 "原选区已失效，请重新选择范围"
             selectionNotice != null -> selectionNotice

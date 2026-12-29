@@ -230,7 +230,7 @@ private enum class MailboxAction { Update, Remove }
     val provider = providerFor(address)
     val known = provider != null
     LaunchedEffect(address) {
-        if (known && provider != null) {
+        if (provider != null) {
             imapHost = provider.imapHost; smtpHost = provider.smtpHost
             val sec = if (provider.cert) MailSecurity.SSL else MailSecurity.STARTTLS
             imapSec = sec; smtpSec = sec

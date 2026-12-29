@@ -1,16 +1,16 @@
 #!/usr/bin/env python3
-"""Static checks and APK zip byte comparison for Shrink evaluation; not runtime verification."""
+"""Static APK/ELF/DEX checks and zip byte comparison for Shrink evaluation; not runtime verification."""
 import glob, hashlib, json, os, re, struct, sys, zipfile
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
 ROOT, EVAL = Path.cwd(), Path.cwd() / "evaluation"
-JNI_SO = "lib/arm64-v8a/libshixin.so"
+REQUIRED_NATIVE_LIB = "lib/arm64-v8a/libandroidx.graphics.path.so"
+FORBIDDEN_NATIVE_LIB = "libshixin.so"
 ASSET_PREFIX = "assets/licenses/coui-load-older/"
 ASSET_COUNT = 3
 SERVICE_PROVIDER_SUFFIX = "services/javax.mail.Provider"
 REQUIRED = [
-    "lib/arm64-v8a/libshixin.so",
     "META-INF/javamail.default.providers",
     "META-INF/javamail.default.address.map",
     "META-INF/javamail.charset.map",
@@ -22,24 +22,10 @@ SCENARIOS = ["first_screen_50", "full_pagination", "subject_aggregation", "vip_f
              "source_update", "fulltext_search", "render_cache_budget"]
 SIZES = [100, 1000, 5000]
 
-DEX_ACC_NATIVE = 0x00000100
 DEX_HEADER_SIZE = 0x70
-DEX_MAX_STRING_BYTES = 65536
-DEX_MAX_PROTO_PARAMS = 255
 MAX_DEX_ENTRY_BYTES = 256 * 1024 * 1024
-JNI_EVIDENCE = "static_dex_declarations_plus_keep_seeds_and_class_mapping_not_runtime"
-JNI_METHODS = {
-    "app.shixin.mail.MainActivity": {"pageSize": "(I)I"},
-    "app.shixin.mail.AttachmentPolicy": {
-        "incomingLimit": "()I",
-        "remaining": "(JII)I",
-    },
-}
-JNI_SEEDS = [
-    "app.shixin.mail.MainActivity: int pageSize(int)",
-    "app.shixin.mail.AttachmentPolicy: int incomingLimit()",
-    "app.shixin.mail.AttachmentPolicy: int remaining(long,int,int)",
-]
+MAIN_ACTIVITY_CLASS = "app.shixin.mail.MainActivity"
+MAPPING_EVIDENCE = "static_dex_structure_and_class_mapping_not_runtime"
 
 
 def fail(msg):
@@ -163,6 +149,15 @@ def verify_scale():
     }
 
 
+def validate_elf64_aarch64(data, label):
+    require(len(data) >= 64, f"{label}: truncated ELF header ({len(data)} bytes)")
+    require(data[:4] == b"\x7fELF", f"{label}: invalid ELF magic {data[:4]!r}")
+    require(data[4] == 2, f"{label}: expected ELF64 (EI_CLASS={data[4]})")
+    require(data[5] == 1, f"{label}: expected little-endian ELF (EI_DATA={data[5]})")
+    machine = struct.unpack_from("<H", data, 18)[0]
+    require(machine == 183, f"{label}: expected AArch64 e_machine=183, got {machine}")
+
+
 def apk_summary(path):
     require(path.is_file(), f"missing APK {path}")
     with zipfile.ZipFile(path) as archive:
@@ -173,9 +168,18 @@ def apk_summary(path):
         service_paths = sorted(n for n in names if n == SERVICE_PROVIDER_SUFFIX or n.endswith("/" + SERVICE_PROVIDER_SUFFIX))
         require(service_paths, f"{path.name} missing {SERVICE_PROVIDER_SUFFIX} entry")
         lib_entries = [n for n in names if n.startswith("lib/")]
-        require(JNI_SO in name_set, f"{path.name} missing {JNI_SO}")
+        forbidden = sorted(n for n in names if FORBIDDEN_NATIVE_LIB in n.split("/"))
+        require(not forbidden, f"{path.name} must not contain {FORBIDDEN_NATIVE_LIB} anywhere: {', '.join(forbidden[:5])}")
+        require(REQUIRED_NATIVE_LIB in name_set, f"{path.name} missing {REQUIRED_NATIVE_LIB}")
         bad_abis = [n for n in lib_entries if not n.startswith("lib/arm64-v8a/")]
         require(not bad_abis, f"{path.name} contains non-arm64-v8a lib entries: {', '.join(bad_abis[:5])}")
+        native_libraries = {}
+        for name in sorted(lib_entries):
+            info = archive.getinfo(name)
+            require(not info.is_dir(), f"{path.name}: unexpected lib directory entry {name}")
+            data = archive.read(name)
+            validate_elf64_aarch64(data, f"{path.name}!/{name}")
+            native_libraries[name] = hashlib.sha256(data).hexdigest()
         assets = sorted(n for n in names if n.startswith(ASSET_PREFIX))
         require(len(assets) == ASSET_COUNT and all(n != ASSET_PREFIX and not n.endswith("/") for n in assets),
                 f"{path.name} requires exactly {ASSET_COUNT} files under {ASSET_PREFIX}, found {assets}")
@@ -206,17 +210,22 @@ def apk_summary(path):
         "uncompressedTotalBytes": uncompressed_total,
         "categories": cats,
         "requiredEntriesPresent": REQUIRED,
+        "requiredNativeLibraryPresent": REQUIRED_NATIVE_LIB,
         "requiredAssetsPresent": assets,
         "serviceProviderEntries": service_paths,
         "protectedEntryHashes": protected,
-        "jniLibSha256": protected[JNI_SO]["sha256"],
+        "nativeLibraries": native_libraries,
         "libAbis": lib_abis,
     }
 
 
 def verify_apk_pair(base, cand):
-    require(base["jniLibSha256"] == cand["jniLibSha256"],
-            "JNI so sha256 must be equal: baseline=%s candidate=%s" % (base["jniLibSha256"], cand["jniLibSha256"]))
+    base_libs, cand_libs = base["nativeLibraries"], cand["nativeLibraries"]
+    require(set(base_libs) == set(cand_libs),
+            f"native library sets differ: baseline={sorted(base_libs)} candidate={sorted(cand_libs)}")
+    for name in sorted(base_libs):
+        require(base_libs[name] == cand_libs[name],
+                f"native library sha256 differs for {name}: baseline={base_libs[name]} candidate={cand_libs[name]}")
     require(base["requiredAssetsPresent"] == cand["requiredAssetsPresent"],
             f"asset sets differ: baseline={base['requiredAssetsPresent']} candidate={cand['requiredAssetsPresent']}")
     require(base["serviceProviderEntries"] == cand["serviceProviderEntries"],
@@ -230,7 +239,8 @@ def verify_apk_pair(base, cand):
         b, c = base["protectedEntryHashes"][name], cand["protectedEntryHashes"][name]
         require(b["sha256"] == c["sha256"], f"protected entry bytes sha256 differs for {name}: {b['sha256']} != {c['sha256']}")
         require(b["bytes"] == c["bytes"], f"protected entry byte size differs for {name}: {b['bytes']} != {c['bytes']}")
-    return {"jniLibSha256Equal": True, "libAbisOnlyArm64V8a": True, "protectedEntriesHashEqual": True,
+    return {"nativeLibrariesHashEqual": True, "nativeLibrariesCompared": sorted(base_libs),
+            "libAbisOnlyArm64V8a": True, "protectedEntriesHashEqual": True,
             "comparedEntries": names}
 
 
@@ -270,25 +280,21 @@ class DexFile:
         self.string_ids_off = self.u4(60, "string_ids_off")
         self.type_ids_size = self.u4(64, "type_ids_size")
         self.type_ids_off = self.u4(68, "type_ids_off")
-        self.proto_ids_size = self.u4(72, "proto_ids_size")
-        self.proto_ids_off = self.u4(76, "proto_ids_off")
-        self.method_ids_size = self.u4(88, "method_ids_size")
-        self.method_ids_off = self.u4(92, "method_ids_off")
+        proto_ids_size = self.u4(72, "proto_ids_size")
+        proto_ids_off = self.u4(76, "proto_ids_off")
+        method_ids_size = self.u4(88, "method_ids_size")
+        method_ids_off = self.u4(92, "method_ids_off")
         self.class_defs_size = self.u4(96, "class_defs_size")
         self.class_defs_off = self.u4(100, "class_defs_off")
         self._validate_table(self.string_ids_off, self.string_ids_size, 4, "string_ids")
         self._validate_table(self.type_ids_off, self.type_ids_size, 4, "type_ids")
-        self._validate_table(self.proto_ids_off, self.proto_ids_size, 12, "proto_ids")
-        self._validate_table(self.method_ids_off, self.method_ids_size, 8, "method_ids")
+        self._validate_table(proto_ids_off, proto_ids_size, 12, "proto_ids")
+        self._validate_table(method_ids_off, method_ids_size, 8, "method_ids")
         self._validate_table(self.class_defs_off, self.class_defs_size, 32, "class_defs")
 
     def require_range(self, off, size, what):
         if not isinstance(off, int) or not isinstance(size, int) or off < 0 or size < 0 or off > self.size or size > self.size - off:
             fail(f"{self.label}: {what} out of bounds offset={off} size={size} file_size={self.size}")
-
-    def u2(self, off, what):
-        self.require_range(off, 2, what)
-        return struct.unpack_from("<H", self.data, off)[0]
 
     def u4(self, off, what):
         self.require_range(off, 4, what)
@@ -321,14 +327,6 @@ class DexFile:
         _, pos = self.uleb128(off, f"{what} string_data utf16_size")
         return pos
 
-    def string_bytes(self, idx, what):
-        pos = self._string_data_pos(idx, what)
-        end_limit = min(self.size, pos + DEX_MAX_STRING_BYTES + 1)
-        end = self.data.find(b"\0", pos, end_limit)
-        if end < 0:
-            fail(f"{self.label}: {what} string_data missing NUL or exceeds {DEX_MAX_STRING_BYTES} bytes")
-        return self.data[pos:end]
-
     def string_is(self, idx, expected, what):
         pos = self._string_data_pos(idx, what)
         end = pos + len(expected)
@@ -340,47 +338,6 @@ class DexFile:
             fail(f"{self.label}: {what} type_idx={type_idx} out of bounds (size={self.type_ids_size})")
         desc_idx = self.u4(self.type_ids_off + type_idx * 4, f"{what} type_id")
         return self.string_is(desc_idx, expected, f"{what} descriptor")
-
-    def type_descriptor_bytes(self, type_idx, what):
-        if not isinstance(type_idx, int) or type_idx < 0 or type_idx >= self.type_ids_size:
-            fail(f"{self.label}: {what} type_idx={type_idx} out of bounds (size={self.type_ids_size})")
-        desc_idx = self.u4(self.type_ids_off + type_idx * 4, f"{what} type_id")
-        return self.string_bytes(desc_idx, f"{what} descriptor")
-
-    def proto_descriptor_bytes(self, proto_idx, what):
-        if not isinstance(proto_idx, int) or proto_idx < 0 or proto_idx >= self.proto_ids_size:
-            fail(f"{self.label}: {what} proto_idx={proto_idx} out of bounds (size={self.proto_ids_size})")
-        base = self.proto_ids_off + proto_idx * 12
-        return_type_idx = self.u4(base + 4, f"{what} return_type_idx")
-        params_off = self.u4(base + 8, f"{what} parameters_off")
-        ret = self.type_descriptor_bytes(return_type_idx, f"{what} return")
-        if params_off == 0:
-            return b"()" + ret
-        self.require_range(params_off, 4, f"{what} parameters type_list")
-        count = self.u4(params_off, f"{what} parameters count")
-        if count > DEX_MAX_PROTO_PARAMS:
-            fail(f"{self.label}: {what} parameter count {count} exceeds supported bound {DEX_MAX_PROTO_PARAMS}")
-        self.require_range(params_off + 4, count * 2, f"{what} parameters entries")
-        params = []
-        for i in range(count):
-            type_idx = self.u2(params_off + 4 + i * 2, f"{what} parameter[{i}]")
-            params.append(self.type_descriptor_bytes(type_idx, f"{what} parameter[{i}]"))
-        return b"(" + b"".join(params) + b")" + ret
-
-    def method_id(self, method_idx, what):
-        if not isinstance(method_idx, int) or method_idx < 0 or method_idx >= self.method_ids_size:
-            fail(f"{self.label}: {what} method_idx={method_idx} out of bounds (size={self.method_ids_size})")
-        base = self.method_ids_off + method_idx * 8
-        class_idx = self.u2(base, f"{what} method_id class_idx")
-        proto_idx = self.u2(base + 2, f"{what} method_id proto_idx")
-        name_idx = self.u4(base + 4, f"{what} method_id name_idx")
-        if class_idx >= self.type_ids_size:
-            fail(f"{self.label}: {what} method_id class_idx={class_idx} out of bounds")
-        if proto_idx >= self.proto_ids_size:
-            fail(f"{self.label}: {what} method_id proto_idx={proto_idx} out of bounds")
-        if name_idx >= self.string_ids_size:
-            fail(f"{self.label}: {what} method_id name_idx={name_idx} out of bounds")
-        return class_idx, proto_idx, name_idx
 
     def class_def(self, idx):
         base = self.class_defs_off + idx * 32
@@ -400,89 +357,44 @@ class DexFile:
             fail(f"{self.label}: duplicate class definition for {what}")
         return matches[0] if matches else None
 
-    def verify_methods(self, fqcn, class_idx, class_data_off, methods, what):
-        if class_data_off < DEX_HEADER_SIZE or class_data_off >= self.size:
-            fail(f"{self.label}: {what} class_data_off={class_data_off} out of bounds")
-        pos = class_data_off
-        counts = []
-        for field in ("static_fields_size", "instance_fields_size", "direct_methods_size", "virtual_methods_size"):
-            value, pos = self.uleb128(pos, f"{what} {field}")
-            counts.append(value)
-        static_fields, instance_fields, direct_methods, virtual_methods = counts
-        fields_total = static_fields + instance_fields
-        methods_total = direct_methods + virtual_methods
-        remaining = self.size - pos
-        if fields_total > remaining // 2 or methods_total > remaining // 3 or 2 * fields_total + 3 * methods_total > remaining:
-            fail(f"{self.label}: {what} class_data counts exceed DEX bounds")
-        for i in range(fields_total):
-            _, pos = self.uleb128(pos, f"{what} encoded_field[{i}].field_idx_diff")
-            _, pos = self.uleb128(pos, f"{what} encoded_field[{i}].access_flags")
-        expected = {
-            name.encode("ascii"): (descriptor.encode("ascii"), name, descriptor)
-            for name, descriptor in methods.items()
-        }
-        found = {name: [] for name in methods}
-        for kind, count in (("direct", direct_methods), ("virtual", virtual_methods)):
-            method_idx = 0
-            for i in range(count):
-                diff, pos = self.uleb128(pos, f"{what} {kind}_method[{i}].method_idx_diff")
-                method_idx += diff
-                access_flags, pos = self.uleb128(pos, f"{what} {kind}_method[{i}].access_flags")
-                code_off, pos = self.uleb128(pos, f"{what} {kind}_method[{i}].code_off")
-                m_class_idx, proto_idx, name_idx = self.method_id(method_idx, f"{what} {kind}_method[{i}]")
-                if m_class_idx != class_idx:
-                    fail(f"{self.label}: {what} {kind}_method[{i}] method_idx={method_idx} class_idx={m_class_idx} != {class_idx}")
-                matched_name = None
-                for name_bytes in expected:
-                    if self.string_is(name_idx, name_bytes, f"{what} {kind}_method[{i}] name"):
-                        matched_name = name_bytes
-                        break
-                if matched_name is None:
-                    continue
-                desc_bytes, name_text, desc_text = expected[matched_name]
-                actual_desc = self.proto_descriptor_bytes(proto_idx, f"{what}.{name_text}")
-                if actual_desc != desc_bytes:
-                    continue
-                if (access_flags & DEX_ACC_NATIVE) == 0:
-                    fail(f"{self.label}: {what}.{name_text}{desc_text} lacks ACC_NATIVE (access_flags=0x{access_flags:x})")
-                if code_off != 0:
-                    fail(f"{self.label}: {what}.{name_text}{desc_text} has code_off={code_off}, expected 0")
-                found[name_text].append({
-                    "descriptor": desc_text,
-                    "accessFlags": access_flags,
-                    "codeOff": code_off,
-                    "methodIdx": method_idx,
-                })
-        result = {}
-        for name in methods:
-            entries = found[name]
-            require(len(entries) == 1,
-                    f"{self.label}: {what}.{name}{methods[name]} expected exactly one native declaration, found {len(entries)}")
-            result[name] = entries[0]
-        return result
-
-
 def verify_seeds():
     path = EVAL / "mapping" / "seeds.txt"
     require(path.is_file() and path.stat().st_size > 0, f"missing or empty seeds.txt at {path}")
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        with path.open("r", encoding="utf-8") as stream:
+            entries = [line.strip() for line in stream if line.strip() and not line.lstrip().startswith("#")]
     except (OSError, UnicodeDecodeError) as exc:
         fail(f"cannot read seeds.txt at {path}: {exc}")
-    declarations = {line.strip() for line in lines if line.strip() and not line.lstrip().startswith("#")}
-    missing = [decl for decl in JNI_SEEDS if decl not in declarations]
-    require(not missing, f"seeds.txt lacks exact declarations: {missing}")
-    return sorted(JNI_SEEDS)
+    require(entries, f"seeds.txt has no entries at {path}")
+    return len(entries)
 
 
-def verify_candidate_dex_jni(path):
+def mapping_class_rhs(path, original):
+    matches = []
+    try:
+        with path.open("r", encoding="utf-8", errors="replace") as stream:
+            for raw in stream:
+                line = raw.strip()
+                if not line or line.startswith("#"):
+                    continue
+                m = re.match(r"^(\S+) -> (\S+):$", line)
+                if m and m.group(1) == original:
+                    matches.append(m.group(2))
+    except OSError as exc:
+        fail(f"cannot read mapping.txt at {path}: {exc}")
+    require(len(matches) == 1,
+            f"mapping.txt must contain exactly one class line for {original}, found {len(matches)}")
+    mapped = matches[0]
+    require(re.fullmatch(r"[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*", mapped),
+            f"mapping class RHS for {original} is invalid: {mapped!r}")
+    return mapped
+
+
+def verify_candidate_dex_main_activity(path, mapped_class):
     require(path.is_file(), f"missing candidate APK {path}")
-    descriptor_map = {
-        ("L" + fqcn.replace(".", "/") + ";").encode("ascii"): fqcn
-        for fqcn in JNI_METHODS
-    }
-    class_seen = {}
-    declarations = {}
+    descriptor_text = "L" + mapped_class.replace(".", "/") + ";"
+    descriptor = descriptor_text.encode("ascii")
+    matches = []
     with zipfile.ZipFile(path) as archive:
         names = archive.namelist()
         dex_entries = sorted(n for n in names if re.fullmatch(r"classes\d*\.dex", n))
@@ -498,88 +410,33 @@ def verify_candidate_dex_jni(path):
             require(len(data) <= MAX_DEX_ENTRY_BYTES,
                     f"{path.name}!/{entry}: DEX entry exceeds {MAX_DEX_ENTRY_BYTES} bytes")
             dex = DexFile(data, f"{path.name}!/{entry}")
-            for desc_bytes, fqcn in descriptor_map.items():
-                loc = dex.find_class(desc_bytes, fqcn)
-                if loc is None:
-                    continue
-                require(fqcn not in class_seen,
-                        f"{path.name}: duplicate JNI class {fqcn} across DEX entries ({class_seen.get(fqcn)} and {entry})")
-                class_seen[fqcn] = entry
+            loc = dex.find_class(descriptor, mapped_class)
+            if loc is not None:
                 class_idx, class_data_off = loc
-                found_methods = dex.verify_methods(fqcn, class_idx, class_data_off, JNI_METHODS[fqcn], fqcn)
-                declarations.setdefault(fqcn, {})
-                for name, detail in found_methods.items():
-                    declarations[fqcn][name] = {
-                        **detail,
-                        "dex": entry,
-                        "classDescriptor": desc_bytes.decode("ascii"),
-                    }
-    missing_classes = sorted(set(JNI_METHODS) - set(class_seen))
-    require(not missing_classes, f"{path.name}: candidate DEX lacks JNI classes: {', '.join(missing_classes)}")
-    missing_methods = []
-    for fqcn, methods in JNI_METHODS.items():
-        for name, desc in methods.items():
-            if name not in declarations.get(fqcn, {}):
-                missing_methods.append(f"{fqcn}.{name}{desc}")
-    require(not missing_methods, f"{path.name}: candidate DEX lacks JNI declarations: {', '.join(missing_methods)}")
-    return {"dexEntries": dex_entries, "declarations": declarations}
+                matches.append({"dex": entry, "classIdx": class_idx,
+                                "classDataOff": class_data_off, "classDescriptor": descriptor_text})
+    require(len(matches) == 1,
+            f"{path.name}: expected exactly one DEX declaration of mapped MainActivity {mapped_class}, found {len(matches)}")
+    return {"dexEntries": dex_entries, "declaration": matches[0]}
 
 
 def verify_mapping(candidate_apk):
-    path = EVAL / "mapping/mapping.txt"
+    path = EVAL / "mapping" / "mapping.txt"
     require(path.is_file() and path.stat().st_size > 0, f"missing or empty mapping.txt at {path}")
-    wanted = {
-        "app.shixin.mail.MainActivity": ["int pageSize(int)"],
-        "app.shixin.mail.AttachmentPolicy": ["int remaining(long,int,int)", "int incomingLimit()"],
-    }
-    found, class_seen, current = {cls: [] for cls in wanted}, set(), None
-    for raw in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        m = re.match(r"^(\S+) -> (\S+):$", line)
-        if m:
-            original, mapped = m.group(1), m.group(2)
-            if original in wanted:
-                require(mapped == original,
-                        f"mapping class RHS for {original} is {mapped!r}; expected original FQCN {original!r}")
-                class_seen.add(original)
-                current = original
-            else:
-                current = None
-            continue
-        if current:
-            mm = re.match(r"^(.*?)\s+->\s+(\S+)$", line)
-            if not mm:
-                continue
-            decl = re.sub(r"\s*,\s*", ",", mm.group(1).strip())
-            decl = re.sub(r"^(?:\d+:\d+:)+", "", decl).strip()
-            mapped_name = mm.group(2).strip()
-            for sig in wanted[current]:
-                if decl != sig:
-                    continue
-                name_match = re.search(r"([A-Za-z_$][\w$]*)\s*\([^)]*\)$", decl)
-                require(name_match, f"cannot parse method name from signature {decl!r}")
-                original_name = name_match.group(1)
-                require(mapped_name == original_name,
-                        f"mapping method RHS for {current}.{sig} is {mapped_name!r}; expected original name {original_name!r}")
-                found[current].append(sig)
-    for cls in wanted:
-        require(cls in class_seen, f"mapping.txt lacks class line {cls} -> {cls}:")
-    method_lines = {cls: sorted(set(found[cls])) for cls in wanted}
+    mapped = mapping_class_rhs(path, MAIN_ACTIVITY_CLASS)
     seeds = verify_seeds()
-    jni = verify_candidate_dex_jni(candidate_apk)
+    dex = verify_candidate_dex_main_activity(candidate_apk, mapped)
     return {
         "mappingTxt": "evaluation/mapping/mapping.txt",
         "seedsTxt": "evaluation/mapping/seeds.txt",
-        "jni": JNI_EVIDENCE,
-        "jniEvidence": JNI_EVIDENCE,
-        "classRhsOriginal": {cls: cls in class_seen for cls in wanted},
-        "mappingMethodLinesRhsOriginal": method_lines,
-        "seedsExactDeclarationsPresent": seeds,
-        "dexEntries": jni["dexEntries"],
-        "dexNativeDeclarations": jni["declarations"],
-        "scope": JNI_EVIDENCE,
+        "mainActivityClass": MAIN_ACTIVITY_CLASS,
+        "mappedMainActivityClass": mapped,
+        "mappedMainActivityDescriptor": dex["declaration"]["classDescriptor"],
+        "seedsNonEmpty": True,
+        "seedsEntries": seeds,
+        "dexEntries": dex["dexEntries"],
+        "mainActivityDeclaration": dex["declaration"],
+        "scope": MAPPING_EVIDENCE,
     }
 
 
@@ -597,8 +454,8 @@ def main():
     }
     commit = os.environ.get("GITHUB_SHA")
     report = {
-        "schemaVersion": 1,
-        "scope": "static_checks_and_apk_zip_byte_comparison",
+        "schemaVersion": 2,
+        "scope": "static_checks_apk_zip_elf_header_and_dex_structure_comparison",
         "commit": commit,
         "buildSeconds": {
             "baseline": read_int(EVAL / "baseline-build-seconds.txt"),
@@ -635,6 +492,8 @@ def main():
             "no_real_account_verification",
             "no_r8_runtime_verification",
             "mapping_evidence_is_static_only",
+            "native_libraries_are_static_elf_header_checks_only",
+            "no_native_runtime_verification",
             "non-comparable_wall_time_due_to_different_task_sets",
             "scale_is_unshrunk_pure_jvm_not_r8_before_after",
         ],
@@ -646,7 +505,7 @@ def main():
     print(f"Candidate sha256={cand['sha256']} fileBytes={cand['fileBytes']} compressed={cand['compressedTotalBytes']} bytes")
     print("Build time status=non-comparable_wall_time; taskSets baseline=:app:testDebugUnitTest,:app:assembleRelease candidate=:app:assembleRelease")
     print(f"File bytes reduction={reductions['fileBytes']['reductionBytes']} ratio={reductions['fileBytes']['reductionRatio']}")
-    print(f"JNI evidence={mapping['jni']}; wrote {out}")
+    print(f"Mapping evidence: mappedMainActivity={mapping['mappedMainActivityClass']} dexEntries={mapping['dexEntries']}; wrote {out}")
 
 
 if __name__ == "__main__":
