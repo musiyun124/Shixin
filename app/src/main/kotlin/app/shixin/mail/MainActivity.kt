@@ -139,6 +139,8 @@ class MainActivity: ComponentActivity(){
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
    var page by remember{mutableIntStateOf(0)};var filter by remember{mutableStateOf(MailTab.ALL)}
    val stack=remember{androidx.compose.runtime.snapshots.SnapshotStateList<String>().apply{add("home")}}
+   var licenseDocTitle by remember{mutableStateOf("")}
+   var licenseDocAsset by remember{mutableStateOf("")}
    fun push(route:String){if(stack.lastOrNull()!=route)stack.add(route)}
    fun pop(){if(stack.size>1)stack.removeAt(stack.lastIndex)}
    var contactQuery by remember(page){mutableStateOf("")}
@@ -802,6 +804,7 @@ class MainActivity: ComponentActivity(){
         "preview"->previewMail=null
         "account-form"->accountForm=null
         "provider"->providerEdit=null
+        "license-document"->{ licenseDocTitle=""; licenseDocAsset="" }
        }
    }
    BackHandler(enabled = entryState==AppEntryState.MAIN && page!=0 && stack.size==1){page=0}
@@ -1568,7 +1571,30 @@ class MainActivity: ComponentActivity(){
       }
       "about" -> {
        DetailPage("关于", onBack={backFrom("about")}) {
-        AboutPage()
+        AboutPage(onOpenLicenses={
+            licenseDocTitle=""
+            licenseDocAsset=""
+            push("third-party-licenses")
+        })
+       }
+      }
+      "third-party-licenses" -> {
+       DetailPage("第三方组件与许可", onBack={backFrom("third-party-licenses")}) {
+        ThirdPartyLicensesPage(onOpenDocument={title,assetPath->
+            if(assetPath.isNotBlank()){
+                licenseDocTitle=title
+                licenseDocAsset=assetPath
+                push("license-document")
+            }
+        })
+       }
+      }
+      "license-document" -> {
+       val asset=licenseDocAsset
+       if(asset.isBlank()){
+           LaunchedEffect(stack.lastOrNull()){if(stack.lastOrNull()=="license-document")backFrom("license-document")}
+       } else DetailPage(licenseDocTitle.ifBlank{"许可文档"}, onBack={backFrom("license-document")}) {
+           ThirdPartyLicenseDocumentPage(assetPath=asset)
        }
       }
       "translation" -> {

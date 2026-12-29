@@ -34,7 +34,7 @@ private const val SHIXIN_GITHUB = "https://github.com/musiyun124/Shixin"
 private const val SHIXIN_RELEASES = "$SHIXIN_GITHUB/releases"
 private const val SHIXIN_ISSUES = "$SHIXIN_GITHUB/issues"
 
-private fun openExternalUrl(ctx: Context, url: String, onFailure: () -> Unit) {
+internal fun openExternalUrl(ctx: Context, url: String, onFailure: () -> Unit) {
     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).addCategory(Intent.CATEGORY_BROWSABLE)
     val target = if (ctx is Activity) intent else Intent(intent).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     try {
@@ -76,7 +76,7 @@ private fun AboutLinkItem(title: String, onClick: () -> Unit) {
 }
 
 @Composable
-internal fun AboutPage() {
+internal fun AboutPage(onOpenLicenses: () -> Unit) {
     val ctx = LocalContext.current
     val toast = LocalShixinToast.current
     val openUrl: (String) -> Unit = { url ->
@@ -103,10 +103,16 @@ internal fun AboutPage() {
                 colors.onSurfaceVariant
             )
             AboutCenteredText(
-                "支持 QQ 邮箱、网易 163 邮箱和 Gmail",
+                "简洁专注的多账户邮件客户端",
                 14,
                 colors.onSurfaceVariant
             )
+        }
+        Group(title = "更新") {
+            AppUpdateItem()
+        }
+        Group {
+            AboutLinkItem("第三方组件与许可") { onOpenLicenses() }
         }
         Group(title = "GitHub") {
             AboutLinkItem("项目主页") { openUrl(SHIXIN_GITHUB) }

@@ -1,0 +1,1045 @@
+{
+  "schemaVersion": 1,
+  "components": [
+    {
+      "name": "AndroidX Activity",
+      "version": "1.13.0",
+      "artifacts": [
+        "androidx.activity:activity-compose:1.13.0",
+        "androidx.activity:activity-ktx:1.13.0",
+        "androidx.activity:activity:1.13.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/activity#1.13.0",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Annotation",
+      "version": "1.10.0",
+      "artifacts": [
+        "androidx.annotation:annotation-jvm:1.10.0",
+        "androidx.annotation:annotation:1.10.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/annotation#1.10.0",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Annotation Experimental",
+      "version": "1.4.1",
+      "artifacts": [
+        "androidx.annotation:annotation-experimental:1.4.1"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/annotation#1.4.1",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Arch Core",
+      "version": "2.2.0",
+      "artifacts": [
+        "androidx.arch.core:core-common:2.2.0",
+        "androidx.arch.core:core-runtime:2.2.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/arch-core#2.2.0",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Autofill",
+      "version": "1.0.0",
+      "artifacts": [
+        "androidx.autofill:autofill:1.0.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Collection",
+      "version": "1.6.0",
+      "artifacts": [
+        "androidx.collection:collection-jvm:1.6.0",
+        "androidx.collection:collection-ktx:1.6.0",
+        "androidx.collection:collection:1.6.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/collection#1.6.0",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Compose Animation",
+      "version": "1.13.0",
+      "artifacts": [
+        "androidx.compose.animation:animation-android:1.13.0",
+        "androidx.compose.animation:animation-core-android:1.13.0",
+        "androidx.compose.animation:animation-core:1.13.0",
+        "androidx.compose.animation:animation:1.13.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/compose-animation#1.13.0",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Compose Foundation",
+      "version": "1.13.0",
+      "artifacts": [
+        "androidx.compose.foundation:foundation-android:1.13.0",
+        "androidx.compose.foundation:foundation-layout-android:1.13.0",
+        "androidx.compose.foundation:foundation-layout:1.13.0",
+        "androidx.compose.foundation:foundation:1.13.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.13.0",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Compose Material Ripple",
+      "version": "1.8.1",
+      "artifacts": [
+        "androidx.compose.material:material-ripple-android:1.8.1",
+        "androidx.compose.material:material-ripple:1.8.1"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/compose-material#1.8.1",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Compose Material3",
+      "version": "1.4.0",
+      "artifacts": [
+        "androidx.compose.material3:material3-android:1.4.0",
+        "androidx.compose.material3:material3:1.4.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/compose-material3#1.4.0",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Compose Runtime",
+      "version": "1.13.0",
+      "artifacts": [
+        "androidx.compose.runtime:runtime-android:1.13.0",
+        "androidx.compose.runtime:runtime-annotation-android:1.13.0",
+        "androidx.compose.runtime:runtime-annotation:1.13.0",
+        "androidx.compose.runtime:runtime-retain-android:1.13.0",
+        "androidx.compose.runtime:runtime-retain:1.13.0",
+        "androidx.compose.runtime:runtime-saveable-android:1.13.0",
+        "androidx.compose.runtime:runtime-saveable:1.13.0",
+        "androidx.compose.runtime:runtime:1.13.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.0",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Compose UI",
+      "version": "1.13.0",
+      "artifacts": [
+        "androidx.compose.ui:ui-android:1.13.0",
+        "androidx.compose.ui:ui-geometry-android:1.13.0",
+        "androidx.compose.ui:ui-geometry:1.13.0",
+        "androidx.compose.ui:ui-graphics-android:1.13.0",
+        "androidx.compose.ui:ui-graphics:1.13.0",
+        "androidx.compose.ui:ui-text-android:1.13.0",
+        "androidx.compose.ui:ui-text:1.13.0",
+        "androidx.compose.ui:ui-unit-android:1.13.0",
+        "androidx.compose.ui:ui-unit:1.13.0",
+        "androidx.compose.ui:ui-util-android:1.13.0",
+        "androidx.compose.ui:ui-util:1.13.0",
+        "androidx.compose.ui:ui:1.13.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Concurrent Futures",
+      "version": "1.1.0",
+      "artifacts": [
+        "androidx.concurrent:concurrent-futures:1.1.0"
+      ],
+      "projectUrl": "https://developer.android.com/topic/libraries/architecture/index.html",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Core",
+      "version": "1.19.1",
+      "artifacts": [
+        "androidx.core:core-ktx:1.19.1",
+        "androidx.core:core:1.19.1"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/core#1.19.1",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Core ViewTree",
+      "version": "1.0.0",
+      "artifacts": [
+        "androidx.core:core-viewtree:1.0.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/core#1.0.0",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX CustomView",
+      "version": "1.0.0",
+      "artifacts": [
+        "androidx.customview:customview-poolingcontainer:1.0.0",
+        "androidx.customview:customview:1.0.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/customview#1.0.0",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX DynamicAnimation",
+      "version": "1.1.0",
+      "artifacts": [
+        "androidx.dynamicanimation:dynamicanimation:1.1.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/dynamicanimation#1.1.0",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Emoji2",
+      "version": "1.7.0",
+      "artifacts": [
+        "androidx.emoji2:emoji2:1.7.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/emoji2#1.7.0",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Fragment",
+      "version": "1.5.7",
+      "artifacts": [
+        "androidx.fragment:fragment:1.5.7"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/fragment#1.5.7",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Graphics Path",
+      "version": "1.1.0",
+      "artifacts": [
+        "androidx.graphics:graphics-path:1.1.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/graphics#1.1.0",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Graphics Shapes",
+      "version": "1.0.1",
+      "artifacts": [
+        "androidx.graphics:graphics-shapes-android:1.0.1",
+        "androidx.graphics:graphics-shapes:1.0.1"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/graphics#1.0.1",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Interpolator",
+      "version": "1.0.0",
+      "artifacts": [
+        "androidx.interpolator:interpolator:1.0.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Lifecycle",
+      "version": "2.10.0",
+      "artifacts": [
+        "androidx.lifecycle:lifecycle-common-java8:2.10.0",
+        "androidx.lifecycle:lifecycle-common-jvm:2.10.0",
+        "androidx.lifecycle:lifecycle-common:2.10.0",
+        "androidx.lifecycle:lifecycle-livedata-core:2.10.0",
+        "androidx.lifecycle:lifecycle-process:2.10.0",
+        "androidx.lifecycle:lifecycle-runtime-android:2.10.0",
+        "androidx.lifecycle:lifecycle-runtime-compose-android:2.10.0",
+        "androidx.lifecycle:lifecycle-runtime-compose:2.10.0",
+        "androidx.lifecycle:lifecycle-runtime-ktx-android:2.10.0",
+        "androidx.lifecycle:lifecycle-runtime-ktx:2.10.0",
+        "androidx.lifecycle:lifecycle-runtime:2.10.0",
+        "androidx.lifecycle:lifecycle-viewmodel-android:2.10.0",
+        "androidx.lifecycle:lifecycle-viewmodel-ktx:2.10.0",
+        "androidx.lifecycle:lifecycle-viewmodel-savedstate-android:2.10.0",
+        "androidx.lifecycle:lifecycle-viewmodel-savedstate:2.10.0",
+        "androidx.lifecycle:lifecycle-viewmodel:2.10.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.10.0",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Loader",
+      "version": "1.1.0",
+      "artifacts": [
+        "androidx.loader:loader:1.1.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Navigation3",
+      "version": "1.2.1",
+      "artifacts": [
+        "androidx.navigation3:navigation3-runtime-android:1.2.1",
+        "androidx.navigation3:navigation3-runtime:1.2.1",
+        "androidx.navigation3:navigation3-ui-android:1.2.1",
+        "androidx.navigation3:navigation3-ui:1.2.1"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/navigation3#1.2.1",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX NavigationEvent",
+      "version": "1.1.1",
+      "artifacts": [
+        "androidx.navigationevent:navigationevent-android:1.1.1",
+        "androidx.navigationevent:navigationevent-compose-android:1.1.1",
+        "androidx.navigationevent:navigationevent-compose:1.1.1",
+        "androidx.navigationevent:navigationevent:1.1.1"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/navigationevent#1.1.1",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX ProfileInstaller",
+      "version": "1.4.0",
+      "artifacts": [
+        "androidx.profileinstaller:profileinstaller:1.4.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/profileinstaller#1.4.0",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX SavedState",
+      "version": "1.5.0",
+      "artifacts": [
+        "androidx.savedstate:savedstate-android:1.5.0",
+        "androidx.savedstate:savedstate-compose-android:1.5.0",
+        "androidx.savedstate:savedstate-compose:1.5.0",
+        "androidx.savedstate:savedstate-ktx:1.5.0",
+        "androidx.savedstate:savedstate:1.5.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/savedstate#1.5.0",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Startup Runtime",
+      "version": "1.1.1",
+      "artifacts": [
+        "androidx.startup:startup-runtime:1.1.1"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/startup#1.1.1",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Tracing",
+      "version": "1.2.0",
+      "artifacts": [
+        "androidx.tracing:tracing:1.2.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/tracing#1.2.0",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX VersionedParcelable",
+      "version": "1.1.1",
+      "artifacts": [
+        "androidx.versionedparcelable:versionedparcelable:1.1.1"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX ViewPager",
+      "version": "1.0.0",
+      "artifacts": [
+        "androidx.viewpager:viewpager:1.0.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "AndroidX Window",
+      "version": "1.5.0",
+      "artifacts": [
+        "androidx.window:window-core-android:1.5.0",
+        "androidx.window:window-core:1.5.0",
+        "androidx.window:window:1.5.0"
+      ],
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/window#1.5.0",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "AndroidX AAR 内嵌 AOSP Apache License 2.0 原文",
+          "assetPath": "third_party/licenses/androidx/LICENSE.txt"
+        },
+        {
+          "title": "AndroidX 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/androidx/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "Jackson Core",
+      "version": "2.20.1",
+      "artifacts": [
+        "com.fasterxml.jackson.core:jackson-core:2.20.1"
+      ],
+      "projectUrl": "https://github.com/FasterXML/jackson-core",
+      "license": "Apache License 2.0（内含 FastDoubleParser MIT、fast_double_parser Boost Software License 1.0 及第三方声明）",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "Apache License 2.0",
+          "assetPath": "third_party/licenses/Apache-2.0.txt"
+        },
+        {
+          "title": "Jackson Core NOTICE",
+          "assetPath": "third_party/licenses/jackson-core/NOTICE.txt"
+        },
+        {
+          "title": "Jackson Core 第三方许可（fast_float MIT / bigint BSD）",
+          "assetPath": "third_party/licenses/jackson-core/thirdparty-LICENSE.txt"
+        },
+        {
+          "title": "FastDoubleParser NOTICE",
+          "assetPath": "third_party/licenses/jackson-core/FastDoubleParser-NOTICE.txt"
+        },
+        {
+          "title": "FastDoubleParser MIT License",
+          "assetPath": "third_party/licenses/jackson-core/FastDoubleParser-LICENSE.txt"
+        },
+        {
+          "title": "FastDoubleParser fast_double_parser Boost Software License 1.0",
+          "assetPath": "third_party/licenses/jackson-core/FastDoubleParser-BSL-1.0.txt"
+        },
+        {
+          "title": "FastDoubleParser fast_double_parser 版权归属与来源说明",
+          "assetPath": "third_party/licenses/jackson-core/FastDoubleParser-BSL-ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "Google Play services",
+      "version": "多版本（见 artifacts）",
+      "artifacts": [
+        "com.google.android.gms:play-services-auth-api-phone:18.0.2",
+        "com.google.android.gms:play-services-auth-base:18.0.10",
+        "com.google.android.gms:play-services-auth:22.0.0",
+        "com.google.android.gms:play-services-base:18.5.0",
+        "com.google.android.gms:play-services-basement:18.9.0",
+        "com.google.android.gms:play-services-fido:20.0.1",
+        "com.google.android.gms:play-services-tasks:18.2.0"
+      ],
+      "projectUrl": "https://developers.google.com/android/guides/overview",
+      "license": "Android Software Development Kit License（专有，非开源；内含第三方开源声明）",
+      "status": "已核实（非开源）",
+      "documents": [
+        {
+          "title": "Android Software Development Kit License（专有条款）",
+          "assetPath": "third_party/licenses/google-play-services/Android-SDK-License.txt"
+        },
+        {
+          "title": "Google Play services Auth 22.0.0 第三方声明",
+          "assetPath": "third_party/licenses/google-play-services/third-party-notices-auth-22.0.0.txt"
+        },
+        {
+          "title": "Google Play services Auth API Phone 18.0.2 / Base 18.5.0 / Tasks 18.2.0 第三方声明（内容相同）",
+          "assetPath": "third_party/licenses/google-play-services/third-party-notices-auth-api-phone-18.0.2.txt"
+        },
+        {
+          "title": "Google Play services Auth Base 18.0.10 第三方声明",
+          "assetPath": "third_party/licenses/google-play-services/third-party-notices-auth-base-18.0.10.txt"
+        },
+        {
+          "title": "Google Play services Basement 18.9.0 第三方声明",
+          "assetPath": "third_party/licenses/google-play-services/third-party-notices-basement-18.9.0.txt"
+        },
+        {
+          "title": "Google Play services FIDO 20.0.1 第三方声明",
+          "assetPath": "third_party/licenses/google-play-services/third-party-notices-fido-20.0.1.txt"
+        }
+      ]
+    },
+    {
+      "name": "Guava ListenableFuture",
+      "version": "1.0",
+      "artifacts": [
+        "com.google.guava:listenablefuture:1.0"
+      ],
+      "projectUrl": "https://github.com/google/guava",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "Apache License 2.0",
+          "assetPath": "third_party/licenses/Apache-2.0.txt"
+        }
+      ]
+    },
+    {
+      "name": "Jakarta Mail for Android",
+      "version": "1.6.7",
+      "artifacts": [
+        "com.sun.mail:android-mail:1.6.7"
+      ],
+      "projectUrl": "https://projects.eclipse.org/projects/ee4j.mail",
+      "license": "Eclipse Public License 2.0 OR GNU GPL 2.0 with Classpath Exception",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "EPL-2.0 与 GPL-2.0 with Classpath Exception 双许可全文",
+          "assetPath": "third_party/licenses/javamail/LICENSE.md"
+        },
+        {
+          "title": "Jakarta Mail NOTICE",
+          "assetPath": "third_party/licenses/javamail/NOTICE.md"
+        },
+        {
+          "title": "Eclipse Foundation Specification License 1.0（speclicense）",
+          "assetPath": "third_party/licenses/javamail/speclicense.html"
+        }
+      ]
+    },
+    {
+      "name": "Jakarta Activation for Android",
+      "version": "1.6.7",
+      "artifacts": [
+        "com.sun.mail:android-activation:1.6.7"
+      ],
+      "projectUrl": "https://github.com/jakartaee/mail-api/tree/1.6.7/android/activation",
+      "license": "Eclipse Distribution License v1.0 (BSD-3-Clause)",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "Eclipse Distribution License v1.0（BSD-3-Clause）全文",
+          "assetPath": "third_party/licenses/javamail/EDL-1.0.txt"
+        },
+        {
+          "title": "Jakarta Activation 版权归属与精确来源说明",
+          "assetPath": "third_party/licenses/javamail/activation-ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "COUI-Kit",
+      "version": "17.0.2",
+      "artifacts": [
+        "io.github.itoseo:coui:17.0.2"
+      ],
+      "projectUrl": "https://github.com/ItosEO/COUI-Kit/tree/v17.0.2",
+      "license": "Mozilla Public License 2.0（仅 COUI 自有源码）；内置 ColorOS 系统图像/矢量授权未明，不适用 MPL-2.0",
+      "status": "待核实",
+      "documents": [
+        {
+          "title": "COUI-Kit NOTICE（含 ColorOS 资源权利说明）",
+          "assetPath": "licenses/coui-load-older/NOTICE.txt"
+        },
+        {
+          "title": "Mozilla Public License 2.0",
+          "assetPath": "licenses/coui-load-older/MPL-2.0.txt"
+        },
+        {
+          "title": "Shixin 修改的 COUI 衍生源码副本（CouiLoadOlderIndicator.kt）",
+          "assetPath": "licenses/coui-load-older/CouiLoadOlderIndicator.kt.txt"
+        },
+        {
+          "title": "COUI 库内第三方图像来源（RESOURCE_SOURCES）",
+          "assetPath": "third_party/licenses/coui/RESOURCE_SOURCES.md"
+        },
+        {
+          "title": "COUI 图标来源（ICON_SOURCES）",
+          "assetPath": "third_party/licenses/coui/ICON_SOURCES.md"
+        },
+        {
+          "title": "COUI TRADEMARKS",
+          "assetPath": "third_party/licenses/coui/TRADEMARKS.md"
+        },
+        {
+          "title": "Skia BSD 许可（CouiShadow 源文件）",
+          "assetPath": "third_party/licenses/coui/coui-skia-LICENSE.txt"
+        },
+        {
+          "title": "AndroidX Material Icons Apache License 2.0（coui_search）",
+          "assetPath": "third_party/licenses/coui/coui-androidx-LICENSE.txt"
+        },
+        {
+          "title": "COUI-Kit 17.0.2 源码获取与离线查看说明（SOURCE-OFFER）",
+          "assetPath": "third_party/licenses/coui/SOURCE-OFFER.txt"
+        }
+      ]
+    },
+    {
+      "name": "JetBrains Java Annotations",
+      "version": "23.0.0",
+      "artifacts": [
+        "org.jetbrains:annotations:23.0.0"
+      ],
+      "projectUrl": "https://github.com/JetBrains/java-annotations",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "Apache License 2.0",
+          "assetPath": "third_party/licenses/Apache-2.0.txt"
+        }
+      ]
+    },
+    {
+      "name": "Kotlin Stdlib",
+      "version": "2.4.20",
+      "artifacts": [
+        "org.jetbrains.kotlin:kotlin-stdlib:2.4.20"
+      ],
+      "projectUrl": "https://github.com/JetBrains/kotlin/tree/v2.4.20",
+      "license": "Apache License 2.0（含 GWT/Guava Apache 2.0、ThreeTenBP BSD-3-Clause、Boost Software License 1.0 第三方部分）",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "Apache License 2.0",
+          "assetPath": "third_party/licenses/Apache-2.0.txt"
+        },
+        {
+          "title": "Kotlin v2.4.20 COPYRIGHT.txt",
+          "assetPath": "third_party/licenses/kotlin/COPYRIGHT.txt"
+        },
+        {
+          "title": "Kotlin v2.4.20 license/README.md",
+          "assetPath": "third_party/licenses/kotlin/README.md"
+        },
+        {
+          "title": "Kotlin 第三方许可：GWT（Apache 2.0）",
+          "assetPath": "third_party/licenses/kotlin/gwt_license.txt"
+        },
+        {
+          "title": "Kotlin 第三方许可：Guava（Apache 2.0）",
+          "assetPath": "third_party/licenses/kotlin/guava_license.txt"
+        },
+        {
+          "title": "Kotlin 第三方许可：ThreeTenBP（BSD-3-Clause）",
+          "assetPath": "third_party/licenses/kotlin/threetenbp_license.txt"
+        },
+        {
+          "title": "Kotlin 第三方许可：Boost Software License 1.0",
+          "assetPath": "third_party/licenses/kotlin/boost_LICENSE.txt"
+        },
+        {
+          "title": "Kotlin Stdlib 许可与第三方归属说明",
+          "assetPath": "third_party/licenses/kotlin/ATTRIBUTION.md"
+        }
+      ]
+    },
+    {
+      "name": "kotlinx.coroutines",
+      "version": "1.9.0",
+      "artifacts": [
+        "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.9.0",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0"
+      ],
+      "projectUrl": "https://github.com/Kotlin/kotlinx.coroutines",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "Apache License 2.0",
+          "assetPath": "third_party/licenses/Apache-2.0.txt"
+        }
+      ]
+    },
+    {
+      "name": "kotlinx.serialization",
+      "version": "1.7.3",
+      "artifacts": [
+        "org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.7.3",
+        "org.jetbrains.kotlinx:kotlinx-serialization-core:1.7.3"
+      ],
+      "projectUrl": "https://github.com/Kotlin/kotlinx.serialization",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "Apache License 2.0",
+          "assetPath": "third_party/licenses/Apache-2.0.txt"
+        }
+      ]
+    },
+    {
+      "name": "jsoup",
+      "version": "1.18.3",
+      "artifacts": [
+        "org.jsoup:jsoup:1.18.3"
+      ],
+      "projectUrl": "https://jsoup.org/",
+      "license": "MIT License",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "jsoup MIT License",
+          "assetPath": "third_party/licenses/jsoup-MIT.txt"
+        }
+      ]
+    },
+    {
+      "name": "JSpecify",
+      "version": "1.0.0",
+      "artifacts": [
+        "org.jspecify:jspecify:1.0.0"
+      ],
+      "projectUrl": "https://jspecify.org/",
+      "license": "Apache License 2.0",
+      "status": "已核实",
+      "documents": [
+        {
+          "title": "Apache License 2.0",
+          "assetPath": "third_party/licenses/Apache-2.0.txt"
+        }
+      ]
+    }
+  ]
+}

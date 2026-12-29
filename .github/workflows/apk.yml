@@ -17,6 +17,8 @@ jobs:
   apk:
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
     outputs:
       transfer_id: ${{ steps.transfer.outputs.artifact-id }}
       apk_sha256: ${{ steps.build.outputs.apk_sha256 }}
@@ -41,6 +43,19 @@ jobs:
           fi
           test -f "$ANDROID_HOME/platforms/android-37.1/android.jar"
           test -x "$ANDROID_HOME/build-tools/37.0.0/zipalign"
+      - name: Run lightweight Python tool regressions
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p evaluation
+          {
+            echo '== tools/test_update_manifest.py (17 tests) =='
+            python3 tools/test_update_manifest.py -v
+            echo '== tools/test_verify_third_party.py (15 tests) =='
+            python3 tools/test_verify_third_party.py -v
+            echo '== real assets static check =='
+            python3 tools/verify-third-party.py --assets-root app/src/main/assets
+          } 2>&1 | tee evaluation/tool-tests.log
       - name: Build and check APK
         id: build
         shell: bash
@@ -149,6 +164,83 @@ jobs:
           print(f"Wrote {out}")
           PY
           fi
+      - name: Verify third-party license index and packaged assets
+        shell: bash
+        env:
+          VARIANT: ${{ inputs.variant }}
+        run: |
+          set -euo pipefail
+          mkdir -p evaluation
+          {
+            echo '== real assets static check =='
+            python3 tools/verify-third-party.py --assets-root app/src/main/assets
+            if [[ "$VARIANT" == release ]]; then
+              test -s evaluation/release-dependencies.txt
+              grep -q '^releaseRuntimeClasspath' evaluation/release-dependencies.txt
+              if grep -q 'FAILED' evaluation/release-dependencies.txt; then
+                echo 'Dependency resolution failure in evaluation/release-dependencies.txt' >&2
+                exit 1
+              fi
+              echo '== exact coverage against current evaluation/release-dependencies.txt =='
+              python3 tools/verify-third-party.py --assets-root app/src/main/assets --dependencies evaluation/release-dependencies.txt
+            else
+              echo 'Debug build: release-dependencies.txt is not generated; skipping exact dependency coverage.'
+            fi
+          } 2>&1 | tee evaluation/third-party-check.log
+          if [[ "$VARIANT" == release ]]; then
+            apk=evaluation/shrunk-unsigned.apk
+          else
+            apk=dist/app-debug.apk
+          fi
+          test -f "$apk"
+          python3 - "$apk" <<'PY'
+          import hashlib, json, sys, zipfile
+          from pathlib import Path
+
+          apk = Path(sys.argv[1])
+          assets_root = Path("app/src/main/assets")
+          index_rel = "third_party/index.json"
+          index_path = assets_root / index_rel
+          if not index_path.is_file():
+              sys.exit(f"::error::missing repository index: {index_path}")
+          index_bytes = index_path.read_bytes()
+          try:
+              data = json.loads(index_bytes.decode("utf-8"))
+          except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+              sys.exit(f"::error::invalid third_party/index.json: {exc}")
+          required = {f"assets/{index_rel}": index_bytes}
+          for component in data.get("components", []):
+              for document in component.get("documents", []):
+                  rel = document.get("assetPath")
+                  if not isinstance(rel, str) or not rel or rel.startswith("/") or "\\" in rel or ".." in rel.split("/"):
+                      sys.exit(f"::error::unsafe document assetPath: {rel!r}")
+                  source = assets_root / rel
+                  if not source.is_file():
+                      sys.exit(f"::error::missing repository document: {rel}")
+                  required[f"assets/{rel}"] = source.read_bytes()
+          for source in sorted((assets_root / "third_party").rglob("*")):
+              if source.is_file():
+                  rel = source.relative_to(assets_root).as_posix()
+                  required[f"assets/{rel}"] = source.read_bytes()
+          if not apk.is_file():
+              sys.exit(f"::error::missing built APK: {apk}")
+          with zipfile.ZipFile(apk) as archive:
+              names = set(archive.namelist())
+              missing = sorted(set(required) - names)
+              if missing:
+                  sys.exit(f"::error::{apk}: missing packaged third-party assets: {missing}")
+              unexpected = sorted(
+                  name for name in names
+                  if name.startswith("assets/third_party/") and not name.endswith("/") and name not in required
+              )
+              if unexpected:
+                  sys.exit(f"::error::{apk}: unexpected packaged third_party assets: {unexpected}")
+              for entry, expected in sorted(required.items()):
+                  actual = archive.read(entry)
+                  if hashlib.sha256(actual).hexdigest() != hashlib.sha256(expected).hexdigest():
+                      sys.exit(f"::error::{apk}: packaged asset hash mismatch: {entry}")
+          print(f"Packaged third-party assets verified: apk={apk} entries={len(required)}")
+          PY
       - name: Upload unit test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -167,6 +259,8 @@ jobs:
             evaluation/release-checks.json
             evaluation/checker-tests.log
             evaluation/release-dependencies.txt
+            evaluation/tool-tests.log
+            evaluation/third-party-check.log
           if-no-files-found: error
           retention-days: 30
       - name: Upload verified debug APK
