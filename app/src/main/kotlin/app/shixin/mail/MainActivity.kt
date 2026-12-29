@@ -191,8 +191,10 @@ class MainActivity: ComponentActivity(){
        syncStatusStore.states.collectLatest { syncStatuses = it }
    }
    var selected by remember{mutableIntStateOf(-1)}
+   var pendingRefresh by remember{mutableIntStateOf(0)}
    val scopeSlot=remember(snapshot, selected) { validMailboxScope(accounts, selected) }
    var accountForm by remember { mutableStateOf<AccountFormTarget?>(null) }
+   val onboardingForm = remember { AccountFormTarget() }
    var accountSlot by remember { mutableStateOf<Int?>(null) }
    var providerEdit by remember { mutableStateOf<Engine?>(null) }
    val visible = remember(snapshot, scopeSlot) { accounts.filter { scopeSlot < 0 || it.slot == scopeSlot } }
@@ -243,6 +245,8 @@ class MainActivity: ComponentActivity(){
        while(stack.size>1)stack.removeAt(stack.lastIndex)
    }
    var busy by remember{mutableStateOf(true)};var note by remember{mutableStateOf("")}
+   var accountSetupInFlight by remember{mutableStateOf(false)}
+   val entryState = appEntryState(ready, busy, accounts.size)
    val notifyPermission = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()){ granted ->
        if(!granted) note="未授予通知权限，无法显示新邮件通知"
        runCatching { MailAlertController.apply(applicationContext) }
@@ -470,7 +474,7 @@ class MainActivity: ComponentActivity(){
     MailDataBus.version.collectLatest{v->
      gate.observe(v)
      while(gate.pendingVersion!=null){
-      val blocked=syncMutex.isLocked || activeKind==1 || optimisticOps>0
+      val blocked=syncMutex.isLocked || activeKind==1 || optimisticOps>0 || accountSetupInFlight
       val request=gate.begin(optimisticEpoch,blocked)
       if(request==null){
        if(blocked){delay(50);continue}
@@ -485,7 +489,7 @@ class MainActivity: ComponentActivity(){
       }catch(e:Exception){
        null
       }
-      when(gate.finish(request,loaded!=null,optimisticEpoch,MailDataBus.version.value)){
+      when(gate.finish(request,loaded!=null,optimisticEpoch,MailDataBus.version.value,blocked=accountSetupInFlight)){
        ReloadOutcome.APPLIED->if(loaded!=null){
         applyLoadedSnapshot(loaded,request.version)
         if(!ready && activeKind==0) busy=false
@@ -502,12 +506,13 @@ class MainActivity: ComponentActivity(){
     }
    }
    val pages=listOf("收件箱","联系人","设置")
-   fun job(message:String,kind:Int=3,done:(String)->Unit={},failed:(()->Unit)?=null,action:suspend ()->String){
+   fun job(message:String,kind:Int=3,done:(String)->Unit={},failed:(()->Unit)?=null,accountSetup:Boolean=false,firstSetup:Boolean=false,action:suspend ()->String){
     if(busy)return
     val seq=++activeSeq[0]
     val jobEpoch=optimisticEpoch
     val base=baseline
     busy=true;note=message;activeKind=kind
+    if(accountSetup)accountSetupInFlight=true
     activeJob=scope.launch{try{
      val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
          val msg=action()
@@ -527,17 +532,22 @@ class MainActivity: ComponentActivity(){
      done(result.first)
     }catch(e:kotlinx.coroutines.CancellationException){throw e}
     catch(e:MoveProblem){if(seq==activeSeq[0]){note=e.hint;failed?.invoke()}}
-    catch(e:NeedsConsent){if(seq==activeSeq[0]){note="Gmail 写入权限不足，请在「设置 → 我的邮箱」中重新授权";failed?.invoke()}}
-    catch(e:javax.mail.AuthenticationFailedException){if(seq==activeSeq[0]){note="登录失败，请在「设置 → 我的邮箱」中更新授权码";failed?.invoke()}}
-    catch(e:Exception){if(seq==activeSeq[0]){note="操作失败，请检查网络、授权码或缓存后重试";failed?.invoke()}}
-    finally{if(seq==activeSeq[0]){busy=false;activeKind=0;activeJob=null;loadingOlder=false;olderScope=null}}}
+    catch(e:NeedsConsent){if(seq==activeSeq[0]){note=if(firstSetup)"Gmail 授权不足，请在本页重新授权后重试" else "Gmail 写入权限不足，请在「设置 → 我的邮箱」中重新授权";failed?.invoke()}}
+    catch(e:javax.mail.AuthenticationFailedException){if(seq==activeSeq[0]){note=if(firstSetup)"登录失败，请检查邮箱地址和授权码后重试" else "登录失败，请在「设置 → 我的邮箱」中更新授权码";failed?.invoke()}}
+    catch(e:Exception){if(seq==activeSeq[0]){note=if(firstSetup)"操作失败，请检查网络、邮箱地址和授权码后重试" else "操作失败，请检查网络、授权码或缓存后重试";failed?.invoke()}}
+    finally{if(seq==activeSeq[0]){busy=false;activeKind=0;activeJob=null;loadingOlder=false;olderScope=null;if(accountSetup)accountSetupInFlight=false}}}
    }
    fun finishGoogle(token:String?){
     busy=false
-    if(token.isNullOrEmpty()){note="未取得 Gmail 授权";return}
+    if(token.isNullOrEmpty()){note="未取得 Gmail 授权，请重试";return}
     val limit=pageSize(count);val full=eager
-    val visit = accountForm
-    job("正在读取 Gmail…", done = { if (it.isEmpty() && accountForm === visit && stack.lastOrNull()=="account-form") { pop(); accountForm = null } }){
+    val visit = if(entryState==AppEntryState.ADD_ACCOUNT) onboardingForm else accountForm
+    job("正在读取 Gmail…", done = { result ->
+        if(result.isEmpty() && visit!=null && (accountForm===visit || visit===onboardingForm)){
+            if(stack.lastOrNull()=="account-form")pop()
+            if(accountForm===visit)accountForm=null
+        }
+    }, accountSetup = true, firstSetup = entryState==AppEntryState.ADD_ACCOUNT){
      try{
       val api=GoogleMail(token);val addr=api.address();val all=stores.headers()
       val existing=all.find{it.address.equals(addr,true)}
@@ -547,31 +557,45 @@ class MainActivity: ComponentActivity(){
        val owner=fingerprint(slot.toString(),addr.lowercase())
        val run=MailSyncCoordinator.run(owner,SyncPolicy.WAIT){
         val db=stores.db(slot)
-        var created=false
-        val current=db.identity()
-        if(current==null){
-         db.updateMeta{ meta -> meta.put("user",addr).put("oauth",true).put("gen",newAccountGeneration()) }
-         created=true
-        }
-        if(current!=null && !(current.user.equals(addr,true) && current.oauth)) "账户已变化"
-        else try{
-         api.sync(db,addr,limit,false,full,0,false,expected=db.identity())
+        val meta=db.info()
+        val current=accountIdentity(meta)
+        val pending=isSetupPending(meta)
+        if(current!=null && !pending && !(current.user.equals(addr,true) && current.oauth)) "账户已变化"
+        else if(current!=null && !pending){
+         // Re-authorizing an existing account never adds the first-setup marker.
+         api.sync(db,addr,limit,false,full,0,false,expected=current)
          ""
-        }catch(e:CancellationException){throw e}
-        catch(e:Exception){if(created)runCatching{db.wipe()};throw e}
+        }else{
+         val identity=AccountIdentity(addr,true,newAccountGeneration())
+         if(!AccountSetupClaims.claim(slot,identity.gen)) "账户正在添加，请稍后重试"
+         else try{
+          if(!db.beginPendingSetup(identity)) "账户已变化"
+          else try{
+           api.sync(db,addr,limit,false,full,0,false,expected=identity)
+           if(!db.completeSetupPending(identity)) "账户已变化，请刷新" else ""
+          }catch(e:kotlinx.coroutines.CancellationException){
+           if(db.rollbackPendingSetup(identity))MailRouting.remove(addr)
+           throw e
+          }catch(e:Exception){
+           if(db.rollbackPendingSetup(identity))MailRouting.remove(addr)
+           throw e
+          }
+         }finally{AccountSetupClaims.release(slot,identity.gen)}
+        }
        }
        when(run){
         is SyncRun.Completed->run.value
         SyncRun.Skipped->"Gmail 正在同步，请稍后重试"
        }
       }
-     }catch(e:NeedsConsent){"请确认 Gmail 读写授权及测试用户"}catch(e:Exception){"Gmail 读取失败，请检查网络和授权"}
+     }catch(e:kotlinx.coroutines.CancellationException){throw e}
+     catch(e:NeedsConsent){"请确认 Gmail 读写授权及测试用户后重试"}catch(e:Exception){"Gmail 读取失败，请检查网络和授权后重试"}
     }
    }
    val google=remember{com.google.android.gms.auth.api.identity.Identity.getAuthorizationClient(this@MainActivity)}
    val consent=rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.StartIntentSenderForResult()){r->
-    if(r.resultCode!=android.app.Activity.RESULT_OK){busy=false;note="授权已取消"}
-    else try{finishGoogle(google.getAuthorizationResultFromIntent(requireNotNull(r.data)).accessToken)}catch(e:Exception){busy=false;note="Google 授权失败"}
+    if(r.resultCode!=android.app.Activity.RESULT_OK){busy=false;note="授权已取消，请重试"}
+    else try{finishGoogle(google.getAuthorizationResultFromIntent(requireNotNull(r.data)).accessToken)}catch(e:Exception){busy=false;note="Google 授权失败，请重试"}
    }
    fun authorize(addr:String?=null){
     if(busy)return
@@ -593,13 +617,14 @@ class MainActivity: ComponentActivity(){
       val status=(e.cause as? com.google.android.gms.common.api.ApiException)?.statusCode
       note=when(status){
        com.google.android.gms.common.api.CommonStatusCodes.DEVELOPER_ERROR->"Google 授权配置无效，请检查 OAuth 客户端与签名"
-       else->"Google 授权失败，请检查 Play 服务、网络和测试账号"
+       else->"Google 授权失败，请检查 Play 服务、网络和测试账号后重试"
       }
-     }catch(e:Exception){busy=false;note="授权失败，请检查 Play 服务及测试账号"}
+     }catch(e:Exception){busy=false;note="授权失败，请检查 Play 服务及测试账号后重试"}
     }
    }
    fun submitAccount(visit:AccountFormTarget, entered:String, password:String, cfg:AccountSettings?=null) {
-    if (busy || accountForm !== visit) return
+    val activeForm = if(entryState==AppEntryState.ADD_ACCOUNT) onboardingForm else accountForm
+    if (busy || activeForm !== visit) return
     val address = visit.fixedAddress ?: entered.trim()
     val gmail = address.endsWith("@gmail.com",true)
     val secret = if (gmail) password.filterNot { it.isWhitespace() } else password.trim()
@@ -614,14 +639,12 @@ class MainActivity: ComponentActivity(){
     if (gmail && secret.length != 16) { note="请使用 Google 的 16 位应用专用密码";return }
     val limit=pageSize(count); val full=eager
     job("正在验证邮箱…", done = { result ->
-        if(accountForm === visit && (result.isEmpty() || result.startsWith("已保存邮箱，"))) {
-            if(stack.lastOrNull()=="account-form"){
-                pop()
-                accountForm=null
-                if(visit.isNew){selected=-1;search=""}
-            }
+        if((accountForm === visit || visit === onboardingForm) && (result.isEmpty() || result.startsWith("已保存邮箱，"))) {
+            if(stack.lastOrNull()=="account-form")pop()
+            if(accountForm===visit)accountForm=null
+            if(visit.isNew){selected=-1;search=""}
         }
-    }) {
+    }, accountSetup = true, firstSetup = entryState==AppEntryState.ADD_ACCOUNT) {
         val current=stores.headers()
         val checked=visit.resolve(current,address)
         if(checked==null || checked.slot!=target.slot || checked.generation!=target.generation) "账户已变化，请返回重新选择"
@@ -630,49 +653,47 @@ class MainActivity: ComponentActivity(){
             val resolved=cfg ?: AccountSettings.defaults(checked.address)
             val owner=fingerprint(checked.slot.toString(),checked.address.lowercase())
             val run=MailSyncCoordinator.run(owner,SyncPolicy.WAIT){
-                if(!visit.isNew && db.identity()!=AccountIdentity(checked.address,checked.oauth,checked.generation))
-                    return@run "账户已变化，请返回重新选择"
-                val wasEmpty=accountIdentity(db.info())==null
-                fun rollbackNew() {
-                    if(visit.isNew && wasEmpty){
-                        // A failed first validation must not leave a broken half-created
-                        // account that blocks retrying the still-open setup form.
-                        runCatching{db.wipe()}
-                        MailRouting.remove(checked.address)
-                    }
-                }
-                try{
+                if(!visit.isNew){
+                    val expected=AccountIdentity(checked.address,checked.oauth,checked.generation)
+                    if(db.identity()!=expected)
+                        return@run "账户已变化，请返回重新选择"
                     db.updateMeta{ meta ->
                         val ident=accountIdentity(meta)
-                        if(ident==null || ident.user!=checked.address) meta.put("user",checked.address).put("oauth",false).put("gen",newAccountGeneration()).put("key",secret)
-                        else meta.put("key",secret)
+                        if(ident!=expected || isSetupPending(meta)) throw AccountChanged()
+                        meta.put("key",secret)
                     }
                     val form=cfg
-                    val effective=if(visit.isNew){
-                        db.saveAccountSettings(checked.address,resolved,false)
-                        resolved
-                    }else{
-                        val saved=AccountSettings.from(db.info(),checked.address,false)
-                        val merged=if(form==null) saved else saved.copy(
-                            imapHost=form.imapHost,
-                            imapPort=form.imapPort,
-                            imapSecurity=form.imapSecurity,
-                            smtpHost=form.smtpHost,
-                            smtpPort=form.smtpPort,
-                            smtpSecurity=form.smtpSecurity
-                        )
-                        db.saveAccountSettings(checked.address,merged,false)
-                        merged
-                    }
-                    val auto=effective.autoCache
-                    val skipped=receive(db,checked.address,secret,limit,false,auto,expected=db.identity())
+                    val saved=AccountSettings.from(db.info(),checked.address,false)
+                    val merged=if(form==null) saved else saved.copy(
+                        imapHost=form.imapHost,
+                        imapPort=form.imapPort,
+                        imapSecurity=form.imapSecurity,
+                        smtpHost=form.smtpHost,
+                        smtpPort=form.smtpPort,
+                        smtpSecurity=form.smtpSecurity
+                    )
+                    db.saveAccountSettings(checked.address,merged,false,checked.generation)
+                    val skipped=receive(db,checked.address,secret,limit,false,merged.autoCache,
+                        expected=expected)
                     if(skipped>0) "已保存邮箱，${skipped} 封正文暂不支持" else ""
-                }catch(e:kotlinx.coroutines.CancellationException){
-                    rollbackNew()
-                    throw e
-                }catch(e:Exception){
-                    rollbackNew()
-                    throw e
+                }else{
+                    val identity=AccountIdentity(checked.address,false,newAccountGeneration())
+                    if(!AccountSetupClaims.claim(checked.slot,identity.gen)) "账户正在添加，请稍后重试"
+                    else try{
+                        if(!db.beginPendingSetup(identity,secret)) "账户已变化，请返回重新选择"
+                        else try{
+                            db.saveAccountSettings(checked.address,resolved,false,identity.gen)
+                            val skipped=receive(db,checked.address,secret,limit,false,resolved.autoCache,expected=identity)
+                            if(!db.completeSetupPending(identity)) "账户已变化，请刷新"
+                            else if(skipped>0) "已保存邮箱，${skipped} 封正文暂不支持" else ""
+                        }catch(e:kotlinx.coroutines.CancellationException){
+                            if(db.rollbackPendingSetup(identity))MailRouting.remove(checked.address)
+                            throw e
+                        }catch(e:Exception){
+                            if(db.rollbackPendingSetup(identity))MailRouting.remove(checked.address)
+                            throw e
+                        }
+                    }finally{AccountSetupClaims.release(checked.slot,identity.gen)}
                 }
             }
             when(run){
@@ -712,7 +733,6 @@ class MainActivity: ComponentActivity(){
     ){stores.fetch(targets,"",limit,older,full,id,mark,onFailure)}
     return true
    }
-   var pendingRefresh by remember{mutableIntStateOf(0)}
    var readerReplySession by remember { mutableStateOf<ReaderReplyRequest?>(null) }
    var readerReplyMenuOpen by remember { mutableStateOf(false) }
    var readerReplySeq by remember { mutableLongStateOf(0L) }
@@ -723,9 +743,10 @@ class MainActivity: ComponentActivity(){
        readerCloseRequester=null
    }
    val pendingOpenSlot = pendingOpen.value
-   LaunchedEffect(pendingOpenSlot, ready, busy, stack.lastOrNull(), readerReplySession, readerReplyMenuOpen){
+   LaunchedEffect(pendingOpenSlot, ready, busy, stack.lastOrNull(), readerReplySession, readerReplyMenuOpen, entryState){
        val slot=pendingOpenSlot?:return@LaunchedEffect
-       if(!ready || busy)return@LaunchedEffect
+       if(entryState==AppEntryState.ADD_ACCOUNT){pendingOpen.value=null;return@LaunchedEffect}
+       if(entryState!=AppEntryState.MAIN || !ready || busy)return@LaunchedEffect
        // Never tear down an open compose page from a notification tap; wait until the
        // editor exits through its own save/discard flow (or until the user leaves it).
        if(stack.lastOrNull()=="editor")return@LaunchedEffect
@@ -741,8 +762,8 @@ class MainActivity: ComponentActivity(){
            pendingRefresh++
        }
    }
-   LaunchedEffect(pendingRefresh){
-       if(pendingRefresh>0 && ready && !busy) sync()
+   LaunchedEffect(pendingRefresh, entryState){
+       if(pendingRefresh>0 && ready && !busy && entryState==AppEntryState.MAIN) sync()
    }
    var editor by remember { mutableStateOf<EditDraft?>(null) }
    var folderConfirm by remember { mutableStateOf<Pair<FolderAction,List<FolderMessage>>?>(null) }
@@ -755,7 +776,7 @@ class MainActivity: ComponentActivity(){
            localDrafts=withContext(Dispatchers.IO){runCatching{accounts.flatMap{vault.drafts(it)}}.getOrDefault(emptyList())}
        }else if(filter!=MailTab.DRAFTS) localDrafts=emptyList()
    }
-   val feed=rememberFolderFeed(stores,vault,visible,filter,count,page==0 && !busy)
+   val feed=rememberFolderFeed(stores,vault,visible,filter,count,page==0 && !busy && entryState==AppEntryState.MAIN)
    val folderItem=feed.current
    val query=search.trim()
    val mailResults = rememberMailResults(scopeLetters, feed.pages, filter, query, groupBySubject, contactBook, stores)
@@ -784,7 +805,7 @@ class MainActivity: ComponentActivity(){
         "provider"->providerEdit=null
        }
    }
-   BackHandler(page!=0 && stack.size==1){page=0}
+   BackHandler(enabled = entryState==AppEntryState.MAIN && page!=0 && stack.size==1){page=0}
    LaunchedEffect(filter,search,scopeSlot){if(page==0 && open==0L) list.scrollToItem(0)}
    val inbox=page==0 && open==0L
    val header=com.itos.coui.topappbar.rememberCouiCollapsingAppBarState(list)
@@ -792,8 +813,8 @@ class MainActivity: ComponentActivity(){
    val density=androidx.compose.ui.platform.LocalDensity.current
    var searching by remember{mutableStateOf(false)}
    val state=com.itos.coui.search.rememberCouiSearchBarState(searching)
-   BackHandler(inbox && (searching||search.isNotEmpty())){searching=false;search=""}
-   BackHandler(page==1 && (contactSearching||contactQuery.isNotEmpty())){contactSearching=false;contactQuery=""}
+   BackHandler(enabled = entryState==AppEntryState.MAIN && inbox && (searching||search.isNotEmpty())){searching=false;search=""}
+   BackHandler(enabled = entryState==AppEntryState.MAIN && page==1 && (contactSearching||contactQuery.isNotEmpty())){contactSearching=false;contactQuery=""}
    var selection by remember(inbox,scopeSlot,filter,search,if(filter==MailTab.VIP) contactBook else null){mutableStateOf<Set<Long>?>(null)}
    val selecting=selection!=null
    val localAllLetters=remember(pager,localPageData){pager?.filteredLetters().orEmpty()}
@@ -827,11 +848,55 @@ class MainActivity: ComponentActivity(){
    var folderTray by remember(inbox,scopeSlot,filter,search,busy,remoteSelecting){mutableStateOf<RevealedMail?>(null)}
    var processed by remember{mutableIntStateOf(0)}
    LaunchedEffect(list){snapshotFlow{list.isScrollInProgress}.collect{if(it)tray=null}}
-   BackHandler(inbox && (selecting || tray!=null)){
+   BackHandler(enabled = entryState==AppEntryState.MAIN && inbox && (selecting || tray!=null)){
     if(mailReady){tray=null;selection=null;note=""}
    }
-   BackHandler(inbox && (remoteSelecting || folderTray!=null)){
+   BackHandler(enabled = entryState==AppEntryState.MAIN && inbox && (remoteSelecting || folderTray!=null)){
     if(!folderBusy){folderTray=null;remoteSelection=null;note=""}
+   }
+   var previousEntryState by remember { mutableStateOf<AppEntryState?>(null) }
+   LaunchedEffect(entryState) {
+       val previous = previousEntryState
+       previousEntryState = entryState
+       if (entryState == AppEntryState.ADD_ACCOUNT) {
+           // Only converge routing/overlays when the gate actually takes over,
+           // never on ordinary account updates in MAIN. Keep any add-account
+           // job and its error/status note intact while already gated.
+           if (previous == AppEntryState.MAIN) note = ""
+           accountForm = onboardingForm
+           while (stack.size > 1) stack.removeAt(stack.lastIndex)
+           if (stack.isEmpty()) stack.add("home")
+           page = 0
+           filter = MailTab.ALL
+           selected = -1
+           open = 0L
+           threadKey = null
+           threadSelection = null
+           previewMail = null
+           contactOverlay = null
+           editor = null
+           accountSlot = null
+           providerEdit = null
+           folderConfirm = null
+           draftConfirm = null
+           toTrash = emptyList()
+           search = ""
+           searching = false
+           contactQuery = ""
+           contactSearching = false
+           selection = null
+           tray = null
+           remoteSelection = null
+           folderTray = null
+           processed = 0
+           folderBusy = false
+           folderProgress = ""
+           localDrafts = emptyList()
+           pendingRefresh = 0
+           pendingOpen.value = null
+           feed.current = null
+           clearReaderReplySession()
+       }
    }
    val optimisticInbox=remember { OptimisticInbox() }
    fun batch(mails:List<Letter>,action:BatchAction,single:Boolean=false){
@@ -874,7 +939,7 @@ class MainActivity: ComponentActivity(){
     }
    }
    fun update(x:Letter,action:BatchAction)=batch(listOf(x),action,single=true)
-   if(toTrash.isNotEmpty()){
+   if(entryState==AppEntryState.MAIN && toTrash.isNotEmpty()){
     val targets=toTrash
     val owners=accounts.filter{account->targets.any{it.slot==account.slot}}
     val ownerText=if(owners.size==1)owners.first().address else "涉及 ${owners.size} 个邮箱账户"
@@ -2144,57 +2209,82 @@ class MainActivity: ComponentActivity(){
       }
      }
    }
-   val navDecorator=androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator<String>()
-   val navEntries=androidx.navigation3.runtime.rememberDecoratedNavEntries(
-       entries=stack.map{route->androidx.navigation3.runtime.NavEntry(route){render(route)}},
-       entryDecorators=listOf(navDecorator)
-   )
-   com.itos.coui.navigation3.PredictiveBackNavDisplay(
-       entries=navEntries,
-       backHandlerEnabled=readerReplySession==null && !readerReplyMenuOpen,
-       preset=if(backPreset=="aosp") com.itos.coui.navigation3.CouiBackPreset.AOSP else com.itos.coui.navigation3.CouiBackPreset.CHATGPT,
-       usePredictiveTransition={ _, _ -> predictiveBack },
-       onBack={backFrom(stack.lastOrNull()?:"home")}
-   )
-   folderConfirm?.let{(action,items)->
-       val deleting=action==FolderAction.DELETE
-       val many=items.size>1
-       Confirm(
-           if(deleting) "彻底删除${if(many) " ${items.size} 封邮件" else "这封邮件"}？" else "移入回收站${if(many) " ${items.size} 封邮件" else ""}？",
-           if(deleting) "彻底删除后无法恢复。" else "可在回收站中找回。",
-           if(deleting) "彻底删除" else "移入回收站",
-           {folderConfirm=null}
-       ){folderConfirm=null;runFolderActionNow(items,action)}
-   }
-   draftConfirm?.let{(locals,remotes)->
-       val total=locals.size+remotes.size
-       Confirm(
-           if(total>1) "删除 ${total} 份草稿？" else "删除草稿？",
-           "本地草稿会同时删除附件；服务器草稿将彻底删除且无法恢复。",
-           "删除",
-           {draftConfirm=null}
-       ){
-           draftConfirm=null
-           deleteLocalDrafts(locals,remotes)
-       }
-   }
-   contactOverlay?.let{ target->
-       ContactOverlay(
-           target=target,
-           store=contactStore,
-           noticeResolver=noticeResolver,
-           mails=scopeLetters,
-           canCreate=contactCanCreate,
-           onClose={contactOverlay=null},
-           onWrite={address->openCompose(address){contactOverlay=null}},
-           onMail={letter->
-               when{
-                   stack.lastOrNull()=="preview"->previewMail=letter
-                   "reader" in stack->{previewMail=letter;push("preview")}
-                   else->openMail(letter)
-               }
-           }
-       )
+   when (entryState) {
+    AppEntryState.MAIN -> {
+     val navDecorator=androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator<String>()
+     val navEntries=androidx.navigation3.runtime.rememberDecoratedNavEntries(
+         entries=stack.map{route->androidx.navigation3.runtime.NavEntry(route){render(route)}},
+         entryDecorators=listOf(navDecorator)
+     )
+     com.itos.coui.navigation3.PredictiveBackNavDisplay(
+         entries=navEntries,
+         backHandlerEnabled=readerReplySession==null && !readerReplyMenuOpen,
+         preset=if(backPreset=="aosp") com.itos.coui.navigation3.CouiBackPreset.AOSP else com.itos.coui.navigation3.CouiBackPreset.CHATGPT,
+         usePredictiveTransition={ _, _ -> predictiveBack },
+         onBack={backFrom(stack.lastOrNull()?:"home")}
+     )
+     folderConfirm?.let{(action,items)->
+         val deleting=action==FolderAction.DELETE
+         val many=items.size>1
+         Confirm(
+             if(deleting) "彻底删除${if(many) " ${items.size} 封邮件" else "这封邮件"}？" else "移入回收站${if(many) " ${items.size} 封邮件" else ""}？",
+             if(deleting) "彻底删除后无法恢复。" else "可在回收站中找回。",
+             if(deleting) "彻底删除" else "移入回收站",
+             {folderConfirm=null}
+         ){folderConfirm=null;runFolderActionNow(items,action)}
+     }
+     draftConfirm?.let{(locals,remotes)->
+         val total=locals.size+remotes.size
+         Confirm(
+             if(total>1) "删除 ${total} 份草稿？" else "删除草稿？",
+             "本地草稿会同时删除附件；服务器草稿将彻底删除且无法恢复。",
+             "删除",
+             {draftConfirm=null}
+         ){
+             draftConfirm=null
+             deleteLocalDrafts(locals,remotes)
+         }
+     }
+     contactOverlay?.let{ target->
+         ContactOverlay(
+             target=target,
+             store=contactStore,
+             noticeResolver=noticeResolver,
+             mails=scopeLetters,
+             canCreate=contactCanCreate,
+             onClose={contactOverlay=null},
+             onWrite={address->openCompose(address){contactOverlay=null}},
+             onMail={letter->
+                 when{
+                     stack.lastOrNull()=="preview"->previewMail=letter
+                     "reader" in stack->{previewMail=letter;push("preview")}
+                     else->openMail(letter)
+                 }
+             }
+         )
+     }
+    }
+    AppEntryState.ADD_ACCOUNT -> {
+     val visit = onboardingForm
+     val exit: () -> Unit = { if (!busy) this@MainActivity.finish() }
+     BackHandler(enabled = true) { exit() }
+     DetailPage(visit.title, onBack = exit, ime = true) {
+      AccountSetup(visit,busy,note,google={authorize()},submit={addr,secret,c -> submitAccount(visit,addr,secret,c)})
+     }
+    }
+    AppEntryState.LOADING -> {
+     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+      T("正在读取本地邮件…", 15, c = muted)
+     }
+    }
+    AppEntryState.LOAD_FAILED -> {
+     Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
+      Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+       T("本地邮件读取失败", 15, c = muted)
+       Action("重试", true) { if (!ready && !busy) { busy = true; initialAttempt++ } }
+      }
+     }
+    }
    }
   }}
  }

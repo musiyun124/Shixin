@@ -117,12 +117,18 @@ internal class MailReloadGate(initialAppliedVersion: Long) {
      * A snapshot is only applied when it still matches the pending version and the
      * optimistic epoch has not changed; otherwise the pending version is kept so the
      * caller can retry once the blocking operation finishes.
+     *
+     * When [blocked] is true an account setup transaction started after this IO
+     * load was launched. The in-flight request is released, but the snapshot must
+     * not be published (it may contain a half-created account) and no failure is
+     * charged; the pending/latest version is kept for a fresh read after setup.
      */
     fun finish(
         request: ReloadRequest,
         success: Boolean,
         epoch: Long,
-        latestBusVersion: Long
+        latestBusVersion: Long,
+        blocked: Boolean = false
     ): ReloadOutcome {
         if (inFlight !== request) return ReloadOutcome.GIVE_UP
         inFlight = null
@@ -134,6 +140,8 @@ internal class MailReloadGate(initialAppliedVersion: Long) {
             if (pending != null && pending <= appliedVersion) pendingVersion = null
             return ReloadOutcome.GIVE_UP
         }
+
+        if (blocked) return ReloadOutcome.RETRY_LATER
 
         val epochChanged = request.epoch != epoch
         val versionChanged = (pending != null && pending > request.version) ||

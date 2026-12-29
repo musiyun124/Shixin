@@ -26,6 +26,7 @@ internal class Accounts(private val ctx:Context){
   val c=db(i)
   return c.withLock {
    val meta=c.info()
+   if(!isPublishedAccount(meta)) return@withLock null
    val ident=accountIdentity(meta) ?: return@withLock null
    val (addr,oauth,generation)=ident
    val cfg=AccountSettings.from(meta,addr,oauth)
