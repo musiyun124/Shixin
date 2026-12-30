@@ -109,6 +109,12 @@ class AiInline166SourceTest(unittest.TestCase):
         self.assertIn("writeMarker(AI_SUMMARY_PURGE_VERSION)", SERVICE)
         self.assertIn("aiSummaryGenerationValue++", SERVICE)
         self.assertIn("internal fun clearAiSummaries", SERVICE)
+        # () -> Unit already coerces each deletion result. An explicit tail Unit
+        # warns as unused on our Kotlin compiler; cover production and its fixture.
+        fixture = (ROOT / "app/src/test/kotlin/app/shixin/mail/AiLegacySummaryPurgeTest.kt").read_text()
+        for source in (SERVICE, fixture):
+            deletion = source.split("deleteLegacyKind = {", 1)[1].split("writeMarker =", 1)[0]
+            self.assertNotRegex(deletion, r"(?m)^\s*Unit\s*$")
 
     def test_actual_sql_delete_selector_preserves_other_kinds_and_rollback(self):
         purge = SERVICE.split("private fun purgeLegacyAiSummaryCache", 1)[1].split("private val AiSummaryLock", 1)[0]

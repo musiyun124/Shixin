@@ -374,7 +374,6 @@ private fun purgeLegacyAiSummaryCache(vault: LocalVault) = migrateLegacyAiSummar
     transaction = { action -> vault.atomic(action) },
     deleteLegacyKind = {
         vault.writableDatabase.delete("local_data", "kind=?", arrayOf(AI_SUMMARY_KIND))
-        Unit
     },
     writeMarker = { version -> writeAiSetting(vault, AI_SUMMARY_PURGE_KEY, version) },
 )

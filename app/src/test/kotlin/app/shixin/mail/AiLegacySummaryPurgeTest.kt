@@ -36,7 +36,6 @@ class AiLegacySummaryPurgeTest {
             deleteLegacyKind = {
                 deletes++
                 rows.entries.removeAll { it.key.split('/')[1] == AI_SUMMARY_KIND }
-                Unit
             },
             writeMarker = {
                 if (failMark) throw IllegalStateException("storage unavailable")
