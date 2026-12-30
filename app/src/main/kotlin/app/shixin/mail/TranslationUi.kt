@@ -466,9 +466,9 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
             try{
                 val impact=withContext(Dispatchers.IO){readAiServiceRemovalImpact(vault,target.id)}
                 removePrompt=if(impact.isEmpty()){
-                    "此服务当前未被默认模型或任何功能使用。删除后将移除本地配置和 API Key，已缓存的译文和摘要不会被删除。"
+                    "此服务当前未被默认模型或任何功能使用。删除后将移除本地配置和 API Key，已缓存的译文不会被删除。"
                 }else{
-                    "此服务当前用于：${impact.joinToString("、")}。删除后将移除本地配置和 API Key，相关功能需要重新选择服务；不会修改其他供应商配置，已缓存的译文和摘要不会被删除。"
+                    "此服务当前用于：${impact.joinToString("、")}。删除后将移除本地配置和 API Key，相关功能需要重新选择服务；不会修改其他供应商配置，已缓存的译文不会被删除。"
                 }
                 removeConfirm=true
             }catch(e:CancellationException){throw e}

@@ -316,7 +316,7 @@ private fun AiDetailsSummaryContent(
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Text("AI 摘要", kind = CouiTextKind.ItemTitle, color = palette.onSurface)
+        Text(text = "AI 摘要", kind = CouiTextKind.ItemTitle, color = palette.onSurface)
         Text(
             text = when {
                 loadingConfig && session.output == null && !session.running -> "正在读取 AI 服务配置…"

@@ -16,6 +16,15 @@ REPLY = UI.split("internal fun AiReplyInlineAssistant(", 1)[1]
 
 
 class AiInline166SourceTest(unittest.TestCase):
+    def test_coui_text_uses_named_text_argument(self):
+        # COUI Text takes Modifier first, unlike BasicText; do not match BasicText.
+        self.assertIn("import com.itos.coui.text.Text", UI)
+        calls = list(re.finditer(r"(?<![\w.])Text\s*\(\s*", UI))
+        self.assertTrue(calls, "Expected COUI Text calls to check")
+        for call in calls:
+            with self.subTest(line=UI.count("\n", 0, call.start()) + 1):
+                self.assertRegex(UI[call.end():], r"^text\s*=")
+
     def test_no_legacy_menu_trigger_cache_or_sheet(self):
         for old in ("ReaderAiMenu", "ReaderAiState", "AiSummaryTrigger", "aiSummaryDecision",
                     "AiSummaryCard", "loadAiSummary", "storeAiSummary", "BottomSheet", "Modal"):
@@ -53,7 +62,7 @@ class AiInline166SourceTest(unittest.TestCase):
 
     def test_summary_has_one_disclosure_and_no_independent_collapse(self):
         self.assertEqual(SUMMARY.count("aiSummaryDisclosure("), 1)
-        self.assertEqual(SUMMARY.count('Text("AI 摘要"'), 1)
+        self.assertEqual(SUMMARY.count('Text(text = "AI 摘要"'), 1)
         for forbidden in ("收起", "aiServiceHost", "AI 生成 · 请核对原文"):
             self.assertNotIn(forbidden, SUMMARY)
         self.assertIn("output.service", INTEGRATION)

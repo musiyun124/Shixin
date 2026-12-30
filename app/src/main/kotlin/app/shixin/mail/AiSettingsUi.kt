@@ -446,7 +446,6 @@ private fun readAiTaskPageState(vault: LocalVault, task: AiTask): AiTaskPageStat
     var loaded by remember(task) { mutableStateOf(false) }
     var busy by remember(task) { mutableStateOf(false) }
     var error by remember(task) { mutableStateOf("") }
-    var clearConfirm by remember(task) { mutableStateOf(false) }
     var seq by remember(task) { mutableIntStateOf(0) }
 
     fun reload() {
@@ -471,7 +470,7 @@ private fun readAiTaskPageState(vault: LocalVault, task: AiTask): AiTaskPageStat
         }
     }
 
-    fun update(failure: String = "保存失败，请检查本机存储", action: () -> Unit) {
+    fun update(action: () -> Unit) {
         if (busy) return
         busy = true
         error = ""
@@ -489,7 +488,7 @@ private fun readAiTaskPageState(vault: LocalVault, task: AiTask): AiTaskPageStat
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (token == seq) error = failure
+                if (token == seq) error = "保存失败，请检查本机存储"
             } finally {
                 busy = false
             }
@@ -593,11 +592,8 @@ private fun readAiTaskPageState(vault: LocalVault, task: AiTask): AiTaskPageStat
                 }
             }
         }
-        Group(title = "摘要缓存") {
-            Item(enabled = !busy, onClick = { if (!busy) clearConfirm = true }) {
-                Text(text = "清除摘要缓存", kind = CouiTextKind.ItemTitle)
-            }
-        }
+        T("摘要仅临时展示，收起详情后清除，不在本地缓存。", 13,
+            c = colors.onSurfaceVariant, m = Modifier.padding(horizontal = 24.dp, vertical = 8.dp), lines = 4)
     }
 
     if (task == AiTask.REPLY) {
@@ -648,17 +644,5 @@ private fun readAiTaskPageState(vault: LocalVault, task: AiTask): AiTaskPageStat
 
     if (error.isNotBlank()) {
         T(error, 14, m = Modifier.padding(horizontal = 32.dp, vertical = 8.dp), lines = 4)
-    }
-
-    if (clearConfirm) {
-        Confirm(
-            "清除摘要缓存？",
-            "清除所有账户的本地摘要缓存，不删除邮件、草稿和服务配置。",
-            "清除",
-            { clearConfirm = false },
-        ) {
-            clearConfirm = false
-            update("清除失败，请检查本机存储") { clearAiSummaries(vault) }
-        }
     }
 }
