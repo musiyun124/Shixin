@@ -78,7 +78,10 @@ import com.itos.coui.theme.CouiTheme
     }
 }
 
-@Composable internal fun AppearancePage(predictiveBack:Boolean,preset:String,onChange:(Boolean)->Unit,onPreset:(String)->Unit){
+@Composable internal fun AppearancePage(
+    predictiveBack:Boolean, preset:String, autoHideBar:Boolean,
+    onChange:(Boolean)->Unit, onPreset:(String)->Unit, onAutoHideBar:(Boolean)->Unit
+){
     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
         Group(title="返回手势"){
             Setting("预测性返回手势",predictiveBack,"开启后返回手势可预览上一页，关闭后使用普通返回动画"){ onChange(it) }
@@ -88,6 +91,9 @@ import com.itos.coui.theme.CouiTheme
                     onPreset(if(idx==0) "aosp" else "chatgpt")
                 }
             }
+        }
+        Group(title="界面交互"){
+            Setting("自动隐藏底栏",autoHideBar,"上滑浏览时隐藏底栏，下滑时重新显示"){ onAutoHideBar(it) }
         }
     }
 }

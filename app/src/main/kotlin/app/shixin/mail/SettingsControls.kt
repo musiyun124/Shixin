@@ -3,23 +3,18 @@ package app.shixin.mail
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.MeasurePolicy
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.itos.coui.effect.couiButtonFeedback
@@ -27,14 +22,11 @@ import com.itos.coui.icon.Icon
 import com.itos.coui.input.CouiHapticFeedback
 import com.itos.coui.input.performCouiHapticFeedback
 import com.itos.coui.layout.*
-import com.itos.coui.menu.*
-import com.itos.coui.slider.Slider
 import com.itos.coui.switch.Switch
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
 import com.itos.coui.theme.CouiTheme
 import com.itos.coui.topappbar.TopAppBarButton
-import kotlin.math.roundToInt
 
 // COUI 17.0.1 DemoPreferenceRows: one switch semantics node and one press source.
 @Composable internal fun Setting(title: String, value: Boolean, description: String? = null, change: (Boolean) -> Unit) {
@@ -79,25 +71,37 @@ internal fun previewMeasurePolicy(current: BodySize) = MeasurePolicy { texts, co
 }
 
 @Composable internal fun PageLimit(limit: Int, enabled: Boolean, commit: (Int) -> Unit) {
-    val title = "每个账户单次收取数量"
-    var position by remember(limit) { mutableFloatStateOf(limit.toFloat()) }
+    val selection = settingsPageLimitSelection(limit)
     val palette = CouiPageDefaults.themeColors()
-    Column(Modifier.fillMaxWidth()) {
-        Item(enabled = enabled, trailing = {
-            Text(text = "${position.roundToInt()} 封", kind = CouiTextKind.ItemValue,
-                color = if (enabled) palette.summary else palette.disabled)
-        }) {
-            Text(text = title, kind = CouiTextKind.ItemTitle,
-                color = if (enabled) palette.title else palette.disabled)
+    val visible = remember { mutableStateOf(false) }
+    val currentEnabled by rememberUpdatedState(enabled)
+    val currentCommit by rememberUpdatedState(commit)
+    Item(
+        onClick = { if (currentEnabled) visible.value = true },
+        enabled = enabled,
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(text = "$selection 封", kind = CouiTextKind.ItemValue,
+                    color = if (enabled) palette.summary else palette.disabled)
+                PreferenceArrow()
+            }
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically) {
-            Slider(modifier = Modifier.weight(1f).semantics { contentDescription = title },
-                value = position, valueRange = 1f..100f, steps = 98, showTickMarks = false,
-                enabled = enabled, onValueChange = { position = it },
-                onValueChangeFinished = { commit(position.roundToInt().coerceIn(1, 100)) })
-        }
+    ) {
+        Text(text = "每次收取数量", kind = CouiTextKind.ItemTitle,
+            color = if (enabled) palette.title else palette.disabled)
     }
+    SettingsChoiceSheet(
+        visible = visible,
+        title = "每次收取数量",
+        description = "每个账户单次收取的邮件数量，可选 1–100 封。",
+        options = settingsPageLimitOptions,
+        selectedValue = selection,
+        enabled = enabled,
+        onDismiss = { visible.value = false },
+        onSelect = { value ->
+            if (currentEnabled && value in SETTINGS_PAGE_LIMIT_RANGE) currentCommit(value)
+        },
+    )
 }
 
 // The icon module is optional. Keep small local vectors when building offline.
@@ -168,38 +172,34 @@ private val popupIcon = outline("options", "M3 10L7.5 5.5L12 10 M3 14L7.5 18.5L1
 }
 
 @Composable internal fun ImagePreference(mode: Int, change: (Int) -> Unit) {
-    val options = remember { listOf("每封手动加载", "仅 WLAN 自动加载", "始终自动加载", "不加载") }
-    val selection = mode.takeIf { it in options.indices } ?: 2
-    val anchor = rememberCouiMenuAnchor()
-    val source = remember { MutableInteractionSource() }
+    val selection = remoteImageSelection(mode)
     val palette = CouiPageDefaults.themeColors()
-    var expanded by remember { mutableStateOf(false) }
-    val pressed by source.collectIsPressedAsState()
-    val active = pressed || expanded
-    val buttonShape = RoundedCornerShape(18.dp)
-    Box(Modifier.fillMaxWidth()) {
-        Item(modifier = Modifier.fillMaxWidth(),
-            trailing = {
-                Row(Modifier.couiMenuAnchor(anchor)
-                        .clip(buttonShape)
-                        .background(if (active) colors.accentOnSurface.copy(alpha = .12f) else Color.Transparent, buttonShape)
-                        .clickable(source, null, true, role = Role.Button) { anchor.open { expanded = true } }
-                        .padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
-                    Text(text = options[selection], kind = CouiTextKind.ItemValue, color = colors.accentOnSurface,
-                        modifier = Modifier.widthIn(max = 154.dp), maxLines = 2,
-                        overflow = TextOverflow.Ellipsis)
-                    PreferenceArrow(popup = true)
-                }
-            }) { Text(text = "加载远程图片", kind = CouiTextKind.ItemTitle, color = palette.title, maxLines = 2) }
-        val baseStyle = CouiMenuDefaults.style(CouiTheme.isDark)
-        val menuStyle = baseStyle.copy(itemTextStyle = baseStyle.itemTextStyle.copy(color = colors.accentOnSurface))
-        Menu(expanded = expanded, anchor = anchor, style = menuStyle, onDismissRequest = { expanded = false },
-            items = remember(selection) { options.mapIndexed { i, label ->
-                CouiMenuItem(i, label, selected = i == selection)
-            } },
-            onItemClick = { item -> expanded = false; change(item.value) })
+    val visible = remember { mutableStateOf(false) }
+    val currentChange by rememberUpdatedState(change)
+    Item(
+        onClick = { visible.value = true },
+        trailing = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(text = remoteImageLabel(selection), kind = CouiTextKind.ItemValue,
+                    color = palette.summary, modifier = Modifier.widthIn(max = 154.dp),
+                    maxLines = 2, overflow = TextOverflow.Ellipsis)
+                PreferenceArrow()
+            }
+        }
+    ) {
+        Text(text = "远程图片", kind = CouiTextKind.ItemTitle, color = palette.title, maxLines = 2)
     }
+    SettingsChoiceSheet(
+        visible = visible,
+        title = "远程图片",
+        description = null,
+        options = REMOTE_IMAGE_OPTIONS,
+        selectedValue = selection,
+        onDismiss = { visible.value = false },
+        onSelect = { value ->
+            if (REMOTE_IMAGE_OPTIONS.any { it.value == value }) currentChange(value)
+        },
+    )
 }
 
 // Dialogs and other standalone surfaces have no COUI top bar backdrop source, so

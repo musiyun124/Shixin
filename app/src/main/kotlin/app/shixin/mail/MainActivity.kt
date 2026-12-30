@@ -1413,33 +1413,35 @@ class MainActivity: ComponentActivity(){
               PreferenceArrow()
              }){Text(text="我的邮箱",kind=CouiTextKind.ItemTitle)}
             }
-            Group(title="收信与缓存"){
+            Group(title="邮件与阅读"){
+             Setting("显示邮件摘要",preview){preview=it;prefs.edit().putBoolean("preview",it).apply()}
+             Divider()
+             Setting("按主题聚合邮件",groupBySubject,"同一主题合并显示，支持跨邮箱"){groupBySubject=it;prefs.edit().putBoolean("groupBySubject",it).apply()}
+             Divider()
+             Setting("打开邮件时标为已读",auto){auto=it;prefs.edit().putBoolean("autoRead",it).apply()}
+             Divider()
+             var imageMode by remember{mutableIntStateOf(prefs.getInt("remoteImages",2))}
+             ImagePreference(imageMode){imageMode=it;prefs.edit().putInt("remoteImages",it).apply()}
+            }
+            Group(title="收信与存储"){
              PageLimit(count, !busy) { value ->
                  count = value
                  prefs.edit().putInt("count", value).apply()
              }
              Divider()
-             var imageMode by remember{mutableIntStateOf(prefs.getInt("remoteImages",2))}
-             ImagePreference(imageMode){imageMode=it;prefs.edit().putInt("remoteImages",it).apply()}
-             Divider()
-             Setting("显示邮件摘要",preview){preview=it;prefs.edit().putBoolean("preview",it).apply()}
-             Divider()
-             Setting("打开邮件时标为已读",auto){auto=it;prefs.edit().putBoolean("autoRead",it).apply()}
-             Divider()
-             Setting("按主题聚合邮件",groupBySubject,"同一主题的邮件合并为一组，可跨邮箱"){groupBySubject=it;prefs.edit().putBoolean("groupBySubject",it).apply()}
-             Divider()
-             Setting("自动隐藏底栏",autoHideBar,"上滑浏览时隐藏底栏，下滑时重新显示"){autoHideBar=it;prefs.edit().putBoolean("autoHideBar",it).apply();if(!it)barVisible=true}
-             Divider()
              CacheStorageItem(vault)
             }
-            Group(title="运行与权限"){
+            Group(title="通用"){
+             Item(onClick={push("appearance")},trailing={PreferenceArrow()}){Text(text="外观",kind=CouiTextKind.ItemTitle)}
+             Divider()
+             Item(onClick={push("translation")},trailing={PreferenceArrow()}){Text(text="邮件翻译",kind=CouiTextKind.ItemTitle)}
+             Divider()
              Item(onClick={push("permission-status")},
                  summary={Text(text="检查后台运行、通知等权限授权情况",kind=CouiTextKind.ItemSummary,color=muted)},
-                 trailing={PreferenceArrow()}){Text(text="权限状态",kind=CouiTextKind.ItemTitle)}
+                 trailing={PreferenceArrow()}){Text(text="权限与后台运行",kind=CouiTextKind.ItemTitle)}
+             Divider()
+             Item(onClick={push("about")},trailing={PreferenceArrow()}){Text(text="关于",kind=CouiTextKind.ItemTitle)}
             }
-            Group(title="翻译"){Item(onClick={push("translation")},trailing={PreferenceArrow()}){Text(text="邮件翻译",kind=CouiTextKind.ItemTitle)}}
-            Group(title="外观"){Item(onClick={push("appearance")},trailing={PreferenceArrow()}){Text(text="外观",kind=CouiTextKind.ItemTitle)}}
-            Group {Item(onClick={push("about")},trailing={PreferenceArrow()}){Text(text="关于",kind=CouiTextKind.ItemTitle)}}
            }
           }
          }
@@ -1562,8 +1564,10 @@ class MainActivity: ComponentActivity(){
       }
       "appearance" -> {
        DetailPage("外观", onBack={backFrom("appearance")}) {
-        AppearancePage(predictiveBack,backPreset,{ value-> predictiveBack=value;prefs.edit().putBoolean("predictiveBack",value).apply() },
-            { value-> backPreset=value;prefs.edit().putString("backPreset",value).apply() })
+        AppearancePage(predictiveBack,backPreset,autoHideBar,
+            { value-> predictiveBack=value;prefs.edit().putBoolean("predictiveBack",value).apply() },
+            { value-> backPreset=value;prefs.edit().putString("backPreset",value).apply() },
+            { value-> autoHideBar=value;prefs.edit().putBoolean("autoHideBar",value).apply();if(!value)barVisible=true })
        }
       }
       "about" -> {

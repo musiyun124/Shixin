@@ -1,5 +1,8 @@
 package app.shixin.mail
 
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -8,6 +11,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
 import com.itos.coui.layout.Item
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
@@ -87,14 +95,14 @@ internal fun CacheStorageItem(vault: LocalVault) {
     }
 
     val current = stats
-    val summary = when {
-        clearing -> "正在清理可重建缓存…"
-        loading -> "正在统计可重建缓存…"
+    val status = when {
+        clearing -> "清理中…"
+        loading -> "正在统计…"
         failed || current == null -> "统计失败，点击重试"
         current.entries == 0L -> "暂无可清理缓存"
-        else -> "约 ${CacheStorageRules.formatEstimate(current.bytes)} · ${current.entries} 条（估算）\n" +
-            "仅清理邮件排版与附件列表缓存，不含邮件、草稿、联系人、译文和设置"
+        else -> "约 ${CacheStorageRules.formatEstimate(current.bytes)}"
     }
+    val trailingMaxWidth = (LocalConfiguration.current.screenWidthDp * 0.42f).dp
     Item(
         enabled = !loading && !clearing,
         onClick = {
@@ -111,12 +119,20 @@ internal fun CacheStorageItem(vault: LocalVault) {
                 }
             }
         },
-        summary = {
-            Text(text = summary, kind = CouiTextKind.ItemSummary, color = colors.onSurfaceVariant, maxLines = 3)
-        },
         trailing = {
-            if (clearing) Text(text = "清理中", kind = CouiTextKind.ItemValue, color = colors.onSurfaceVariant)
-            else PreferenceArrow()
+            Row(
+                modifier = Modifier.widthIn(max = trailingMaxWidth),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = status,
+                    kind = CouiTextKind.ItemValue,
+                    color = colors.onSurfaceVariant,
+                    textAlign = TextAlign.End,
+                    modifier = Modifier.weight(1f, fill = false).padding(start = 8.dp)
+                )
+                PreferenceArrow()
+            }
         }
     ) { Text(text = "清理缓存", kind = CouiTextKind.ItemTitle) }
 
