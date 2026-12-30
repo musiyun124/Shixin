@@ -192,11 +192,7 @@ internal fun cleanAiMailOutput(task: AiTask, raw: String): String {
 private fun aiResponseError(obj: JSONObject): String? {
     val error = obj.opt("error")
     if (error == null || error == JSONObject.NULL) return null
-    val raw = when (error) {
-        is JSONObject -> error.optString("message")
-        is String -> error
-        else -> ""
-    }
+    val raw = if (error is JSONObject) error.optString("message") else if (error is String) error else ""
     val cleaned = raw
         .filter { it == '\n' || it == '\t' || it.code >= 32 }
         .trim()
@@ -255,18 +251,16 @@ internal fun parseAiMailResponse(protocol: String, raw: String): String {
                 ?: throw IllegalArgumentException("服务响应缺少 choices")
             val message = first.optJSONObject("message")
                 ?: throw IllegalArgumentException("服务响应缺少 message")
-            when (val content = message.opt("content")) {
-                is String -> content
-                is JSONArray -> buildString {
-                    for (i in 0 until content.length()) {
-                        val part = content.optJSONObject(i) ?: continue
-                        if (part.optString("type") in setOf("text", "output_text")) {
-                            append(part.optString("text"))
-                        }
+            val content = message.opt("content")
+            if (content is String) content
+            else if (content is JSONArray) buildString {
+                for (i in 0 until content.length()) {
+                    val part = content.optJSONObject(i) ?: continue
+                    if (part.optString("type") in setOf("text", "output_text")) {
+                        append(part.optString("text"))
                     }
                 }
-                else -> ""
-            }
+            } else ""
         }
     }
     require(text.isNotBlank()) { "模型未返回内容" }
