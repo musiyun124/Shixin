@@ -107,6 +107,23 @@ private fun readTranslationSettings(vault:LocalVault):TranslationSettingsState {
         readReaderTranslationEngine(vault),followsDefault,defaultSelection,defaultThinking,thinking,override,
         translationTaskSelectionRaw(vault)==null && override==null)
 }
+// A hidden custom prompt is still a draft. In particular, an intentionally empty draft
+// must not be mistaken for an uninitialised field during a style change/reload.
+internal fun translationPromptDraftAfterReload(draft:String?,previousPrompt:String,savedPrompt:String):String =
+    if(draft==null || draft==previousPrompt)savedPrompt else draft
+
+internal fun normalizeTranslationPrompt(value:String):String =
+    value.trim().ifEmpty{DEFAULT_TRANSLATION_PROMPT}
+
+internal fun shouldSaveTranslationPrompt(
+    style:String,readerEngine:String?,busy:Boolean,draft:String?,savedPrompt:String
+):Boolean = style==TRANSLATION_STYLE_CUSTOM && readerEngine=="ai" && !busy &&
+    draft!=null && draft!=savedPrompt
+
+// Only normalise the exact draft that was saved; an edit made while IO was running wins.
+internal fun translationPromptDraftAfterSave(draft:String?,savingDraft:String,savedPrompt:String):String? =
+    if(draft==savingDraft)savedPrompt else draft
+
 private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper their secrets to the night, I found a little piece of forever. Perhaps some dreams are never meant to fade, and some beautiful moments are meant to live in our hearts, like stardust drifting through eternity."
 
 @Composable internal fun TranslationSettings(vault:LocalVault, onOpenAiServices:()->Unit){
@@ -125,7 +142,7 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var clear by remember { mutableStateOf(false) }
-    var promptDraft by remember { mutableStateOf("") }
+    var promptDraft by remember { mutableStateOf<String?>(null) }
     var previewInput by remember { mutableStateOf(PREVIEW_SAMPLE) }
     var previewOutput by remember { mutableStateOf("") }
     var previewError by remember { mutableStateOf("") }
@@ -133,7 +150,7 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
     var previewLanguage by remember { mutableStateOf("简体中文") }
     var testOpen by remember { mutableStateOf(false) }
     fun apply(state:TranslationSettingsState){
-        if(promptDraft.isBlank() || promptDraft==prompt) promptDraft=state.prompt
+        promptDraft=translationPromptDraftAfterReload(promptDraft,prompt,state.prompt)
         configs=state.configs;selection=state.selection;style=state.style;prompt=state.prompt
         readerEngine=state.readerEngine;followsDefault=state.followsDefault
         defaultSelection=state.defaultSelection;defaultThinking=state.defaultThinking
@@ -141,7 +158,7 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
     }
     fun currentStylePrompt():String = when(style){
         TRANSLATION_STYLE_DEFAULT -> ""
-        TRANSLATION_STYLE_CUSTOM -> prompt
+        TRANSLATION_STYLE_CUSTOM -> normalizeTranslationPrompt(promptDraft ?: prompt)
         else -> translationPresetPrompt(style).orEmpty()
     }
     fun update(failure:String="操作失败，请检查配置或本机存储", action:()->Unit){
@@ -160,17 +177,22 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
         val saved=withContext(Dispatchers.IO){runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_LANGUAGE_KEY)}.getOrNull()}
         if(saved!=null && saved in TRANSLATION_LANGUAGES)previewLanguage=saved
     }
-    LaunchedEffect(style,prompt,selection,thinking){previewOutput="";previewError=""}
-    LaunchedEffect(style,promptDraft){
-        if(style!=TRANSLATION_STYLE_CUSTOM)return@LaunchedEffect
-        if(promptDraft==prompt)return@LaunchedEffect
+    LaunchedEffect(style,prompt,promptDraft,selection,thinking){previewOutput="";previewError=""}
+    LaunchedEffect(style,readerEngine,busy,promptDraft,prompt){
+        // Dirty state, rather than a consumed edit event, survives a cancelled debounce.
+        // Presets/Google/busy never write; returning to custom AI resumes the pending edit.
+        if(!shouldSaveTranslationPrompt(style,readerEngine,busy,promptDraft,prompt))return@LaunchedEffect
+        val draft=promptDraft ?: return@LaunchedEffect
         delay(450)
-        val value=promptDraft.trim().ifEmpty{DEFAULT_TRANSLATION_PROMPT}
+        val value=normalizeTranslationPrompt(draft)
         try{
             val saved=withContext(Dispatchers.IO){
                 runCatching{vault.write("app",LocalVault.SETTINGS,TRANSLATION_PROMPT_KEY,value)}.isSuccess
             }
-            if(saved)prompt=value else error="保存翻译提示词失败"
+            if(saved){
+                prompt=value
+                promptDraft=translationPromptDraftAfterSave(promptDraft,draft,value)
+            }else error="保存翻译提示词失败"
         }catch(e:CancellationException){throw e}
     }
     fun runPreview(){
@@ -204,7 +226,7 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
     val explicitIndex=selection?.let{sel->modelOptions.indexOfFirst{it.first.id==sel.first.id && it.second==sel.second}.takeIf{it>=0}}
     val translationModelIndex=when{followsDefault->0; explicitIndex!=null->explicitIndex+1; else->null}
     val thinkingOptions=(if(legacyThinking)listOf("legacy") else emptyList())+listOf("follow")+THINKING_LEVELS.filter{it.first!="default"}.map{it.first}
-    val thinkingLabels=(if(legacyThinking)listOf("保留原配置 · ${thinkingLabel(thinking)}") else emptyList())+listOf("跟随全局 · ${thinkingLabel(defaultThinking)}")+
+    val thinkingLabels=(if(legacyThinking)listOf("保留原配置 · ${aiThinkingStrengthLabel(thinking)}") else emptyList())+listOf("跟随全局 · ${aiThinkingStrengthLabel(defaultThinking)}")+
         THINKING_LEVELS.filter{it.first!="default"}.map{it.second}
     val thinkingIndex=if(legacyThinking)0 else thinkingOverride?.let{v->thinkingOptions.indexOf(v).takeIf{it>=0}} ?: 0
     val styleOptions=listOf(TRANSLATION_STYLE_DEFAULT)+TRANSLATION_STYLE_PRESETS.map{it.first}+listOf(TRANSLATION_STYLE_CUSTOM)
@@ -237,7 +259,7 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
                     else modelOptions.getOrNull(idx-1)?.let{(e,m)->update{saveAiTaskSelection(vault,AiTask.TRANSLATION,e.id,m)}}
                 }
                 com.itos.coui.layout.Divider()
-                AiChoiceRow("翻译思考",thinkingLabels,thinkingIndex,!busy){ idx->
+                AiChoiceRow("思考强度",thinkingLabels,thinkingIndex,!busy){ idx->
                     thinkingOptions.getOrNull(idx)?.takeIf{it!="legacy"}?.let{v->
                         update{saveTranslationThinking(vault,v,selection,defaultSelection)}
                     }
@@ -255,22 +277,9 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
                     .padding(horizontal=16.dp,vertical=14.dp)){
                     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
                         Text(text="翻译提示词",kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)
-                        com.itos.coui.textfield.TextField(modifier=Modifier.fillMaxWidth(),value=promptDraft,
+                        com.itos.coui.textfield.TextField(modifier=Modifier.fillMaxWidth(),value=promptDraft ?: prompt,
                             onValueChange={promptDraft=it},enabled=!busy,minLines=2,maxLines=8,
                             contentPadding=PaddingValues(0.dp),placeholder=DEFAULT_TRANSLATION_PROMPT)
-                    }
-                }
-            }else{
-                val preset=translationPresetPrompt(style)
-                if(preset!=null){
-                    val cardShape=RoundedCornerShape(16.dp)
-                    Box(Modifier.fillMaxWidth().padding(horizontal=CouiPageDefaults.rowPadding,vertical=8.dp)
-                        .background(colors.card,cardShape).border(1.dp,colors.outlineVariant,cardShape)
-                        .padding(horizontal=16.dp,vertical=14.dp)){
-                        Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(4.dp)){
-                            Text(text="翻译提示词",kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)
-                            T(preset,15,c=colors.onSurface,lines=6)
-                        }
                     }
                 }
             }
@@ -427,23 +436,24 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
         val b=base.trim();val k=effectiveKey.trim()
         if(b.isEmpty()){testError="请填写基础 URL";return}
         if(k.isEmpty()){testError="请填写 API Key";return}
-        try{currentHeaders()}catch(e:IllegalArgumentException){testError=e.message?:"自定义请求头格式错误";return}
-        val engine=try{buildEngine()}catch(e:IllegalArgumentException){
-            testError=e.message?.takeIf{it.isNotBlank()}?:"请先获取并保存模型列表，再测试服务";return
-        }
+        val hdr=try{currentHeaders()}
+            catch(e:IllegalArgumentException){testError="自定义请求头格式错误，请检查名称和内容";return}
+        val requestProtocol=protocol
+        val requestModelsUrl=modelsUrl.trim()
         busy=true
         scope.launch {
             try{
-                val reply=withContext(Dispatchers.IO){probeAiService(engine)}
-                val summary=reply.trim().replace(Regex("\\s+")," ").take(80)
-                testStatus=if(summary.isEmpty())"测试成功 · 服务已返回响应" else "测试成功 · $summary"
+                // A read-only check of the list endpoint/authentication. Do not build an
+                // Engine (which requires a selected model), generate text or save anything.
+                val count=withContext(Dispatchers.IO){fetchModels(b,k,requestProtocol,requestModelsUrl,hdr).size}
+                testStatus="连接成功 · 获取到${count}个模型"
             }catch(e:CancellationException){throw e}
-            catch(e:TranslationHttp){testError="测试失败（HTTP ${e.status}），请检查地址、协议、Key 与模型"}
+            catch(e:TranslationHttp){testError="连接测试失败（HTTP ${e.status}），请检查地址、协议、Key 与模型列表端点"}
             catch(e:java.net.ConnectException){testError="连接失败，请检查网络或服务地址"}
             catch(e:java.net.SocketTimeoutException){testError="连接超时，请检查网络"}
-            catch(e:org.json.JSONException){testError="服务返回格式不兼容，无法解析模型响应"}
-            catch(e:IllegalArgumentException){testError="服务配置或响应格式不兼容，请检查地址、协议和模型"}
-            catch(e:Exception){testError="测试失败，请检查网络或服务配置"}
+            catch(e:org.json.JSONException){testError="模型列表格式不兼容，需要 data 数组和 id 字段"}
+            catch(e:IllegalArgumentException){testError="连接配置不合法，请检查地址、协议、API Key 和自定义请求头"}
+            catch(e:Exception){testError="连接测试失败，请检查网络或服务配置"}
             finally{busy=false}
         }
     }
@@ -518,10 +528,10 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
                 trailing={PreferenceArrow()}){Text(text="API Key",kind=CouiTextKind.ItemTitle)}
             com.itos.coui.layout.Divider()
             Item(enabled=!busy,onClick={if(!busy)test()},
-                summary={Text(text="发送一条固定测试消息，确认当前模型能正常响应（会消耗少量额度）。",
+                summary={Text(text="仅验证模型列表接口及鉴权，不保存配置或更新模型列表，也不保证模型可生成内容。",
                     kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)},
                 trailing={PreferenceArrow()}){
-                Text(text="测试服务",kind=CouiTextKind.ItemTitle)
+                Text(text="测试连接",kind=CouiTextKind.ItemTitle)
             }
             if(testStatus.isNotBlank())T(testStatus,14,c=colors.accentOnSurface,
                 m=Modifier.padding(horizontal=16.dp,vertical=4.dp),lines=4)

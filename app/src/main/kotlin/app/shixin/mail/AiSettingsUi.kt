@@ -61,6 +61,10 @@ internal fun aiOptionLabel(options: List<Pair<String, String>>, value: String): 
         else -> value
     }
 
+// UI wording only: keep the persisted/default request value unchanged.
+internal fun aiThinkingStrengthLabel(value: String): String =
+    if (value == "default") "模型默认" else thinkingLabel(value)
+
 internal fun aiOptionIndex(options: List<Pair<String, String>>, value: String): Int =
     options.indexOfFirst { it.first == value }.let { if (it >= 0) it else 0 }
 
@@ -300,7 +304,7 @@ private fun readAiServicesState(vault: LocalVault): AiServicesState = AiServices
         modelOptions.indexOfFirst { it.first.id == sel.first.id && it.second == sel.second }
             .takeIf { it >= 0 }
     }
-    val thinkingLabels = THINKING_LEVELS.map { it.second }
+    val thinkingLabels = THINKING_LEVELS.map { aiThinkingStrengthLabel(it.first) }
     val thinkingIndex = THINKING_LEVELS.indexOfFirst { it.first == state.defaultThinking }.coerceAtLeast(0)
 
     if (configs.isEmpty()) {
@@ -360,7 +364,7 @@ private fun readAiServicesState(vault: LocalVault): AiServicesState = AiServices
         }
         Divider()
         AiChoiceRow(
-            title = "默认思考",
+            title = "思考强度",
             labels = thinkingLabels,
             selected = thinkingIndex,
             enabled = !busy,

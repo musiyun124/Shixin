@@ -1870,7 +1870,7 @@ class MainActivity: ComponentActivity(){
            actions={
             TopIconAction(readerDownloadIcon,"导出邮件",true,colors.onSurface){dismissReaderReplyMenu();exportVisible.value=true}
             ReaderAiMenu(readerAiReady && aiReplyPlain!=null && !pagerState.isScrollInProgress,readerAi.summaryRequested,
-                onSummary={dismissReaderReplyMenu();readerAi.summaryRequested=!readerAi.summaryRequested},
+                onSummary={dismissReaderReplyMenu();if(readerAi.summaryRequested)readerAi.closeSummary() else readerAi.requestSummary()},
                 onReply={dismissReaderReplyMenu();readerAi.replyVisible.value=true})
            })},
           bottomBar={
@@ -1951,8 +1951,7 @@ class MainActivity: ComponentActivity(){
               }else note="复制失败，请长按正文手动选择"
              }
              if(note.isNotEmpty())T(note,14,c=muted,lines=3)
-             AiSummaryCard(vault,pageAcc,mail,active=googlePageActive && !pagerState.isScrollInProgress && !busy && readerReplySession==null,requested=readerAi.summaryRequested,
-                 onClose={readerAi.summaryRequested=false})
+             AiSummaryCard(vault,pageAcc,mail,active=googlePageActive && !pagerState.isScrollInProgress && !busy && readerReplySession==null,state=readerAi)
              // freshSuccess is true only for a real freshly completed run (never full cache hits).
              // Mode switches do not restart this 2s delay because the keys exclude the display mode.
              val freshTranslationSuccess=(aiActive && aiState.freshSuccess) || (googleActive && googleState.freshSuccess)
