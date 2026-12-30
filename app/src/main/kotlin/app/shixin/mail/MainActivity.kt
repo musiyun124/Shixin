@@ -22,6 +22,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.withContext
 import androidx.compose.ui.graphics.vector.*
@@ -254,6 +255,9 @@ class MainActivity: ComponentActivity(){
    }
    var busy by remember{mutableStateOf(startup.busy)};var note by remember{mutableStateOf("")}
    var accountSetupInFlight by remember{mutableStateOf(false)}
+   var imapSetupStage by remember{mutableStateOf(ImapSetupStage.IDLE)}
+   var imapVerifyVisit by remember{mutableStateOf<AccountFormTarget?>(null)}
+   var newImapSyncNoticeState by remember{mutableStateOf<NewImapSyncNotice?>(null)}
    val entryState = appEntryState(ready, busy, accounts.size)
    val showStartupLoading = rememberDelayedLoading(entryState == AppEntryState.LOADING, initialAttempt)
    val notifyPermission = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()){ granted ->
@@ -481,6 +485,15 @@ class MainActivity: ComponentActivity(){
    LaunchedEffect(Unit) {
        withContext(Dispatchers.IO) { runCatching { MailAlertController.apply(applicationContext) } }
    }
+   // A stream of newer bus versions may keep rejecting reads without ever reaching
+   // GIVE_UP. Bound each post-publication wait, including a manual local retry.
+   if(!ready && busy && newImapSyncNoticeState!=null){
+    val attempt=initialAttempt
+    LaunchedEffect(attempt){
+     delay(15_000L)
+     if(attempt==initialAttempt && !ready && activeKind==0)busy=false
+    }
+   }
    LaunchedEffect(reloadGate){
     val gate=reloadGate
     MailDataBus.version.collectLatest{v->
@@ -518,36 +531,93 @@ class MainActivity: ComponentActivity(){
     }
    }
    val pages=listOf("收件箱","联系人","设置")
-   fun job(message:String,kind:Int=3,done:(String)->Unit={},failed:(()->Unit)?=null,accountSetup:Boolean=false,firstSetup:Boolean=false,action:suspend ()->String){
+   fun job(message:String,kind:Int=3,done:(String)->Unit={},failed:(()->Unit)?=null,accountSetup:Boolean=false,firstSetup:Boolean=false,newImap:Boolean=false,action:suspend ()->String){
     if(busy)return
     val seq=++activeSeq[0]
     val jobEpoch=optimisticEpoch
     val base=baseline
     busy=true;note=message;activeKind=kind
     if(accountSetup)accountSetupInFlight=true
-    activeJob=scope.launch{try{
-     val result = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+    // Enter try/finally before a same-frame back gesture can cancel verification.
+    val start=if(newImap)kotlinx.coroutines.CoroutineStart.UNDISPATCHED else kotlinx.coroutines.CoroutineStart.DEFAULT
+    activeJob=scope.launch(start=start){
+     var reloadFirstAccount=false
+     try{
+      val (messageResult,result) = withContext(Dispatchers.IO) {
          val msg=action()
          val version=MailDataBus.version.value
-         Triple(msg, stores.snapshot(base,version), version)
+         // New IMAP returns an empty message only after publication. Failed checks
+         // need no disk read; a missed post-commit reload is retried by the bus.
+         val loaded=if(newImap && msg.isNotEmpty())null else try{stores.snapshot(base,version)}
+          catch(e:CancellationException){throw e}
+          catch(e:Exception){if(newImap)null else throw e}
+         msg to loaded?.let{Triple(jobEpoch,it,version)}
+      }
+      if(seq!=activeSeq[0])return@launch
+      if(result!=null){
+       val accepted=reloadGate.tryApplySnapshot(
+           capturedVersion=result.third,
+           latestBusVersion=MailDataBus.version.value,
+           capturedEpoch=result.first,
+           epoch=optimisticEpoch,
+           optimisticBusy=optimisticOps>0
+       )
+       if(accepted){applyLoadedSnapshot(result.second,result.third);ready=true}
+      }
+      // Publication succeeded but the gate has not supplied the first account yet.
+      // The old empty snapshot is no longer permission to offer another login.
+      reloadFirstAccount=newImap && firstSetup && messageResult.isEmpty() && snapshot.accounts.isEmpty()
+      note = messageResult
+      done(messageResult)
+     }catch(e:CancellationException){throw e}
+     catch(e:MoveProblem){if(seq==activeSeq[0]){note=e.hint;failed?.invoke()}}
+     catch(e:NeedsConsent){if(seq==activeSeq[0]){note=if(firstSetup)"Gmail 授权不足，请在本页重新授权后重试" else "Gmail 写入权限不足，请在「设置 → 我的邮箱」中重新授权";failed?.invoke()}}
+     catch(e:javax.mail.AuthenticationFailedException){if(seq==activeSeq[0]){note=if(firstSetup)"登录失败，请检查邮箱地址和授权码后重试" else "登录失败，请在「设置 → 我的邮箱」中更新授权码";failed?.invoke()}}
+     catch(e:Exception){if(seq==activeSeq[0]){note=if(firstSetup)"操作失败，请检查网络、邮箱地址和授权码后重试" else "操作失败，请检查网络、授权码或缓存后重试";failed?.invoke()}}
+     finally{
+      if(seq==activeSeq[0]){
+       activeKind=0;activeJob=null;loadingOlder=false;olderScope=null
+       if(accountSetup){accountSetupInFlight=false;imapSetupStage=ImapSetupStage.IDLE;imapVerifyVisit=null}
+       if(reloadFirstAccount){ready=false;initialAttempt++}
+       // Only a committed first setup may hand busy off to the startup reload gate.
+       busy=reloadFirstAccount
+      }
      }
-     if(seq!=activeSeq[0])return@launch
-     val accepted=reloadGate.tryApplySnapshot(
-         capturedVersion=result.third,
-         latestBusVersion=MailDataBus.version.value,
-         capturedEpoch=jobEpoch,
-         epoch=optimisticEpoch,
-         optimisticBusy=optimisticOps>0
-     )
-     if(accepted){applyLoadedSnapshot(result.second,result.third);ready=true}
-     note = result.first
-     done(result.first)
-    }catch(e:kotlinx.coroutines.CancellationException){throw e}
-    catch(e:MoveProblem){if(seq==activeSeq[0]){note=e.hint;failed?.invoke()}}
-    catch(e:NeedsConsent){if(seq==activeSeq[0]){note=if(firstSetup)"Gmail 授权不足，请在本页重新授权后重试" else "Gmail 写入权限不足，请在「设置 → 我的邮箱」中重新授权";failed?.invoke()}}
-    catch(e:javax.mail.AuthenticationFailedException){if(seq==activeSeq[0]){note=if(firstSetup)"登录失败，请检查邮箱地址和授权码后重试" else "登录失败，请在「设置 → 我的邮箱」中更新授权码";failed?.invoke()}}
-    catch(e:Exception){if(seq==activeSeq[0]){note=if(firstSetup)"操作失败，请检查网络、邮箱地址和授权码后重试" else "操作失败，请检查网络、授权码或缓存后重试";failed?.invoke()}}
-    finally{if(seq==activeSeq[0]){busy=false;activeKind=0;activeJob=null;loadingOlder=false;olderScope=null;if(accountSetup)accountSetupInFlight=false}}}
+    }
+   }
+   fun cancelNewAccountVerification(visit:AccountFormTarget, exit:Boolean){
+    if(!imapSetupCanCancel(imapSetupStage,busy,imapVerifyVisit===visit))return
+    imapSetupStage=ImapSetupStage.IDLE
+    imapVerifyVisit=null
+    activeJob?.cancel()
+    if(exit){
+     note=""
+     if(stack.lastOrNull()=="account-form"){
+      pop()
+      if(accountForm===visit)accountForm=null
+     }else if(entryState==AppEntryState.ADD_ACCOUNT){
+      this@MainActivity.finish()
+     }
+    }else{
+     note="已取消验证，可修改后重试"
+    }
+   }
+   fun launchNewImapBackgroundSync(success:ImapSetupSuccess, limit:Int){
+    val pending=NewImapSyncNotice(success.slot,success.identity,"正在同步新邮箱…")
+    newImapSyncNoticeState=pending
+    scope.launch{
+     val published=kotlinx.coroutines.withTimeoutOrNull(15_000L){
+      snapshotFlow{snapshot.accounts.any(pending::matchesAccount)}.first{it}
+     } ?: false
+     val message=if(!published)NEW_IMAP_FIRST_SYNC_RETRY else try{
+      stores.syncNewImapAccount(success.slot,success.identity,limit)
+     }catch(e:CancellationException){throw e}
+     catch(e:Exception){NEW_IMAP_FIRST_SYNC_RETRY}
+     // A manual refresh or a subsequent setup may already have replaced this notice.
+     if(newImapSyncNoticeState===pending){
+      newImapSyncNoticeState=if(message.isEmpty())null else pending.copy(message=message)
+     }
+    }
    }
    fun finishGoogle(token:String?){
     busy=false
@@ -634,6 +704,73 @@ class MainActivity: ComponentActivity(){
      }catch(e:Exception){busy=false;note="授权失败，请检查 Play 服务及测试账号后重试"}
     }
    }
+   fun submitNewImapAccount(visit:AccountFormTarget, address:String, secret:String, cfg:AccountSettings?, target:Account, limit:Int){
+    val normalized=normalizeExplicitImapConfig(cfg ?: AccountSettings.defaults(address),address)
+    if(normalized==null){note=ImapVerifyError.CONFIG.userMessage;return}
+    val identity=AccountIdentity(target.address,false,newAccountGeneration())
+    imapVerifyVisit=visit
+    imapSetupStage=ImapSetupStage.VERIFYING
+    job("正在验证邮箱服务器…", done = { result ->
+        if(result.isEmpty()){
+            if(accountForm===visit || visit===onboardingForm){
+                if(stack.lastOrNull()=="account-form")pop()
+                if(accountForm===visit)accountForm=null
+                selected=-1;search=""
+            }
+            launchNewImapBackgroundSync(ImapSetupSuccess(target.slot,identity),limit)
+        }
+    }, accountSetup = true, firstSetup = entryState==AppEntryState.ADD_ACCOUNT, newImap = true) {
+        if(!AccountSetupClaims.claim(target.slot,identity.gen))return@job "账户正在添加，请稍后重试"
+        try{
+            // The same form can be retried: reject callbacks from its previous IO job.
+            val attempt=kotlinx.coroutines.currentCoroutineContext()[kotlinx.coroutines.Job]
+            val verification=verifyNewImapAccount(normalized,address,secret,onInbox={
+                scope.launch(Dispatchers.Main){
+                    if(attempt?.isActive==true && imapSetupCanCancel(imapSetupStage,busy,imapVerifyVisit===visit)){
+                        note="正在检查收件箱…"
+                    }
+                }
+            })
+            if(verification !is ImapVerifyResult.Verified)return@job imapVerifyFailureMessage(verification)
+            val commitReady=withContext(Dispatchers.Main){
+                val active=if(entryState==AppEntryState.ADD_ACCOUNT)onboardingForm else accountForm
+                val next=imapSetupBeginCommit(imapSetupStage)
+                if(next==null || imapVerifyVisit!==visit || active!==visit ||
+                    (entryState!=AppEntryState.ADD_ACCOUNT && stack.lastOrNull()!="account-form"))false
+                else{imapSetupStage=next;note="正在保存账户…";true}
+            }
+            if(!commitReady)return@job "已取消验证"
+            val checked=visit.resolve(stores.headers(),address)
+            if(checked==null || checked.slot!=target.slot || checked.generation!=target.generation){
+                return@job "账户已变化，请返回重新选择"
+            }
+            val db=stores.db(checked.slot)
+            val owner=fingerprint(checked.slot.toString(),checked.address.lowercase())
+            kotlinx.coroutines.currentCoroutineContext().ensureActive()
+            // A UI teardown may cancel the caller, but not a pending disk transaction.
+            withContext(kotlinx.coroutines.NonCancellable){
+                val run=MailSyncCoordinator.run(owner,SyncPolicy.SKIP_IF_BUSY){
+                    var published=false
+                    try{
+                        if(!db.beginPendingSetup(identity,secret))return@run "账户已变化，请返回重新选择"
+                        db.saveAccountSettings(checked.address,normalized,false,identity.gen)
+                        published=db.completeSetupPending(identity)
+                        if(published) "" else "账户已变化，请刷新"
+                    }finally{
+                        if(!published && db.rollbackPendingSetup(identity))MailRouting.remove(checked.address)
+                    }
+                }
+                when(run){
+                    is SyncRun.Completed->run.value
+                    SyncRun.Skipped->"账户正在同步，请稍后重试"
+                }
+            }
+        }catch(e:CancellationException){throw e}
+        catch(e:AccountChanged){"账户已变化，请刷新"}
+        catch(e:Exception){"账户保存失败，请稍后重试"}
+        finally{AccountSetupClaims.release(target.slot,identity.gen)}
+    }
+   }
    fun submitAccount(visit:AccountFormTarget, entered:String, password:String, cfg:AccountSettings?=null) {
     val activeForm = if(entryState==AppEntryState.ADD_ACCOUNT) onboardingForm else accountForm
     if (busy || activeForm !== visit) return
@@ -649,12 +786,15 @@ class MainActivity: ComponentActivity(){
         return
     }
     if (gmail && secret.length != 16) { note="请使用 Google 的 16 位应用专用密码";return }
-    val limit=pageSize(count); val full=eager
+    val limit=pageSize(count)
+    if (visit.isNew) {
+        submitNewImapAccount(visit, address, secret, cfg, target, limit)
+        return
+    }
     job("正在验证邮箱…", done = { result ->
         if((accountForm === visit || visit === onboardingForm) && (result.isEmpty() || result.startsWith("已保存邮箱，"))) {
             if(stack.lastOrNull()=="account-form")pop()
             if(accountForm===visit)accountForm=null
-            if(visit.isNew){selected=-1;search=""}
         }
     }, accountSetup = true, firstSetup = entryState==AppEntryState.ADD_ACCOUNT) {
         val current=stores.headers()
@@ -662,51 +802,30 @@ class MainActivity: ComponentActivity(){
         if(checked==null || checked.slot!=target.slot || checked.generation!=target.generation) "账户已变化，请返回重新选择"
         else {
             val db=stores.db(checked.slot)
-            val resolved=cfg ?: AccountSettings.defaults(checked.address)
             val owner=fingerprint(checked.slot.toString(),checked.address.lowercase())
             val run=MailSyncCoordinator.run(owner,SyncPolicy.WAIT){
-                if(!visit.isNew){
-                    val expected=AccountIdentity(checked.address,checked.oauth,checked.generation)
-                    if(db.identity()!=expected)
-                        return@run "账户已变化，请返回重新选择"
-                    db.updateMeta{ meta ->
-                        val ident=accountIdentity(meta)
-                        if(ident!=expected || isSetupPending(meta)) throw AccountChanged()
-                        meta.put("key",secret)
-                    }
-                    val form=cfg
-                    val saved=AccountSettings.from(db.info(),checked.address,false)
-                    val merged=if(form==null) saved else saved.copy(
-                        imapHost=form.imapHost,
-                        imapPort=form.imapPort,
-                        imapSecurity=form.imapSecurity,
-                        smtpHost=form.smtpHost,
-                        smtpPort=form.smtpPort,
-                        smtpSecurity=form.smtpSecurity
-                    )
-                    db.saveAccountSettings(checked.address,merged,false,checked.generation)
-                    val skipped=receive(db,checked.address,secret,limit,false,merged.autoCache,
-                        expected=expected)
-                    if(skipped>0) "已保存邮箱，${skipped} 封正文暂不支持" else ""
-                }else{
-                    val identity=AccountIdentity(checked.address,false,newAccountGeneration())
-                    if(!AccountSetupClaims.claim(checked.slot,identity.gen)) "账户正在添加，请稍后重试"
-                    else try{
-                        if(!db.beginPendingSetup(identity,secret)) "账户已变化，请返回重新选择"
-                        else try{
-                            db.saveAccountSettings(checked.address,resolved,false,identity.gen)
-                            val skipped=receive(db,checked.address,secret,limit,false,resolved.autoCache,expected=identity)
-                            if(!db.completeSetupPending(identity)) "账户已变化，请刷新"
-                            else if(skipped>0) "已保存邮箱，${skipped} 封正文暂不支持" else ""
-                        }catch(e:kotlinx.coroutines.CancellationException){
-                            if(db.rollbackPendingSetup(identity))MailRouting.remove(checked.address)
-                            throw e
-                        }catch(e:Exception){
-                            if(db.rollbackPendingSetup(identity))MailRouting.remove(checked.address)
-                            throw e
-                        }
-                    }finally{AccountSetupClaims.release(checked.slot,identity.gen)}
+                val expected=AccountIdentity(checked.address,checked.oauth,checked.generation)
+                if(db.identity()!=expected)
+                    return@run "账户已变化，请返回重新选择"
+                db.updateMeta{ meta ->
+                    val ident=accountIdentity(meta)
+                    if(ident!=expected || isSetupPending(meta)) throw AccountChanged()
+                    meta.put("key",secret)
                 }
+                val form=cfg
+                val saved=AccountSettings.from(db.info(),checked.address,false)
+                val merged=if(form==null) saved else saved.copy(
+                    imapHost=form.imapHost,
+                    imapPort=form.imapPort,
+                    imapSecurity=form.imapSecurity,
+                    smtpHost=form.smtpHost,
+                    smtpPort=form.smtpPort,
+                    smtpSecurity=form.smtpSecurity
+                )
+                db.saveAccountSettings(checked.address,merged,false,checked.generation)
+                val skipped=receive(db,checked.address,secret,limit,false,merged.autoCache,
+                    expected=expected)
+                if(skipped>0) "已保存邮箱，${skipped} 封正文暂不支持" else ""
             }
             when(run){
                 is SyncRun.Completed->run.value
@@ -715,10 +834,10 @@ class MainActivity: ComponentActivity(){
         }
     }
    }
-   fun sync(older:Boolean=false,id:Long=0,mark:Boolean=false):Boolean{
+   fun sync(older:Boolean=false,id:Long=0,mark:Boolean=false,singleAccounts:List<Account> = accounts):Boolean{
     if(!canStartLocalSync(busy))return false
     val targets=when{
-     id>0->accounts.filter{it.slot==(open ushr 32).toInt()}
+     id>0->singleAccounts.filter{it.slot==(open ushr 32).toInt()}
      older->visible.filter{it.more}
      else->visible
     }
@@ -729,9 +848,12 @@ class MainActivity: ComponentActivity(){
     val failures=java.util.concurrent.atomic.AtomicInteger(0)
     loadingOlder=isOlder
     olderScope=runScope
-    val onFailure: (() -> Unit)? = if(isOlder) { { failures.incrementAndGet() } } else null
+    val refreshNotice=if(!older && id==0L)newImapSyncNoticeState?.takeIf{targets.any(it::matchesAccount)} else null
+    val onFailure: (() -> Unit)? = if(isOlder || refreshNotice!=null) { { failures.incrementAndGet() } } else null
     job(if(id>0)"下载正文…" else "正在收信…",kind=if(id>0)2 else 1,
       done = {
+        if(refreshNotice!=null && failures.get()==0 && newImapSyncNoticeState?.identity==refreshNotice.identity &&
+           newImapSyncNoticeState?.slot==refreshNotice.slot)newImapSyncNoticeState=null
         if(isOlder && runScope!=null){
           val accountsNow=snapshot.accounts
           val visibleNow=accountsNow.filter{ runScope.slot < 0 || it.slot==runScope.slot }
@@ -799,6 +921,10 @@ class MainActivity: ComponentActivity(){
        else -> mailResults?.groups.orEmpty()
    }
    fun backFrom(top:String){
+       if(top=="account-form" && busy && imapVerifyVisit!=null){
+           accountForm?.let{cancelNewAccountVerification(it,true)}
+           return
+       }
        if(top=="reader" && stack.lastOrNull()=="reader" && (readerReplySession!=null || readerReplyMenuOpen)){
            val requester=readerCloseRequester
            if(requester!=null){ requester.invoke() }
@@ -911,12 +1037,11 @@ class MainActivity: ComponentActivity(){
        }
    }
    val optimisticInbox=remember { OptimisticInbox() }
-   fun batch(mails:List<Letter>,action:BatchAction,single:Boolean=false){
+   fun batch(mails:List<Letter>,action:BatchAction,single:Boolean=false,baseAccounts:List<Account> = accounts){
     if(mails.isEmpty())return
     interruptSync(action==BatchAction.TRASH)
     if(busy && activeKind!=2)return
     val multi=!single && selecting
-    val baseAccounts=accounts
     val edit=OptimisticInbox.Edit(mails,action)
     val editEpoch=++optimisticEpoch
     optimisticOps++
@@ -1252,7 +1377,7 @@ class MainActivity: ComponentActivity(){
            val headline = when {
                note.isNotEmpty() && (!busy || olderLoading) -> note
                filter.remote -> if(visible.isEmpty()) "" else if(feed.loading) "正在读取${filter.heading}…" else "已加载 ${folderResults.size} 封"
-               else -> mailboxInfo
+               else -> newImapSyncNoticeState?.displayFor(accounts,scopeSlot) ?: mailboxInfo
            }
            val pulling=if(filter.remote)feed.loading && !feed.older && feed.request>0 else busy && note=="正在收信…" && !loadingOlder
            val canPull=remember(list,header,busy,searching,user,remoteSel,feed){
@@ -1274,6 +1399,80 @@ class MainActivity: ComponentActivity(){
                (localPageData == null || (localPageData?.loadedPages == 0 &&
                    (localPageLoading || localPageSnapshot !== snapshot)))
            val showListPreparing = rememberDelayedLoading(localListPreparing, pager)
+           val prewarmAccounts=rememberUpdatedState(accounts)
+           val prewarmGroups=rememberUpdatedState(groups)
+           val prewarmScope=rememberUpdatedState(scopeSlot)
+           val prewarmAccountKey=accounts.joinToString("|"){"${it.slot}:${it.address}:${it.generation}"}
+           val prewarmScrolling=list.isScrollInProgress
+           LaunchedEffect(entryState,page,open,stack.lastOrNull(),filter,query,ready,busy,localListPreparing,scopeSlot,prewarmAccountKey,prewarmScrolling){
+               if(!inboxWarmAllowed(
+                       entryMain=entryState==AppEntryState.MAIN,
+                       route=stack.lastOrNull(),
+                       page=page,
+                       openIdentity=open,
+                       remoteFilter=filter.remote,
+                       query=query,
+                       ready=ready,
+                       busy=busy,
+                       preparing=localListPreparing,
+                       accountCount=accounts.size,
+                       scrolling=prewarmScrolling,
+                   ))return@LaunchedEffect
+               snapshotFlow{
+                   if(list.isScrollInProgress)emptyList<String>()
+                   else buildList{
+                       for(item in list.layoutInfo.visibleItemsInfo){
+                           val key=item.key as? String ?: continue
+                           add(key)
+                       }
+                   }
+               }.distinctUntilChanged().collectLatest{ keys->
+                   if(keys.isEmpty())return@collectLatest
+                   delay(150)
+                   val groupsNow=prewarmGroups.value
+                   val accountsNow=prewarmAccounts.value
+                   val scopeNow=prewarmScope.value
+                   val targets=withContext(Dispatchers.Default){
+                       val wanted=keys.toHashSet()
+                       val byKey=HashMap<String,InboxThread>()
+                       for(dayThreads in groupsNow.values){
+                           for(thread in dayThreads){
+                               if(thread.key in wanted)byKey[thread.key]=thread
+                           }
+                       }
+                       val bySlot=HashMap<Int,Account>(accountsNow.size)
+                       for(account in accountsNow)bySlot[account.slot]=account
+                       val out=ArrayList<InboxWarmTarget>()
+                       for(key in keys){
+                           val thread=byKey[key] ?: continue
+                           for(letter in thread.mails){
+                               if(scopeNow>=0 && letter.slot!=scopeNow)continue
+                               val account=bySlot[letter.slot] ?: continue
+                               val warm=InboxWarmMail(
+                                   identity=letter.identity,
+                                   slot=letter.slot,
+                                   uid=letter.uid,
+                                   sourceKey=letter.sourceKey(),
+                                   generation=account.generation,
+                                   hasBody=readerHasBodyContent(letter.body,letter.html),
+                               )
+                               out.add(InboxWarmTarget(warm,letter))
+                           }
+                       }
+                       val picked=inboxWarmSelection(out.map{it.mail},INBOX_WARM_LIMIT)
+                       val byIdentity=out.associateBy{it.mail.identity}
+                       picked.mapNotNull{byIdentity[it.identity]}
+                   }
+                   for(target in targets){
+                       val accountNow=prewarmAccounts.value.firstOrNull{it.slot==target.mail.slot} ?: break
+                       if(accountNow.generation!=target.mail.generation)break
+                       if(prewarmScope.value>=0 && target.mail.slot!=prewarmScope.value)break
+                       withContext(Dispatchers.IO){runCatching{stores.db(target.mail.slot).warmBody(target.letter,target.mail.generation)}}
+                       val after=prewarmAccounts.value.firstOrNull{it.slot==target.mail.slot}
+                       if(after==null || after.generation!=target.mail.generation)break
+                   }
+               }
+           }
            androidx.compose.material3.pulltorefresh.PullToRefreshBox(
             state=pullState,indicator={},isRefreshing=pulling,
             onRefresh={if(canPull()){if(filter.remote)feed.reload() else sync()}},modifier=Modifier.fillMaxSize()
@@ -1560,9 +1759,11 @@ class MainActivity: ComponentActivity(){
       "account-form" -> {
        val visit=accountForm
        if(visit==null){LaunchedEffect(stack.lastOrNull()){if(stack.lastOrNull()=="account-form")backFrom("account-form")}}
-       else DetailPage(visit.title, onBack={if(!busy){note="";backFrom("account-form")}}, ime=true) {
+       else DetailPage(visit.title, onBack={if(busy)cancelNewAccountVerification(visit,true) else backFrom("account-form")}, ime=true) {
         if(note.isNotEmpty())T(note,14,c=muted,m=Modifier.padding(horizontal=24.dp,vertical=8.dp),lines=3)
-        AccountSetup(visit,busy,note,google={authorize()},submit={addr,secret,c -> submitAccount(visit,addr,secret,c)})
+        AccountSetup(visit,busy,note,google={authorize()},submit={addr,secret,c -> submitAccount(visit,addr,secret,c)},
+          verifying=imapSetupCanCancel(imapSetupStage,busy,imapVerifyVisit===visit),
+          cancelVerify={cancelNewAccountVerification(visit,false)})
        }
       }
       "permission-status" -> {
@@ -1706,6 +1907,9 @@ class MainActivity: ComponentActivity(){
        if(open==0L || startIndex<0){LaunchedEffect(stack.lastOrNull(),readerReplySession==null){if(stack.lastOrNull()=="reader" && readerReplySession==null)backFrom("reader")}}
        else {
         val pagerState=rememberPagerState(initialPage=startIndex,pageCount={latestMailList.value.size})
+        var readerBodyState by remember{mutableStateOf(ReaderBodyLoadState())}
+        var readerLocalBody by remember{mutableStateOf<ReaderLocalBody?>(null)}
+        var readerRetryTick by remember{mutableIntStateOf(0)}
         val translatingIds=remember{mutableStateListOf<Long>()}
         var readerTranslationEngine by remember{mutableStateOf<String?>(null)}
         LaunchedEffect(Unit){
@@ -1741,15 +1945,16 @@ class MainActivity: ComponentActivity(){
                 val page=pagerState.settledPage
                 val mail=list.getOrNull(page)
                 val account=mail?.let{m->latestAccounts.value.firstOrNull{it.slot==m.slot}}
-                ReaderSettleKey(page,list.size,mail?.identity?:0L,mail?.sourceKey(),account?.generation)
-            }.collectLatest{ snap->
+                ReaderSettleKey(page,list.size,mail?.identity?:0L,mail?.sourceKey(),account?.generation) to readerRetryTick
+            }.collectLatest{ settled->
+                val snap=settled.first
                 val plan=readerPageSettlePlan(
                     route=stack.lastOrNull(),
                     openIdentity=latestOpen.value,
                     settledPage=snap.page,
                     listSize=snap.listSize,
                     settledIdentity=snap.identity,
-                    bodyLoaded=latestMailList.value.getOrNull(snap.page)?.body!=null,
+                    bodyLoaded=latestMailList.value.getOrNull(snap.page)?.let{readerHasBodyContent(it.body,it.html)}==true,
                 )
                 val settle=plan.settleIdentity ?: return@collectLatest
                 val target=latestMailList.value.getOrNull(snap.page) ?: return@collectLatest
@@ -1781,25 +1986,68 @@ class MainActivity: ComponentActivity(){
                     )
                 }
                 if(!stillValid())return@collectLatest
+                val bodyKey=readerBodyLoadKey(settle,sourceKey,generation) ?: return@collectLatest
+                val staleLocal=readerLocalBody
+                if(staleLocal!=null && (staleLocal.identity!=settle || staleLocal.sourceKey!=sourceKey || staleLocal.generation!=generation)){
+                    readerLocalBody=null
+                }
                 var hydrated:Letter?=null
                 if(plan.hydrateIdentity!=null){
-                    hydrated=withContext(Dispatchers.IO){runCatching{stores.db(target.slot).hydrate(target)}.getOrNull()}
+                    readerBodyState=readerBeginHydrate(readerBodyState,bodyKey)
+                    try{
+                        hydrated=withContext(Dispatchers.IO){runCatching{stores.db(target.slot).hydrate(target)}.getOrNull()}
+                    }finally{
+                        readerBodyState=readerFinishHydrate(readerBodyState,bodyKey)
+                    }
                 }
                 if(!stillValid())return@collectLatest
                 val live=latestMailList.value.getOrNull(pagerState.settledPage)?.takeIf{it.identity==settle} ?: return@collectLatest
-                val bodyPresent=if(plan.hydrateIdentity!=null) (hydrated?.body!=null || hydrated?.html!=null) else live.body!=null
-                val html=if(plan.hydrateIdentity!=null) hydrated?.html else live.html
-                when(readerPostHydrateAction(bodyPresent,needsMailLayout(html),live.unread,auto)){
+                val hydratedBody=hydrated?.body
+                val hydratedHtml=hydrated?.html
+                val hasHydrated=readerHasBodyContent(hydratedBody,hydratedHtml)
+                if(hasHydrated){
+                    readerLocalBody=ReaderLocalBody(settle,sourceKey,generation,hydratedBody,hydratedHtml)
+                }
+                val hasLive=readerHasBodyContent(live.body,live.html)
+                val bodyPresent=hasLive || hasHydrated
+                val html=if(hasLive)live.html else hydratedHtml
+                val needsLayout=if(bodyPresent) withContext(Dispatchers.Default){needsMailLayout(html)} else false
+                if(!stillValid())return@collectLatest
+                when(readerPostHydrateAction(bodyPresent,needsLayout,live.unread,auto)){
                     ReaderPostAction.SYNC->{
                         interruptSync(true)
-                        if(busy){
+                        while(stillValid() && busy){
+                            snapshotFlow{busy}.first{!it}
+                        }
+                        if(!stillValid())return@collectLatest
+                        val syncMail=latestMailList.value.getOrNull(pagerState.settledPage)?.takeIf{it.identity==settle} ?: return@collectLatest
+                        if(!busy){
+                            readerBodyState=readerClearFailed(readerBodyState,bodyKey)
+                            val started=sync(id=syncMail.uid,mark=auto && syncMail.unread,singleAccounts=latestAccounts.value)
+                            if(!started){
+                                if(stillValid())readerBodyState=readerMarkFailed(readerBodyState,bodyKey)
+                                return@collectLatest
+                            }
                             snapshotFlow{busy}.first{!it}
                             if(!stillValid())return@collectLatest
+                            val refreshed=latestMailList.value.getOrNull(pagerState.settledPage)?.takeIf{it.identity==settle} ?: return@collectLatest
+                            if(readerHasBodyContent(refreshed.body,refreshed.html)){
+                                readerBodyState=readerClearFailed(readerBodyState,bodyKey)
+                            }else{
+                                val fetched=withContext(Dispatchers.IO){runCatching{stores.db(refreshed.slot).hydrate(refreshed)}.getOrNull()}
+                                if(!stillValid())return@collectLatest
+                                val fetchedBody=fetched?.body
+                                val fetchedHtml=fetched?.html
+                                if(readerHasBodyContent(fetchedBody,fetchedHtml)){
+                                    readerLocalBody=ReaderLocalBody(settle,sourceKey,generation,fetchedBody,fetchedHtml)
+                                    readerBodyState=readerClearFailed(readerBodyState,bodyKey)
+                                }else{
+                                    readerBodyState=readerMarkFailed(readerBodyState,bodyKey)
+                                }
+                            }
                         }
-                        val syncMail=latestMailList.value.getOrNull(pagerState.settledPage)?.takeIf{it.identity==settle} ?: return@collectLatest
-                        if(!busy)sync(id=syncMail.uid,mark=auto && syncMail.unread)
                     }
-                    ReaderPostAction.MARK_READ->update(live,BatchAction.READ)
+                    ReaderPostAction.MARK_READ->batch(listOf(live),BatchAction.READ,single=true,baseAccounts=latestAccounts.value)
                     ReaderPostAction.NONE->Unit
                 }
             }
@@ -1910,6 +2158,20 @@ class MainActivity: ComponentActivity(){
              }
              return@HorizontalPager
             }
+            val liveHasContent=readerHasBodyContent(mail.body,mail.html)
+            val pageSourceKey=mail.sourceKey()
+            val localBody=if(liveHasContent)null else readerLocalBodyFor(readerLocalBody,mail.identity,pageSourceKey,pageAcc.generation)
+            val displayBody=if(liveHasContent)mail.body else localBody?.body
+            val displayHtml=if(liveHasContent)mail.html else localBody?.html
+            val bodyKey=readerBodyLoadKey(mail.identity,pageSourceKey,pageAcc.generation)
+            val singleSync=busy && activeKind==2
+            val bodyDecision=readerBodyDecision(
+                hasContent=readerHasBodyContent(displayBody,displayHtml),
+                hasPreview=!mail.preview.isNullOrBlank(),
+                hydrating=bodyKey!=null && readerBodyState.hydrating==bodyKey,
+                downloading=singleSync,
+                failed=bodyKey!=null && readerBodyState.failed==bodyKey,
+            )
             var details by remember(pageAcc.owner,pageAcc.generation,pageAcc.oauth,mail.identity,mail.messageId,mail.title,mail.body,mail.html){mutableStateOf(false)}
             val pageTranslating=mail.identity in translatingIds
             val googleActive=pageTranslating && readerTranslationEngine=="google"
@@ -1957,7 +2219,7 @@ class MainActivity: ComponentActivity(){
                toast.show("已复制到剪贴板")
               }else note="复制失败，请长按正文手动选择"
              }
-             if(note.isNotEmpty())T(note,14,c=muted,lines=3)
+             if(note.isNotEmpty() && !singleSync)T(note,14,c=muted,lines=3)
              // freshSuccess is true only for a real freshly completed run (never full cache hits).
              // Mode switches do not restart this 2s delay because the keys exclude the display mode.
              val freshTranslationSuccess=(aiActive && aiState.freshSuccess) || (googleActive && googleState.freshSuccess)
@@ -2052,8 +2314,7 @@ class MainActivity: ComponentActivity(){
               }
              }
             }
-             val markup=mail.html
-             val downloading=busy && note=="下载正文…"
+             val markup=displayHtml
              // Original mode restores rich HTML even when AI was rendering a plain-text plan.
              val aiPlainMode=aiTranslated && aiState.plan!=null && !aiState.plan!!.rich
              val plainRenderBranch=markup.isNullOrBlank() || aiPlainMode
@@ -2078,10 +2339,32 @@ class MainActivity: ComponentActivity(){
                  value=Triple(plainBiToken,true,text)
              }
              val plainBiReady=plainBiState.first==plainBiToken && plainBiState.second
-             if(mail.body==null){
-              if(downloading)T("正在下载正文…",14,c=muted) else Action("下载正文",!busy){sync(id=mail.uid)}
-             }else if(needsMailLayout(markup) && downloading){
-              T("正在更新排版…",14,c=muted)
+             if(bodyDecision.view!=ReaderBodyView.CONTENT){
+              if(bodyDecision.showPreview){
+               val previewText=mail.preview.orEmpty()
+               if(previewText.isNotBlank())T(previewText,size,c=muted,lines=8)
+              }
+              when(bodyDecision.view){
+               ReaderBodyView.LOADING_LOCAL->{
+                val showLocalHint=rememberDelayedLoading(bodyDecision.showStatus,bodyKey to ReaderBodyView.LOADING_LOCAL)
+                if(showLocalHint)T("正在读取正文…",14,c=muted)
+               }
+               ReaderBodyView.DOWNLOADING->{
+                val showDownloadHint=rememberDelayedLoading(bodyDecision.showStatus,bodyKey to ReaderBodyView.DOWNLOADING)
+                if(showDownloadHint)T("正在下载正文…",14,c=muted)
+               }
+               ReaderBodyView.FAILED->Action("重试下载正文",!busy && bodyKey!=null){
+                if(bodyKey!=null){
+                 readerBodyState=readerClearFailed(readerBodyState,bodyKey)
+                 readerRetryTick++
+                }
+               }
+               ReaderBodyView.WAITING->{
+                val showWaitHint=rememberDelayedLoading(bodyKey!=null,bodyKey to ReaderBodyView.WAITING)
+                if(showWaitHint)T("正在读取正文…",14,c=muted)
+               }
+               else->Unit
+              }
              }else{
               // Engine loading, Google and AI modes share this HtmlReader call site, so resolving
               // the engine or receiving translation chunks never disposes or recreates the WebView.
@@ -2092,8 +2375,8 @@ class MainActivity: ComponentActivity(){
                   aiValues=if(aiTranslated)aiState.values else null,
                   aiComplete=aiTranslated && aiState.complete,
                   aiFailed=aiTranslated && aiState.localError.isNotEmpty(),
-                  fallbackContent=mail.body,
-                  onRedownload={sync(id=mail.uid)},
+                  fallbackContent=displayBody,
+                  onRedownload={sync(id=mail.uid,singleAccounts=latestAccounts.value)},
                   bilingual=biSelected){ }
               else {
                val biText=if(plainBiReady)plainBiState.third else null
@@ -2103,9 +2386,9 @@ class MainActivity: ComponentActivity(){
                }else{
                 if(showUnpaired)T("原文与译文暂无法可靠配对，当前仍显示译文",13,c=muted,lines=3)
                 androidx.compose.foundation.text.selection.SelectionContainer{T(when{
-                    googleTranslated->googleDisplayPlain(mail.body,googleState.plan,googleState.result)
-                    aiTranslated->aiDisplayPlain(mail.body,aiState.plan,aiState.values)
-                    else->mail.body
+                    googleTranslated->googleDisplayPlain(mail.body.orEmpty(),googleState.plan,googleState.result)
+                    aiTranslated->aiDisplayPlain(mail.body.orEmpty(),aiState.plan,aiState.values)
+                    else->displayBody.orEmpty()
                 },size,lines=Int.MAX_VALUE)}
                }
               }
@@ -2261,13 +2544,15 @@ class MainActivity: ComponentActivity(){
          entries=stack.map{route->androidx.navigation3.runtime.NavEntry(route){render(route)}},
          entryDecorators=listOf(navDecorator)
      )
+     val committingImap=stack.lastOrNull()=="account-form" && imapSetupStage==ImapSetupStage.COMMITTING
      com.itos.coui.navigation3.PredictiveBackNavDisplay(
          entries=navEntries,
-         backHandlerEnabled=readerReplySession==null && !readerReplyMenuOpen,
+         backHandlerEnabled=readerReplySession==null && !readerReplyMenuOpen && !committingImap,
          preset=if(backPreset=="aosp") com.itos.coui.navigation3.CouiBackPreset.AOSP else com.itos.coui.navigation3.CouiBackPreset.CHATGPT,
          usePredictiveTransition={ _, _ -> predictiveBack },
          onBack={backFrom(stack.lastOrNull()?:"home")}
      )
+     BackHandler(enabled=committingImap){ /* Wait for publication before navigating. */ }
      folderConfirm?.let{(action,items)->
          val deleting=action==FolderAction.DELETE
          val many=items.size>1
@@ -2311,10 +2596,14 @@ class MainActivity: ComponentActivity(){
     }
     AppEntryState.ADD_ACCOUNT -> {
      val visit = onboardingForm
-     val exit: () -> Unit = { if (!busy) this@MainActivity.finish() }
+     val exit: () -> Unit = {
+      if(busy)cancelNewAccountVerification(visit,true) else this@MainActivity.finish()
+     }
      BackHandler(enabled = true) { exit() }
      DetailPage(visit.title, onBack = exit, ime = true) {
-      AccountSetup(visit,busy,note,google={authorize()},submit={addr,secret,c -> submitAccount(visit,addr,secret,c)})
+      AccountSetup(visit,busy,note,google={authorize()},submit={addr,secret,c -> submitAccount(visit,addr,secret,c)},
+          verifying=imapSetupCanCancel(imapSetupStage,busy,imapVerifyVisit===visit),
+          cancelVerify={cancelNewAccountVerification(visit,false)})
      }
     }
     AppEntryState.LOADING -> {
@@ -2325,7 +2614,7 @@ class MainActivity: ComponentActivity(){
     AppEntryState.LOAD_FAILED -> {
      Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
       Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-       T("本地邮件读取失败", 15, c = muted)
+       T(if(newImapSyncNoticeState!=null)"邮箱已保存，本地邮件读取失败" else "本地邮件读取失败", 15, c = muted)
        Action("重试", true) { if (!ready && !busy) { busy = true; initialAttempt++ } }
       }
      }

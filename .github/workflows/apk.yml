@@ -76,6 +76,14 @@ jobs:
             echo '== tools/test_layout169.py (source gates, not device/functional tests) =='
             python3 -B tools/test_layout169.py -v
           } 2>&1 | tee -a evaluation/tool-tests.log
+      - name: Run mail 170 source gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo '== tools/test_mail170.py (source gates, not device/functional tests) =='
+            python3 -B tools/test_mail170.py -v
+          } 2>&1 | tee -a evaluation/tool-tests.log
       - name: Build and check APK
         id: build
         shell: bash

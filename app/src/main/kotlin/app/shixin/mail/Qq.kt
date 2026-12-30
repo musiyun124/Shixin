@@ -33,7 +33,10 @@ internal fun <R> withInbox(user:String,key:String,mode:Int,cfg:AccountSettings?,
  try { action(f) } finally { runCatching { f.close(false) } }
 }
 internal fun <R> withMailStore(user:String,key:String,action:(IMAPStore)->R):R = withMailStore(user,key,null,action)
-internal fun <R> withMailStore(user:String,key:String,explicit:AccountSettings?,action:(IMAPStore)->R):R {
+internal fun <R> withMailStore(user:String,key:String,explicit:AccountSettings?,action:(IMAPStore)->R):R = withMailStore(user,key,explicit,null,action)
+// Verification-only overload: explicit cfg stays off MailRouting, and the session
+// owns cancellable socket factories plus an asynchronously closed store/socket set.
+internal fun <R> withMailStore(user:String,key:String,explicit:AccountSettings?,verify:ImapVerifySession?,action:(IMAPStore)->R):R {
  val cfg=explicit ?: MailRouting.of(user)
  val host=cfg.imapHost.ifBlank{AccountSettings.defaults(user).imapHost.ifBlank{error("unsupported")}}
  val ssl=cfg.imapSecurity==MailSecurity.SSL
@@ -41,29 +44,56 @@ internal fun <R> withMailStore(user:String,key:String,explicit:AccountSettings?,
  val props=Properties().apply{
   setProperty("$prefix.ssl.checkserveridentity","true")
   setProperty("$prefix.ssl.protocols","TLSv1.3 TLSv1.2")
-  setProperty("$prefix.connectiontimeout","12000")
+  setProperty("$prefix.connectiontimeout",if(verify!=null) IMAP_VERIFY_CONNECT_TIMEOUT_MS.toString() else "12000")
   setProperty("$prefix.timeout","18000")
-  setProperty("$prefix.writetimeout","12000")
+  // A write timeout wraps sockets in WriteTimeoutSocket and can abandon a
+  // blocked worker early; verification relies on session close/cancel instead.
+  if(verify==null)setProperty("$prefix.writetimeout","12000")
   setProperty("$prefix.peek","true")
   // QQ may report an invalid BODYSTRUCTURE size (often 0) for single-part HTML
   // messages; JavaMail otherwise caps the stream there and returns an empty body.
   setProperty("$prefix.ignorebodystructuresize","true")
   if(!ssl){setProperty("mail.imap.starttls.enable","true");setProperty("mail.imap.starttls.required","true")}
+  if(verify!=null){
+   val tls=ImapTrackingSslSocketFactory(verify)
+   val plain=ImapTrackingSocketFactory(verify)
+   put("mail.imap.ssl.socketFactory",tls)
+   put("mail.imaps.ssl.socketFactory",tls)
+   if(ssl)put("mail.imaps.socketFactory",tls) else put("mail.imap.socketFactory",plain)
+   setProperty("mail.imap.ssl.checkserveridentity","true")
+   setProperty("mail.imaps.ssl.checkserveridentity","true")
+   setProperty("mail.imap.ssl.protocols","TLSv1.3 TLSv1.2")
+   setProperty("mail.imaps.ssl.protocols","TLSv1.3 TLSv1.2")
+   setProperty("mail.imap.ssl.socketFactory.fallback","false")
+   setProperty("mail.imaps.ssl.socketFactory.fallback","false")
+   setProperty("mail.imap.socketFactory.fallback","false")
+   setProperty("mail.imaps.socketFactory.fallback","false")
+  }
  }
  val store:IMAPStore=if(ssl) IMAPSSLStore(Session.getInstance(props),URLName("imaps",host,cfg.imapPort,null,null,null))
    else IMAPStore(Session.getInstance(props),URLName("imap",host,cfg.imapPort,null,null,null))
+ if(verify!=null){
+  verify.ensureActive()
+  if(!verify.attach{runCatching{store.close()}})throw ImapVerifyCancelled()
+ }
  try{
   store.connect(host,cfg.imapPort,user,key)
+  if(verify!=null)verify.ensureActive()
   if(host.endsWith("163.com",true) && store.hasCapability("ID"))store.id(mapOf("name" to "Shixin","version" to "0.6.0","vendor" to "Shixin","os" to "Android"))
+  if(verify!=null)verify.ensureActive()
   return action(store)
- }finally{runCatching { store.close() }}
+ }finally{
+  if(verify==null)runCatching { store.close() }
+ }
 }
-internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eager:Boolean,one:Long=0,mark:Boolean=false,expected:AccountIdentity?=null,source:Letter?=null):Int {
+internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eager:Boolean,one:Long=0,mark:Boolean=false,expected:AccountIdentity?=null,source:Letter?=null,cancelled:()->Boolean={false}):Int {
  val initial=db.info()
  val ident=accountIdentity(initial) ?: throw AccountChanged()
  if(ident.user!=user || ident.oauth) throw AccountChanged()
  if(expected!=null && ident!=expected) throw AccountChanged()
+ if(cancelled())throw java.util.concurrent.CancellationException()
  return withInbox(user,key,if(one>0&&mark) Folder.READ_WRITE else Folder.READ_ONLY) { f ->
+   if(cancelled())throw java.util.concurrent.CancellationException()
    val meta=db.info();val validity=f.uidValidity;require(validity>0)
    val reset=meta.optLong("v")!=validity
    if(one>0){
@@ -71,11 +101,13 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
     // One-message body downloads need only that row; avoid decrypting the whole mailbox.
     val row=db.find(one)?:throw AccountChanged()
     if(source!=null && !row.sameSource(source))throw AccountChanged()
+    if(cancelled())throw java.util.concurrent.CancellationException()
     val msg=f.getMessageByUID(one)?:error("missing")
     val content=text(msg)
     if(content==null||(content.plain.isBlank()&&!hasRenderableMailHtml(content.html)))return@withInbox 1
     val knownSize=msg.size.takeIf{it>0}?.toLong()
     val base=row.copy(rawSize=row.rawSize?:knownSize)
+    if(cancelled())throw java.util.concurrent.CancellationException()
     if(mark)msg.setFlag(Flags.Flag.SEEN,true)
     db.saveBody(ident,base,content,mark);return@withInbox 0
    }
@@ -85,16 +117,19 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
    val old=if(reset)emptyMap() else db.findAll(messages.map { f.getUID(it) })
    var skipped=0
    val rows=messages.map{m->
+    if(cancelled())throw java.util.concurrent.CancellationException()
     val id=f.getUID(m);require(id>0);val prior=old[id]
     val envelope=Letter(id,m.from?.firstOrNull()?.let{(it as? javax.mail.internet.InternetAddress)?.toUnicodeString()?:it.toString()}?:"未知发件人",m.subject?:"无主题",m.sentDate?.time?:0,!m.isSet(Flags.Flag.SEEN),m.isSet(Flags.Flag.FLAGGED),slot=db.slot,replyTo=runCatching{(m.replyTo?.singleOrNull() as? javax.mail.internet.InternetAddress)?.address}.getOrNull().orEmpty(),messageId=(m as? com.sun.mail.imap.IMAPMessage)?.messageID.orEmpty(),rawSize=m.size.takeIf{it>0}?.toLong(),rawSizeApprox=false)
     val reuse=prior!=null && prior.sameSource(envelope) && db.hasBody(prior)
     val body=if(reuse)null else if(eager){
-     val fetched=runCatching{text(m)}.getOrNull()?.takeIf{it.plain.isNotBlank()||hasRenderableMailHtml(it.html)}
+     val fetched=(try{text(m)}catch(e:java.util.concurrent.CancellationException){throw e}catch(e:Exception){null})?.takeIf{it.plain.isNotBlank()||hasRenderableMailHtml(it.html)}
+     if(cancelled())throw java.util.concurrent.CancellationException()
      if(fetched==null)skipped++
      fetched
     }else null
     if(body==null)envelope else envelope.copy(body=body.plain,html=body.html)
    }
+   if(cancelled())throw java.util.concurrent.CancellationException()
    val synced=JSONObject().put("v",validity)
    if(anchor==null)synced.put("last",System.currentTimeMillis())
    if(older||oldest==null)synced.put("more",start>1)

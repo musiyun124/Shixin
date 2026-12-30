@@ -63,6 +63,7 @@ internal class Accounts(private val ctx:Context){
  suspend fun fetch(targets:List<Account>,secret:String,limit:Int,older:Boolean,full:Boolean,id:Long,mark:Boolean,onFailure:(()->Unit)?=null):String=coroutineScope{
   targets.chunked(3).flatMap{batch->batch.map{acc->async(Dispatchers.IO){
    val name=acc.address.substringAfter('@')
+   val cancelled={ !isActive }
    try{
     val cache=db(acc.slot)
     val auto=acc.autoCache
@@ -77,7 +78,7 @@ internal class Accounts(private val ctx:Context){
       try{
        val source=if(id>0)acc.messages.firstOrNull { it.uid==id } ?: throw AccountChanged() else null
        val skipped=if(ident.oauth) GoogleMail.authorized(ctx,acc.address).sync(cache,acc.address,limit,older,auto,id,mark,expected=expected,source=source)
-        else receive(cache,acc.address,secret.ifEmpty{info.getString("key")},limit,older,auto,id,mark,expected=expected,source=source)
+        else receive(cache,acc.address,secret.ifEmpty{info.getString("key")},limit,older,auto,id,mark,expected=expected,source=source,cancelled=cancelled)
        status.markSuccess(acc.owner)
        if(id==0L && !older) status.setCachePending(acc.owner,false)
        skipped
@@ -98,3 +99,5 @@ internal class Accounts(private val ctx:Context){
   }}.awaitAll()}.filter{it.isNotEmpty()}.joinToString("；")
  }
 }
+internal suspend fun Accounts.syncNewImapAccount(slot:Int,expected:AccountIdentity,limit:Int):String=
+ newImapFirstSync(this,slot,expected,limit)

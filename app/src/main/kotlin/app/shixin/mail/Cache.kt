@@ -42,7 +42,9 @@ internal class Cache(ctx:Context,val slot:Int){
   val before=accountIdentity(meta)
   transform(meta)
   put(0,meta.toString())
-  MailDataBus.bump(slot,if(before==accountIdentity(meta))emptySet() else null)
+  val after=accountIdentity(meta)
+  if(before!=after)clearBodyMemoryLocked()
+  MailDataBus.bump(slot,if(before==after)emptySet() else null)
  }}
  fun info():JSONObject=synchronized(lock){db.rawQuery("SELECT data FROM entries WHERE id=0",null).use{if(it.moveToFirst())JSONObject(decode(0,it.getBlob(0))) else JSONObject()}}
  fun identity():AccountIdentity?=synchronized(lock){accountIdentity(info())}
@@ -92,6 +94,15 @@ internal class Cache(ctx:Context,val slot:Int){
   if(cached.key!=mail.sourceKey()){
    forgetBodyLocked(mail.uid)
    return mail
+  }
+  return mail.copy(body=cached.plain,html=cached.html)
+ }
+ // Memory fast path for callers that already validated the stored envelope source.
+ private fun memoryBodyLocked(mail:Letter):Letter?{
+  val cached=bodyMemory[mail.uid] ?: return null
+  if(cached.key!=mail.sourceKey()){
+   forgetBodyLocked(mail.uid)
+   return null
   }
   return mail.copy(body=cached.plain,html=cached.html)
  }
@@ -254,6 +265,8 @@ internal class Cache(ctx:Context,val slot:Int){
   if(mail.uid<=0)return@synchronized null
   val envelope=findEnvelopeLocked(mail.uid) ?: return@synchronized null
   if(!envelope.sameSource(mail))return@synchronized null
+  val memory=memoryBodyLocked(envelope)
+  if(memory!=null)return@synchronized memory
   val body=readStoredBodyLocked(envelope) ?: return@synchronized null
   rememberBodyLocked(envelope,body.plain,body.html)
   envelope.copy(body=body.plain,html=body.html)
@@ -263,9 +276,33 @@ internal class Cache(ctx:Context,val slot:Int){
   if(mail.uid<=0)return@synchronized null
   val envelope=findEnvelopeLocked(mail.uid) ?: return@synchronized null
   if(!envelope.sameSource(mail))return@synchronized null
+  val memory=memoryBodyLocked(envelope)
+  if(memory!=null){
+   if(!readerHasBodyContent(memory.body,memory.html))return@synchronized null
+   MailDataBus.bump(slot,listOf(envelope.uid))
+   return@synchronized memory
+  }
   val body=readStoredBodyLocked(envelope) ?: return@synchronized null
+  if(!readerHasBodyContent(body.plain,body.html))return@synchronized null
   rememberBodyLocked(envelope,body.plain,body.html)
-  MailDataBus.bump(slot,listOf(mail.uid))
+  MailDataBus.bump(slot,listOf(envelope.uid))
+  envelope.copy(body=body.plain,html=body.html)
+ }
+ // Silent local prewarm for visible inbox rows: decrypts an already stored body into the
+ // bounded LRU without publishing a bus event, marking read, writing or touching the network.
+ fun warmBody(mail:Letter,expectedGeneration:String):Letter? = synchronized(lock){
+  if(mail.uid<=0)return@synchronized null
+  val meta=info()
+  if(!warmBodyAllowed(isPublishedAccount(meta),accountIdentity(meta)?.gen,expectedGeneration))return@synchronized null
+  // Skip legacy rows: the ordinary envelope lookup may migrate them on disk.
+  val envelope=readIndexLocked(mail.uid) ?: return@synchronized null
+  if(!envelope.sameSource(mail))return@synchronized null
+  if(readerHasBodyContent(mail.body,mail.html))return@synchronized mail
+  val memory=memoryBodyLocked(envelope)
+  if(memory!=null)return@synchronized memory.takeIf{readerHasBodyContent(it.body,it.html)}
+  val body=readStoredBodyLocked(envelope) ?: return@synchronized null
+  if(!readerHasBodyContent(body.plain,body.html))return@synchronized null
+  rememberBodyLocked(envelope,body.plain,body.html)
   envelope.copy(body=body.plain,html=body.html)
  }
  // Full-text search decrypts only the plain body rows it needs.

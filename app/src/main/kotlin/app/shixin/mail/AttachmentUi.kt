@@ -148,7 +148,6 @@ private suspend fun <T> fileCache(block: CoroutineScope.() -> T): T? = withConte
     val vault = remember { LocalVault.get(context) }
     var files by remember { mutableStateOf<List<RemoteFile>?>(null) }
     var attempt by remember { mutableIntStateOf(0) }
-    var listing by remember { mutableStateOf(false) }
     var shown by remember { mutableIntStateOf(10) }
     var progress by remember { mutableStateOf("") }
     var running by remember { mutableStateOf(false) }
@@ -166,7 +165,7 @@ private suspend fun <T> fileCache(block: CoroutineScope.() -> T): T? = withConte
             if (running && activeJob.token==token && activeJob.job?.isCancelled != true) progress=text
         }
     }
-    val ready=enabled && !listing && !running
+    val ready=enabled && !running
     DisposableEffect(Unit) {
         onDispose {
             activeJob.job?.cancel()
@@ -207,7 +206,6 @@ private suspend fun <T> fileCache(block: CoroutineScope.() -> T): T? = withConte
         }
         error=""
         notice=""
-        val ticker = launch { delay(400); listing = true }
         try {
             val listed = withContext(Dispatchers.IO) { source().list() }
             fileCache {
@@ -219,7 +217,6 @@ private suspend fun <T> fileCache(block: CoroutineScope.() -> T): T? = withConte
         }
         catch (e:CancellationException) { throw e }
         catch (e:Exception) { ensureActive(); error=trouble(e) }
-        finally { ticker.cancel(); listing=false }
     }
     fun begin(file:RemoteFile, view:Boolean) {
         if (!enabled || running || activeJob.job?.isActive == true) return
@@ -356,7 +353,6 @@ private suspend fun <T> fileCache(block: CoroutineScope.() -> T): T? = withConte
         val list=files
         val status = when {
             cancelling -> "正在取消，请稍候…"
-            listing -> "正在获取附件列表…"
             else -> progress
         }
         if(status.isNotEmpty()) Text(text=status,kind=CouiTextKind.ItemSummary,color=colors.onSurfaceVariant)

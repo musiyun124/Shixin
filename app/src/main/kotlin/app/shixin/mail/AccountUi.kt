@@ -216,7 +216,8 @@ private enum class MailboxAction { Update, Remove }
 
 @Composable internal fun AccountSetup(
     target: AccountFormTarget, busy: Boolean, status: String,
-    google: () -> Unit, submit: (String, String, AccountSettings) -> Unit
+    google: () -> Unit, submit: (String, String, AccountSettings) -> Unit,
+    verifying: Boolean = false, cancelVerify: () -> Unit = {}
 ) {
     var address by remember(target) { mutableStateOf(target.fixedAddress.orEmpty()) }
     var code by remember(target) { mutableStateOf("") }
@@ -318,6 +319,10 @@ private enum class MailboxAction { Update, Remove }
                 smtpHost = smtpHost.ifBlank { base.smtpHost }, smtpPort = smtpPort.toIntOrNull() ?: base.smtpPort, smtpSecurity = smtpSec
             ) else base
             submit(address.trim(), code, cfg)
+        }
+        if (verifying) {
+            Action("取消验证", enabled = true, primary = false,
+                modifier = Modifier.fillMaxWidth()) { cancelVerify() }
         }
     }
     if (status.isNotBlank()) {

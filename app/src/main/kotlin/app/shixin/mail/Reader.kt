@@ -28,7 +28,6 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
-import java.util.concurrent.atomic.AtomicLong
 import kotlin.coroutines.resume
 
 @Composable internal fun HtmlReader(
@@ -40,53 +39,127 @@ import kotlin.coroutines.resume
     bilingual:Boolean=false,
     fallback:()->Unit
 ){
- val height=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
- val dark=androidx.compose.foundation.isSystemInDarkTheme()
- val app=LocalContext.current.applicationContext
- val policy=remember(html){app.getSharedPreferences("sample",0).getInt("remoteImages",2)}
- var remote by remember(html){mutableStateOf(policy==2 || (policy==1 && runCatching{val cm=requireNotNull(app.getSystemService(android.net.ConnectivityManager::class.java));cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true}.getOrDefault(false)))}
- val renderKey=remember(html,remote){renderCacheKey(html,remote)}
- val memoryHit=remember(owner,renderKey){RenderMemoryCache.shared.get(owner,renderKey)}
- var fromCache by remember(owner,renderKey){mutableStateOf(memoryHit!=null)}
- var loading by remember(owner,renderKey){mutableStateOf(memoryHit==null)}
- val result by key(owner,renderKey,html,remote,vault){produceState<RenderedMail?>(memoryHit,owner,renderKey,html,remote,vault){
-  if(memoryHit!=null){
-   fromCache=true
-   value=memoryHit
-   loading=false
-   return@produceState
+ // produceState keys restart a coroutine, not its remembered value. Isolate the entire
+ // document, including pending links, WebViews, translation state and image consent.
+ key(owner,html){
+  val source=if(html.startsWith(MAIL_HTML_VERSION))html else {
+   // pictures() resolves references; it does not sanitize legacy HTML.
+   val sanitized by produceState<String?>(null,html){
+    value=try{
+     withContext(Dispatchers.Default){parseBody(html,true).html.orEmpty()}
+    }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){""}
+   }
+   sanitized
   }
-  loading=true
+  if(source==null){
+   if(rememberDelayedLoadingHint(true,owner,html))T("正在加载正文…",13)
+   return@key
+  }
+  if(source.isEmpty()){
+   LaunchedEffect(Unit){fallback()}
+   ReaderFallback(fallbackContent,size,onRedownload,failed=true)
+   return@key
+  }
+  ReaderDocument(source,size,owner,vault,googlePlan,googleResult,aiPlan,aiValues,
+   aiComplete,aiFailed,fallbackContent,onRedownload,bilingual,fallback)
+ }
+}
+
+@Composable private fun rememberReaderLoad(
+ owner:String,html:String,remote:Boolean,vault:LocalVault,enabled:Boolean,
+):ReaderLoad{
+ if(!enabled)return ReaderLoad.Idle
+ val memory=remember(owner,html,remote){RenderMemoryCache.shared.get(owner,renderCacheKey(html,remote))}
+ if(memory!=null)return ReaderLoad.Loaded(memory,true)
+ val state by produceState<ReaderLoad>(ReaderLoad.Loading,owner,html,remote,vault){
   try{
    val loaded=loadSharedRender(owner,html,remote,vault)
    kotlinx.coroutines.currentCoroutineContext().ensureActive()
-   fromCache=loaded.second
-   value=loaded.first
+   value=ReaderLoad.Loaded(loaded.first,loaded.second)
   }catch(e:kotlinx.coroutines.CancellationException){throw e}catch(e:Exception){
    kotlinx.coroutines.currentCoroutineContext().ensureActive()
-   if(value==null)fallback()
-  }finally{loading=false}
- }}
- if(policy!=3 && html.contains("data-sx=\"https",true) && !remote)Action("加载本封图片"){remote=true}
- val showLoadingHint=rememberDelayedLoadingHint(readerPendingHintActive(loading && result==null,fromCache),renderKey,owner,fromCache)
- if(showLoadingHint)T("正在排版…",13)
- val rendered=result
- val emptyRendered=remember(rendered?.content){rendered!=null && !hasRenderableMailHtml(rendered.content)}
- if(rendered==null || emptyRendered){
-  if(emptyRendered || (!loading && fallbackContent!=null)){
-   Column(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-    if(fallbackContent.isNullOrBlank()){
-     T("正文为空或尚未下载",13,c=colors.onSurfaceVariant,lines=2)
-     if(onRedownload!=null)Action("重新下载"){onRedownload()}
-    }else{
-     T(if(emptyRendered)"排版为空，已显示纯文本" else "排版加载失败，已显示纯文本",13,c=colors.onSurfaceVariant,lines=2)
-     androidx.compose.foundation.text.selection.SelectionContainer{T(fallbackContent,size,lines=Int.MAX_VALUE)}
-    }
+   value=ReaderLoad.Failed
+  }
+ }
+ return state
+}
+
+@Composable private fun ReaderFallback(text:String?,size:Int,onRedownload:(()->Unit)?,failed:Boolean){
+ Column(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
+  if(text.isNullOrBlank()){
+   T(if(failed)"正文加载失败" else "正文为空或尚未下载",13,c=colors.onSurfaceVariant,lines=2)
+   if(onRedownload!=null)Action("重新下载"){onRedownload()}
+  }else{
+   androidx.compose.foundation.text.selection.SelectionContainer{T(text,size,lines=Int.MAX_VALUE)}
+  }
+ }
+}
+
+@Composable private fun ReaderDocument(
+ html:String,size:Int,owner:String,vault:LocalVault,
+ googlePlan:GooglePlan?,googleResult:GoogleResult?,aiPlan:TextPlan?,aiValues:List<String>?,
+ aiComplete:Boolean,aiFailed:Boolean,fallbackContent:String?,onRedownload:(()->Unit)?,
+ bilingual:Boolean,fallback:()->Unit,
+){
+ val height=androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp
+ val dark=androidx.compose.foundation.isSystemInDarkTheme()
+ val app=LocalContext.current.applicationContext
+ val policy=remember{app.getSharedPreferences("sample",0).getInt("remoteImages",2)}
+ val hasRemoteImages=remember{readerHasRemoteImages(html)}
+ var remote by remember{
+  val wifi=policy==1 && hasRemoteImages && runCatching{
+   val cm=requireNotNull(app.getSystemService(android.net.ConnectivityManager::class.java))
+   cm.getNetworkCapabilities(cm.activeNetwork)?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true
+  }.getOrDefault(false)
+  mutableStateOf(readerRemoteImagesAllowed(policy,wifi))
+ }
+ val needRemote=readerNeedsRemoteRender(remote,hasRemoteImages)
+ val remoteState=rememberReaderLoad(owner,html,true,vault,needRemote)
+ val remoteLoaded=remoteState as? ReaderLoad.Loaded
+ // Choose a single local first page: simple mail is ready immediately; desktop and CID
+ // layouts resolve locally without waiting for the network or loading a throwaway WebView.
+ val needsLocal=remember{readerRequiresLocalLayout(html)}
+ val localState=rememberReaderLoad(owner,html,false,vault,needsLocal && remoteLoaded==null)
+ val localLoaded=localState as? ReaderLoad.Loaded
+ val preview=remember{readerSafePreview(html)}
+ // Pin a surviving local document if its remote replacement fails, even after the local
+ // producer has been disposed. The pin lasts only for this keyed mail.
+ var retained by remember{mutableStateOf<ReaderBaseVariant?>(null)}
+ val displayed=retained?.render ?: readerDisplayedRender(needRemote,remoteLoaded?.mail,localLoaded?.mail,
+  preview.takeUnless{localState is ReaderLoad.Loading})
+ val pendingContent=localState is ReaderLoad.Loading || remoteState is ReaderLoad.Loading
+ val fromCache=(remoteLoaded ?: localLoaded)?.fromCache==true
+ val renderedContent=displayed?.content
+ // A previous false result must never unmount a new image/translation layer, even for one frame.
+ val renderedHasContent by key(renderedContent){
+  produceState<Boolean?>(null,renderedContent){
+   value=renderedContent!=null && withContext(Dispatchers.Default){readerRenderHasVisibleContent(renderedContent)}
+  }
+ }
+ val manual=readerManualImageActionAllowed(policy,remote,hasRemoteImages)
+ if(manual)Action("加载本封图片"){remote=true}
+ val showSlowHint=rememberDelayedLoadingHint(
+  readerSlowLoadHintActive(displayed!=null && renderedHasContent!=false,pendingContent,fromCache),
+  owner,html,remote
+ )
+ if(showSlowHint)T("正在加载正文…",13)
+ if(displayed==null || renderedHasContent==false){
+  if(pendingContent)return
+  when(val reason=readerMissingPage(policy,remote,hasRemoteImages,localState is ReaderLoad.Failed)){
+   ReaderMissingPage.BLOCKED->T("已按设置不加载远程图片",13,c=colors.onSurfaceVariant)
+   ReaderMissingPage.MANUAL->Unit // The per-mail action above is the only prompt.
+   ReaderMissingPage.IMAGE_FAILED->T("远程图片加载失败",13,c=colors.onSurfaceVariant)
+   ReaderMissingPage.EMPTY,ReaderMissingPage.FAILED->{
+    val failed=reason==ReaderMissingPage.FAILED
+    if(failed)LaunchedEffect(Unit){fallback()}
+    ReaderFallback(fallbackContent,size,onRedownload,failed)
+    return
    }
   }
+  if(!fallbackContent.isNullOrBlank())ReaderFallback(fallbackContent,size,null,false)
   return
  }
- val baseContent=rendered.content
+ val baseContent=displayed.content
  // Rich bilingual projection: builds its own HTML snapshot without touching incremental node indices.
  // When closed or invalid, shownContent stays/restores translated-only.
  val biInputToken=remember(baseContent,googlePlan,googleResult,aiPlan,aiValues,aiComplete,bilingual){Any()}
@@ -106,53 +179,58 @@ import kotlin.coroutines.resume
  var shownContent by remember(baseContent){mutableStateOf(baseContent)}
  val renderGeneration=remember(baseContent){GoogleRequestGeneration()}
  BoxWithConstraints(Modifier.fillMaxWidth()) {
- val designWidth=rendered.designWidth
+ val designWidth=displayed.designWidth
  val viewport=if(designWidth!=null && designWidth>maxWidth.value) "width=$designWidth" else "width=device-width,initial-scale=1"
- key(baseContent,size,viewport,dark){
-  val content:String=(if(bilingual)bilingualGate.html else null)?:shownContent
-  var reloadTick by remember{mutableIntStateOf(0)}
-  val page=remember(content,size,viewport,reloadTick,dark){WebPage(mailHtml(content,size,viewport,dark,googleIncrementalNonce()))}
-  val isBiProjection=bilingual && bilingualGate.html!=null
-  val isBase=content==baseContent && !isBiProjection
-  val context = LocalContext.current
-  var pendingLink by remember { mutableStateOf<Uri?>(null) }
-  pendingLink?.let { link ->
-   Confirm("在浏览器打开外部链接？", link.toString(), "打开", { pendingLink = null }) {
-    pendingLink = null
-    runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, link).addCategory(Intent.CATEGORY_BROWSABLE)) }
+ val content:String=(if(bilingual)bilingualGate.html else null)?:shownContent
+ var reloadTick by remember(baseContent){mutableIntStateOf(0)}
+ val isBiProjection=bilingual && bilingualGate.html!=null
+ val isBase=content==baseContent && !isBiProjection
+ // A base variant belongs to one concrete document revision and viewport. New WebViews
+ // always get a fresh nonce, including when returning from a completed bilingual projection.
+ val baseVariant=remember(displayed,size,viewport,dark,reloadTick,retained){
+  retained?.takeIf{it.matches(size,viewport,dark,reloadTick)} ?: ReaderBaseVariant(displayed,size,viewport,dark)
+ }
+ val page=remember(content,baseVariant,isBase){
+  WebPage(mailHtml(content,size,viewport,dark,googleIncrementalNonce()),baseVariant)
+ }
+ val context = LocalContext.current
+ var pendingLink by remember { mutableStateOf<Uri?>(null) }
+ pendingLink?.let { link ->
+  Confirm("在浏览器打开外部链接？", link.toString(), "打开", { pendingLink = null }) {
+   pendingLink = null
+   runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, link).addCategory(Intent.CATEGORY_BROWSABLE)) }
+  }
+ }
+ val failure by rememberUpdatedState(fallback)
+ val layers=remember{ReaderLayers(page,isBase,if(isBase)baseVariant else null){retained=it}}
+ var layerFailed by remember{mutableStateOf(false)}
+ LaunchedEffect(page,isBase,baseVariant){
+  layerFailed=false
+  layers.show(page,isBase,if(isBase)baseVariant else null)
+ }
+ val latestResult by rememberUpdatedState(googleResult)
+ val latestAiValues by rememberUpdatedState(aiValues)
+ val latestAiTerminal by rememberUpdatedState(aiComplete || aiFailed)
+ val incremental=baseVariant
+ var layoutTick by remember(baseContent){mutableIntStateOf(0)}
+ var incrementalFailed by remember(baseContent){mutableStateOf(!isBase)}
+ val maxHeightDp=height*8
+ // After an in-place DOM edit, keep a short page's one-off fallback height in sync.
+ val refreshFallbackHeight:(WebView)->Unit={ view->
+  val layer=layers.liveLayer(view)
+  if(layer!=null && layer.fallbackHeightDp>0){
+   val dp=readerFallbackHeightDp(view.contentHeight,view.resources.displayMetrics.density,80,maxHeightDp)
+   if(dp>0 && dp!=layer.fallbackHeightDp){
+    layer.fallbackHeightDp=dp
+    layoutTick++
    }
   }
-  val failure by rememberUpdatedState(fallback)
-  val layers=remember{ReaderLayers(page,isBase)}
-  var layerFailed by remember{mutableStateOf(false)}
-  LaunchedEffect(page,isBase){
-   layerFailed=false
-   layers.show(page,isBase)
-  }
-  val latestResult by rememberUpdatedState(googleResult)
-  val latestAiValues by rememberUpdatedState(aiValues)
-  val latestAiTerminal by rememberUpdatedState(aiComplete || aiFailed)
-  val incremental=remember{ReaderIncrementalState()}
-  val revision=remember{AtomicLong(0)}
-  var layoutTick by remember{mutableIntStateOf(0)}
-  var incrementalFailed by remember{mutableStateOf(!isBase)}
-  val maxHeightDp=height*8
-  // After an in-place DOM edit, keep a short page's one-off fallback height in sync.
-  val refreshFallbackHeight:(WebView)->Unit={ view->
-   val layer=layers.liveLayer(view)
-   if(layer!=null && layer.fallbackHeightDp>0){
-    val dp=readerFallbackHeightDp(view.contentHeight,view.resources.displayMetrics.density,80,maxHeightDp)
-    if(dp>0 && dp!=layer.fallbackHeightDp){
-     layer.fallbackHeightDp=dp
-     layoutTick++
-    }
-   }
-  }
-  val scheduleFallbackRefresh:(WebView)->Unit={ view->
-   val layer=layers.liveLayer(view)
-   if(layer!=null)postReaderHeightRefresh(view,layer){refreshFallbackHeight(view)}
-  }
-  LaunchedEffect(googlePlan,aiPlan,isBiProjection,baseContent){
+ }
+ val scheduleFallbackRefresh:(WebView)->Unit={ view->
+  val layer=layers.liveLayer(view)
+  if(layer!=null)postReaderHeightRefresh(view,layer){refreshFallbackHeight(view)}
+ }
+ LaunchedEffect(googlePlan,aiPlan,isBiProjection,baseContent,baseVariant){
    if(isBiProjection)return@LaunchedEffect
    val gen=renderGeneration.start()
    val gPlan=googlePlan
@@ -163,12 +241,12 @@ import kotlin.coroutines.resume
      incremental.applied=false
      incremental.touched=false
     }else if(incremental.touched){
-     val view=layers.baseWebView()
+     val view=layers.baseWebView(baseVariant)
      if(view==null){
       incremental.applied=false
       incremental.touched=false
      }else{
-      val rev=revision.incrementAndGet().toInt()
+      val rev=incremental.nextRevision()
       val live={layers.liveLayer(view)!=null}
       if(applyIncrementalScript(view,googleIncrementalResetScript(rev),2_000L,live)){
        if(layers.liveLayer(view)==null)return@LaunchedEffect
@@ -201,13 +279,13 @@ import kotlin.coroutines.resume
        fallbackMode=true
        incrementalFailed=true
       }else{
-       val view=withTimeoutOrNull(8_000L){layers.awaitBaseWebView()}
+       val view=withTimeoutOrNull(8_000L){layers.awaitBaseWebView(baseVariant)}
        if(!renderGeneration.isCurrent(gen) || !readerResultCurrent(current,latestResult))return@collect
        if(view==null){
         fallbackMode=true
         incrementalFailed=true
        }else{
-        val rev=revision.incrementAndGet().toInt()
+        val rev=incremental.nextRevision()
         val payload=withContext(Dispatchers.Default){googleIncrementalPayload(edits,rev)}
         if(!renderGeneration.isCurrent(gen) || !readerResultCurrent(current,latestResult))return@collect
         if(edits.edits.isNotEmpty())incremental.touched=true
@@ -254,13 +332,13 @@ import kotlin.coroutines.resume
      }else if(edits.edits.isEmpty() && !incremental.touched){
       incremental.applied=false
      }else{
-      val view=withTimeoutOrNull(8_000L){layers.awaitBaseWebView()}
+      val view=withTimeoutOrNull(8_000L){layers.awaitBaseWebView(baseVariant)}
       if(!renderGeneration.isCurrent(gen) || currentValues!=latestAiValues)return@collect
       if(view==null){
        fallbackMode=true
        incrementalFailed=true
       }else{
-       val rev=revision.incrementAndGet().toInt()
+       val rev=incremental.nextRevision()
        val payload=withContext(Dispatchers.Default){googleIncrementalPayload(edits,rev)}
        if(!renderGeneration.isCurrent(gen) || currentValues!=latestAiValues)return@collect
        if(edits.edits.isNotEmpty())incremental.touched=true
@@ -297,51 +375,77 @@ import kotlin.coroutines.resume
     layers.items.forEach { layer ->
      key(layer.id){
       LaunchedEffect(layer.id,layer.ready){
-       if(!layer.ready){
-        delay(12000)
-        if(layers.isActive(layer) && !layer.ready && layers.discard(layer)){
+       fun discardUnreadable(){
+        if(layers.discard(layer)){
          layerFailed=true
          failure()
         }
+       }
+       if(!layer.ready){
+        delay(READER_LAYER_READY_TIMEOUT_MS)
+        if(layers.isActive(layer) && !layer.ready)discardUnreadable()
         return@LaunchedEffect
        }
        if(!layers.isActive(layer))return@LaunchedEffect
        val view=layer.webView
        if(view==null){
-        layers.reveal(layer)
+        discardUnreadable()
         return@LaunchedEffect
        }
        if(!layers.isLiveView(layer,view))return@LaunchedEffect
-       // Wait for the WRAP_CONTENT height to settle before revealing the layer. Long mails,
-       // tables and data-URL images can keep growing after onPageFinished, and revealing on
-       // the first remeasure would show a half-height reader that jumps to full height later.
-       val stability=ReaderHeightStability(3)
-       val maxWaitMs=1_400L
-       val sampleMs=50L
+       // A valid measured height after onPageFinished reveals
+       // immediately; only a zero-height WRAP_CONTENT page polls briefly or uses contentHeight.
+       val density=view.resources.displayMetrics.density
        val startedNs=System.nanoTime()
        while(true){
         if(!layers.isLiveView(layer,view))return@LaunchedEffect
         view.requestLayout()
         layoutTick++
-        delay(sampleMs)
-        if(!layers.isLiveView(layer,view))return@LaunchedEffect
-        if(stability.observe(view.height))break
+        val measured=view.height
+        val fallbackDp=if(readerValidHeightPx(measured))0 else readerRevealFallbackDp(measured,view.contentHeight,density,80,maxHeightDp)
         val elapsedMs=(System.nanoTime()-startedNs)/1_000_000L
-        if(readerHeightWaitExpired(elapsedMs,maxWaitMs))break
+        when(readerHeightAction(measured,fallbackDp,elapsedMs)){
+         ReaderHeightAction.WAIT->delay(READER_REVEAL_ZERO_POLL_MS)
+         ReaderHeightAction.REVEAL->{
+          if(fallbackDp>0)layer.fallbackHeightDp=fallbackDp
+          break
+         }
+         ReaderHeightAction.DISCARD->{
+          discardUnreadable()
+          return@LaunchedEffect
+         }
+        }
        }
        if(!layers.isLiveView(layer,view))return@LaunchedEffect
-       // Very short HTML can stay collapsed at zero under WRAP_CONTENT. Only in that case,
-       // read contentHeight (physical px -> dp) as a one-off height for this layer before reveal.
-       if(view.height<=0){
-        val dp=readerFallbackHeightDp(view.contentHeight,view.resources.displayMetrics.density,80,maxHeightDp)
-        if(dp>0)layer.fallbackHeightDp=dp
+       val usedFallback=layer.fallbackHeightDp>0 && view.height<=0
+       if(usedFallback){
+        view.requestLayout()
+        layoutTick++
+        withFrameNanos{}
+        if(!layers.isLiveView(layer,view))return@LaunchedEffect
        }
-       // Final remeasure and one frame so the first visible frame already has the final height.
-       view.requestLayout()
-       layoutTick++
-       withFrameNanos{}
-       if(!layers.isLiveView(layer,view))return@LaunchedEffect
        layers.reveal(layer)
+       // Continue checking height after reveal for late layout growth; bounded and cancellable.
+       var lastContentHeight=view.contentHeight
+       var lastHeight=view.height
+       val monitorStart=System.nanoTime()
+       while(layers.isLiveView(layer,view)){
+        delay(READER_HEIGHT_MONITOR_POLL_MS)
+        if(!layers.isLiveView(layer,view))break
+        val contentHeight=view.contentHeight
+        val heightPx=view.height
+        if(contentHeight!=lastContentHeight || heightPx!=lastHeight){
+         lastContentHeight=contentHeight
+         lastHeight=heightPx
+         val fallbackDp=readerFallbackHeightDp(contentHeight,density,80,maxHeightDp)
+         if(fallbackDp>0 && (heightPx<=0 || layer.fallbackHeightDp>0) && fallbackDp!=layer.fallbackHeightDp){
+          layer.fallbackHeightDp=fallbackDp
+         }
+         view.requestLayout()
+         layoutTick++
+        }
+        if(readerHeightMonitorExpired((System.nanoTime()-monitorStart)/1_000_000L))break
+       }
       }
       AndroidView(modifier=Modifier.fillMaxWidth()
        .zIndex(if(layer.visible)1f else 0f)
@@ -354,7 +458,7 @@ import kotlin.coroutines.resume
           failure()
          }
         },
-        onLink={view,u->if(layers.isLiveView(layer,view) && pendingLink==null)pendingLink=u},
+        onLink={view,u->if(layer.visible && layer.revealed && layers.isLiveView(layer,view) && pendingLink==null)pendingLink=u},
         onRendererGone={view->
          if(layers.onRendererGone(layer,view)){
           layerFailed=true
@@ -393,24 +497,8 @@ import kotlin.coroutines.resume
     placeables.forEach{it.placeRelative(0,0)}
    }
   }
-  if(layerFailed && layers.items.isEmpty()){
-   Column(Modifier.fillMaxWidth().padding(vertical=4.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
-    if(fallbackContent.isNullOrBlank()){
-     T("排版加载失败，请切换纯文本查看",13,c=colors.onSurfaceVariant,lines=2)
-    }else{
-     T("排版加载失败，已显示纯文本",13,c=colors.onSurfaceVariant,lines=2)
-     androidx.compose.foundation.text.selection.SelectionContainer{T(fallbackContent,size,lines=Int.MAX_VALUE)}
-    }
-   }
-  }else{
-   val awaitingReveal=layers.items.firstOrNull{it.visible && !it.revealed}
-   val showRevealHint=rememberDelayedLoadingHint(readerPendingHintActive(awaitingReveal!=null,fromCache),awaitingReveal?.id,fromCache)
-   if(showRevealHint){
-    T("正在排版…",13,c=colors.onSurfaceVariant,m=Modifier.padding(vertical=4.dp))
-   }
-  }
- }
- if(bilingual){
+  if(layerFailed && layers.items.isEmpty())ReaderFallback(fallbackContent,size,onRedownload,failed=true)
+ if(bilingual && !layerFailed){
   val hint=when {
    !bilingualResultUsableNow -> "双语仅在完整翻译完成后可用，当前仍显示译文"
    bilingualGate.computing -> "正在准备双语对照…"
@@ -463,13 +551,28 @@ private fun rememberDelayedLoadingHint(active:Boolean,vararg keys:Any?):Boolean{
  return active && visible
 }
 
-private data class WebPage(val html:String)
+private sealed interface ReaderLoad{
+ data object Idle:ReaderLoad
+ data object Loading:ReaderLoad
+ data object Failed:ReaderLoad
+ data class Loaded(val mail:RenderedMail,val fromCache:Boolean):ReaderLoad
+}
 
-private class ReaderLayer(val id:Long,val page:WebPage,visible:Boolean,val base:Boolean){
+private data class WebPage(val html:String,val variant:ReaderBaseVariant)
+
+private class ReaderLayer(
+ val id:Long,
+ val page:WebPage,
+ visible:Boolean,
+ initialBase:Boolean,
+ initialBaseKey:ReaderBaseVariant?,
+){
  var alive=true
  var rendererGone=false
  var destroyed=false
  var visible by mutableStateOf(visible)
+ var base:Boolean by mutableStateOf(initialBase)
+ var baseKey:ReaderBaseVariant? by mutableStateOf(initialBaseKey)
  var ready by mutableStateOf(false)
  var revealed by mutableStateOf(false)
  var scriptReady by mutableStateOf(false)
@@ -479,11 +582,6 @@ private class ReaderLayer(val id:Long,val page:WebPage,visible:Boolean,val base:
  var readyFrameSecond:Runnable?=null
  var heightRefresh:Runnable?=null
  fun isCurrentView(view:WebView?):Boolean=view!=null && readerViewCallbackValid(alive,rendererGone,webView===view)
-}
-
-private class ReaderIncrementalState{
- var applied:Boolean=false
- var touched:Boolean=false
 }
 
 private fun runOnMainThread(block:()->Unit){
@@ -551,9 +649,10 @@ private fun postReaderReadyFrames(view:WebView,layer:ReaderLayer,onReady:()->Uni
  * current height. Once the pending page has committed and drawn, the old layer is removed in
  * one hard cut so no white cross-fade can flash the reader.
  */
-private class ReaderLayers(initial:WebPage, initialBase:Boolean){
+private class ReaderLayers(initial:WebPage, initialBase:Boolean, initialBaseKey:ReaderBaseVariant?,
+ private val onRollback:(ReaderBaseVariant)->Unit){
  private var nextId=1L
- val items=mutableStateListOf(ReaderLayer(nextId++,initial,visible=true,base=initialBase))
+ val items=mutableStateListOf(ReaderLayer(nextId++,initial,visible=true,initialBase=initialBase,initialBaseKey=initialBaseKey))
  private fun removeAllExcept(keep:ReaderLayer){
   val removed=items.filter{it!==keep}
   if(removed.isEmpty())return
@@ -561,7 +660,8 @@ private class ReaderLayers(initial:WebPage, initialBase:Boolean){
   items.removeAll(removed)
  }
  private fun reconcile(){
-  val aliveItems=items.filter{it.alive}
+  // onPageFinished alone is not enough to bypass the height gate during recovery.
+  val aliveItems=items.filter{it.alive && readerValidHeightPx(liveView(it)?.height ?: 0)}
   when(readerLayerRecovery(
    hasVisibleRevealed=aliveItems.any{it.visible && it.revealed},
    hasVisibleReady=aliveItems.any{it.visible && it.ready},
@@ -576,25 +676,36 @@ private class ReaderLayers(initial:WebPage, initialBase:Boolean){
    ReaderLayerRecovery.NONE->{}
   }
  }
- fun show(page:WebPage,base:Boolean){
+ fun show(page:WebPage,base:Boolean,baseKey:ReaderBaseVariant?){
   val visible=items.lastOrNull{it.alive && it.visible}
-  if(visible?.page==page && visible.base==base){
+  // Rapid bilingual round-trip: keep a matching, still-live base and cancel the projection.
+  if(visible!=null && (visible.page==page || (base && visible.base && visible.baseKey===baseKey))){
+   visible.base=base
+   visible.baseKey=baseKey
    removeAllExcept(visible)
    reconcile()
    return
   }
   val pending=items.lastOrNull{it.alive && !it.visible}
-  if(pending?.page==page && pending.base==base)return
+  if(pending!=null && pending.page==page){
+   pending.base=base
+   pending.baseKey=baseKey
+   return
+  }
   val replaced=items.filter{it.alive && !it.visible}
   if(replaced.isNotEmpty()){
    replaced.forEach{it.alive=false}
    items.removeAll(replaced)
   }
-  items+=ReaderLayer(nextId++,page,visible=false,base=base)
+  items+=ReaderLayer(nextId++,page,visible=false,initialBase=base,initialBaseKey=baseKey)
  }
  fun discard(layer:ReaderLayer):Boolean{
   if(!layer.alive || !items.remove(layer))return false
   layer.alive=false
+  if(!layer.visible){
+   val previous=items.lastOrNull{it.alive && it.visible}
+   readerUpgradeRollback(layer.page.variant,previous?.page?.variant)?.let(onRollback)
+  }
   reconcile()
   return items.isEmpty()
  }
@@ -604,9 +715,12 @@ private class ReaderLayers(initial:WebPage, initialBase:Boolean){
  }
  fun reveal(layer:ReaderLayer){
   if(!isActive(layer) || layer.revealed)return
-  // Only the newest requested layer may take over; older hidden layers are discarded once it
-  // switches so a ready layer can never be stranded invisible behind a pending one.
-  if(items.lastOrNull{it.alive}!==layer)return
+  // Do not suppress an already usable first page just because its upgrade started.
+  // Only the newest layer can replace it and remove the other views.
+  if(items.lastOrNull{it.alive}!==layer){
+   if(layer.visible)layer.revealed=true
+   return
+  }
   val previous=items.lastOrNull{it.alive && it.visible && it!==layer && it.webView!=null && it.isCurrentView(it.webView)}
   val scroll=previous?.webView?.scrollY ?: 0
   val view=layer.webView
@@ -629,11 +743,13 @@ private class ReaderLayers(initial:WebPage, initialBase:Boolean){
   return discard(layer)
  }
  private fun liveView(layer:ReaderLayer):WebView?=layer.webView?.takeIf{isLiveView(layer,it)}
- fun baseWebView():WebView?=
-  items.lastOrNull{it.base && it.visible && it.scriptReady && liveView(it)!=null}?.let{liveView(it)}
-   ?: items.lastOrNull{it.base && it.scriptReady && liveView(it)!=null}?.let{liveView(it)}
- suspend fun awaitBaseWebView():WebView?=
-  snapshotFlow{baseWebView()}.filterNotNull().first()
+ fun baseWebView(baseKey:ReaderBaseVariant?):WebView?{
+  if(baseKey==null)return null
+  val target=items.lastOrNull{it.alive}?:return null
+  return if(target.base && target.baseKey===baseKey && target.scriptReady)liveView(target) else null
+ }
+ suspend fun awaitBaseWebView(baseKey:ReaderBaseVariant?):WebView?=
+  snapshotFlow{baseWebView(baseKey)}.filterNotNull().first()
 }
 
 private enum class IncrementalScriptResult{OK,WAIT,FAIL}
@@ -699,8 +815,8 @@ private fun mailWebView(
    layer.scriptReady=true
    if(readyPosted)return
    readyPosted=true
-   // Wait for two drawn frames after onPageFinished before the height stability check.
-   postReaderReadyFrames(view,layer,onReady)
+   // Do not impose frame delays on an already measured document.
+   if(readerValidHeightPx(view.height))onReady() else postReaderReadyFrames(view,layer,onReady)
   }
   override fun onReceivedError(view:WebView,r:WebResourceRequest,error:WebResourceError){
    if(r.isForMainFrame && layer.isCurrentView(view))onError(view)

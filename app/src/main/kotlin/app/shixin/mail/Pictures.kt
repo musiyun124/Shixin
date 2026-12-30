@@ -41,6 +41,61 @@ private suspend fun downloadPicture(src:String,limit:Int,hops:Int=0):String?{
  }finally{c.disconnect()}
 }
 internal data class RenderedMail(val content:String, val missing:Int, val designWidth:Int?)
+
+/** Initial remote-image state from the user's policy; never triggers a network request itself. */
+internal fun readerRemoteImagesAllowed(policy:Int,onWifi:Boolean):Boolean =
+ policy==2 || (policy==1 && onWifi)
+
+/** True when sanitized mail markup still carries unresolved remote picture slots. */
+internal fun readerHasRemoteImages(html:String):Boolean =
+ html.contains("data-sx=\"https://",true) || html.contains("data-sx='https://",true)
+
+/** A second remote render is only useful when the mail actually has remote picture slots. */
+internal fun readerNeedsRemoteRender(remote:Boolean,hasRemoteImages:Boolean):Boolean =
+ remote && hasRemoteImages
+
+/** The per-mail manual image action stays available unless the user chose "never load". */
+internal fun readerManualImageActionAllowed(policy:Int,remote:Boolean,hasRemoteImages:Boolean):Boolean =
+ policy!=3 && hasRemoteImages && !remote
+
+/** Image-only mail under "never load" gets a clear note instead of a false empty-body fallback. */
+internal fun readerBlockedImagesNoteVisible(
+ policy:Int,
+ remote:Boolean,
+ hasRemoteImages:Boolean,
+ renderedHasContent:Boolean,
+):Boolean = policy==3 && !remote && hasRemoteImages && !renderedHasContent
+
+/**
+ * Immediate first-paint preview is allowed only for current sanitized markup. Old caches without
+ * the layout version stamp are re-parsed first, so raw/legacy HTML is never shown directly.
+ */
+internal fun readerSafePreview(html:String?):RenderedMail? {
+ if(html.isNullOrBlank() || !html.startsWith(MAIL_HTML_VERSION)) return null
+ return RenderedMail(html,0,null)
+}
+
+/** Only fixed-layout candidates and inline picture slots need a distinct local document.
+ * For other stamped mail the CSP-blocked preview is already a usable local page. */
+internal fun readerRequiresLocalLayout(html:String):Boolean =
+ !html.startsWith(MAIL_HTML_VERSION) || html.contains("width",true) ||
+ html.contains("data-sx=\"data:image/",true) || html.contains("data-sx='data:image/",true)
+
+/**
+ * True when rendered HTML has something visible without network access: text, an inline data
+ * image, a data background, or a horizontal rule. Remote image slots are blocked by CSP/WebView
+ * settings, so an image-only mail whose pictures are still pending/failed is not "visible content".
+ */
+internal fun readerRenderHasVisibleContent(html:String?):Boolean {
+ if(html.isNullOrBlank()) return false
+ val body=Jsoup.parseBodyFragment(html).body()
+ body.select("script,style,noscript,template,head,title,meta,link,base").remove()
+ if(body.text().isNotBlank()) return true
+ if(body.select("img[src]").any{it.attr("src").trim().startsWith("data:image/",true)}) return true
+ if(body.select("[style]").any{it.attr("style").contains("data:image/",true)}) return true
+ if(body.select("[background]").any{it.attr("background").trim().startsWith("data:image/",true)}) return true
+ return body.select("hr").isNotEmpty()
+}
 internal suspend fun pictures(html:String,remote:Boolean):RenderedMail = withContext(Dispatchers.IO){
  ensureActive()
  val doc=Jsoup.parseBodyFragment(html);doc.outputSettings().prettyPrint(false)
