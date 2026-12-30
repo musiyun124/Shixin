@@ -186,8 +186,8 @@ def verify_index(assets_root, dependencies=None):
         "COUI-Kit must include versioned source offer document",
     )
     _require(
-        "/tree/v17.0.2" in coui["projectUrl"],
-        "COUI-Kit projectUrl must pin the versioned v17.0.2 source tree",
+        "/tree/v17.0.3" in coui["projectUrl"],
+        "COUI-Kit projectUrl must pin the versioned v17.0.3 source tree",
     )
 
     mail = by_name.get("Jakarta Mail for Android")

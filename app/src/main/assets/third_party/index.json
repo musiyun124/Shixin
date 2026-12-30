@@ -867,11 +867,11 @@
     },
     {
       "name": "COUI-Kit",
-      "version": "17.0.2",
+      "version": "17.0.3",
       "artifacts": [
-        "io.github.itoseo:coui:17.0.2"
+        "io.github.itoseo:coui:17.0.3"
       ],
-      "projectUrl": "https://github.com/ItosEO/COUI-Kit/tree/v17.0.2",
+      "projectUrl": "https://github.com/ItosEO/COUI-Kit/tree/v17.0.3",
       "license": "Mozilla Public License 2.0（仅 COUI 自有源码）；内置 ColorOS 系统图像/矢量授权未明，不适用 MPL-2.0",
       "status": "待核实",
       "documents": [
@@ -908,7 +908,7 @@
           "assetPath": "third_party/licenses/coui/coui-androidx-LICENSE.txt"
         },
         {
-          "title": "COUI-Kit 17.0.2 源码获取与离线查看说明（SOURCE-OFFER）",
+          "title": "COUI-Kit 17.0.3 源码获取与离线查看说明（SOURCE-OFFER）",
           "assetPath": "third_party/licenses/coui/SOURCE-OFFER.txt"
         }
       ]

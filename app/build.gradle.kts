@@ -22,8 +22,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 190
-  versionName = "0.6.170"
+  versionCode = 191
+  versionName = "0.6.171"
   ndk { abiFilters += "arm64-v8a" }
  }
  buildFeatures {
@@ -52,7 +52,7 @@ dependencies {
  implementation("com.sun.mail:android-activation:1.6.7")
  implementation("androidx.activity:activity-compose:1.13.0")
  implementation("androidx.compose.foundation:foundation:1.13.0")
- implementation("io.github.itoseo:coui:17.0.2")
+ implementation("io.github.itoseo:coui:17.0.3")
  implementation("com.fasterxml.jackson.core:jackson-core:2.20.1")
  testImplementation("junit:junit:4.13.2")
  testImplementation("org.json:json:20240303")

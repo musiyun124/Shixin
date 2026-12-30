@@ -206,7 +206,7 @@ class VerifyThirdPartyTest(unittest.TestCase):
             (
                 "COUI-Kit",
                 lambda c: c.__setitem__("projectUrl", "https://github.com/ItosEO/COUI-Kit"),
-                "v17.0.2",
+                "v17.0.3",
             ),
         ]
         for name, mutate, pattern in cases:

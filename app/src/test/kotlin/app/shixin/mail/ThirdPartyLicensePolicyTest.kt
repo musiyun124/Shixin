@@ -47,8 +47,8 @@ class ThirdPartyLicensePolicyTest {
         val json = indexJson(
             components = "[" + componentJson() + "," + componentJson(
                 name = "COUI-Kit",
-                version = "17.0.2",
-                artifacts = """["io.github.itoseo:coui:17.0.2"]""",
+                version = "17.0.3",
+                artifacts = """["io.github.itoseo:coui:17.0.3"]""",
                 projectUrl = "https://github.com/ItosEO/COUI-Kit",
                 license = "Mozilla Public License 2.0（仅 COUI 自有源码）；内置 ColorOS 系统图像/矢量授权未明，不适用 MPL-2.0",
                 status = "待核实",
@@ -354,8 +354,8 @@ class ThirdPartyLicensePolicyTest {
 
         val coui = ThirdPartyComponent(
             name = "COUI-Kit",
-            version = "17.0.2",
-            artifacts = listOf("io.github.itoseo:coui:17.0.2"),
+            version = "17.0.3",
+            artifacts = listOf("io.github.itoseo:coui:17.0.3"),
             projectUrl = "https://github.com/ItosEO/COUI-Kit",
             license = "Mozilla Public License 2.0（仅 COUI 自有源码）；内置 ColorOS 系统图像/矢量授权未明，不适用 MPL-2.0",
             status = "待核实",

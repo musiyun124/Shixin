@@ -219,8 +219,8 @@ class ThirdPartyLicensePresentationTest {
             index(
                 component(
                     name = "COUI-Kit",
-                    version = "17.0.2",
-                    artifacts = listOf("io.github.itoseo:coui:17.0.2"),
+                    version = "17.0.3",
+                    artifacts = listOf("io.github.itoseo:coui:17.0.3"),
                     license = couiLicense,
                     status = "待核实",
                 ),
@@ -266,7 +266,7 @@ class ThirdPartyLicensePresentationTest {
         ).associateBy { it.id }
         assertEquals(
             "MPL-2.0 · 资源授权待核实",
-            items.getValue("io.github.itoseo:coui:17.0.2").licenseSummary,
+            items.getValue("io.github.itoseo:coui:17.0.3").licenseSummary,
         )
         assertEquals(
             "专有许可 · 非开源",
@@ -694,9 +694,9 @@ class ThirdPartyLicensePresentationTest {
             kotlinLinks,
         )
 
-        val coui = items.single { it.id == "io.github.itoseo:coui:17.0.2" }
+        val coui = items.single { it.id == "io.github.itoseo:coui:17.0.3" }
         assertEquals("COUI-Kit", coui.name)
-        assertEquals("17.0.2", coui.version)
+        assertEquals("17.0.3", coui.version)
         assertEquals("MPL-2.0 · 资源授权待核实", coui.licenseSummary)
         assertEquals(
             listOf("MPL-2.0（仅 COUI 自有源码）" to mplUrl),

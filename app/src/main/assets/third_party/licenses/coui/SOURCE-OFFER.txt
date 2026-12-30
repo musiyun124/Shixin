@@ -1,19 +1,19 @@
-COUI-Kit 17.0.2 对应源码获取与离线查看说明
+COUI-Kit 17.0.3 对应源码获取与离线查看说明
 ==========================================
 
 一、精确版本源码（不是仓库默认分支）
 ------------------------------------
-- 版本标签页面（固定标签 v17.0.2）：
-  https://github.com/ItosEO/COUI-Kit/tree/v17.0.2
-- 该标签为 annotated tag：tag 对象 b993c4d1694d93e006e99515bd10dfc59b7fb49f，
-  指向 commit d7864b325758564ede0976e95846e378638c2f58。
+- 版本标签页面（固定标签 v17.0.3）：
+  https://github.com/ItosEO/COUI-Kit/tree/v17.0.3
+- 该标签为 annotated tag：tag 对象 a2d170958953287f4eb54523c61ea4a06ca9b48f，
+  指向 commit 575e1a2d637ac2fb270b5436d107ddb8a157e5c8。
 - 固定提交页面：
-  https://github.com/ItosEO/COUI-Kit/tree/d7864b325758564ede0976e95846e378638c2f58
+  https://github.com/ItosEO/COUI-Kit/tree/575e1a2d637ac2fb270b5436d107ddb8a157e5c8
 - 源码包 URL（固定标签，下载 tar.gz）：
-  https://github.com/ItosEO/COUI-Kit/archive/refs/tags/v17.0.2.tar.gz
+  https://github.com/ItosEO/COUI-Kit/archive/refs/tags/v17.0.3.tar.gz
 - 固定提交源码包 URL：
-  https://github.com/ItosEO/COUI-Kit/archive/d7864b325758564ede0976e95846e378638c2f58.tar.gz
-- 说明：上述 URL 固定到 v17.0.2 标签/提交，不使用可能随时间变化的默认分支 HEAD，
+  https://github.com/ItosEO/COUI-Kit/archive/575e1a2d637ac2fb270b5436d107ddb8a157e5c8.tar.gz
+- 说明：上述 URL 固定到 v17.0.3 标签/提交，不使用可能随时间变化的默认分支 HEAD，
   以免把未来提交误当作本版本精确源码。
 
 二、本安装包内可离线查看的内容
@@ -31,7 +31,7 @@ COUI-Kit 17.0.2 对应源码获取与离线查看说明
   （对应仓库源码 app/src/main/kotlin/app/shixin/mail/CouiLoadOlderIndicator.kt，
   文件头保留来源、MPL-2.0 声明与修改说明）。
 - 未修改的上游源码全文请使用上方固定版本标签/提交源码包或标签页面获取；
-  不要以默认分支当前内容替代 v17.0.2。
+  不要以默认分支当前内容替代 v17.0.3。
 
 三、许可范围提示
 ----------------
