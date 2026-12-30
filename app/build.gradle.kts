@@ -22,8 +22,8 @@ android {
   applicationId = "app.shixin.mail"
   minSdk = 31
   targetSdk = 37
-  versionCode = 188
-  versionName = "0.6.168"
+  versionCode = 189
+  versionName = "0.6.169"
   ndk { abiFilters += "arm64-v8a" }
  }
  buildFeatures {

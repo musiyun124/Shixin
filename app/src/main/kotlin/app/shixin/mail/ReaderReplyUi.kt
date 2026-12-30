@@ -17,10 +17,11 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.ime
-import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -481,8 +482,6 @@ private fun ReaderReplyMenuRow(
 // Hosted inside the reader route so the original reader + scroll position stay alive.
 // ---------------------------------------------------------------------------
 
-private const val ReaderSheetHalfFraction = .56f
-
 @Composable
 internal fun ReaderReplySheetHost(
     request: ReaderReplyRequest?,
@@ -503,14 +502,13 @@ internal fun ReaderReplySheetHost(
         val latestOnCloseRequest = rememberUpdatedState(onCloseRequest)
         val latestOnCloseController = rememberUpdatedState(onCloseController)
         val density = LocalDensity.current
-        // The sheet is half-height by default and follows the IME automatically:
-        // opening the keyboard expands it, closing the keyboard restores half-height.
-        val keyboardOpen = WindowInsets.ime.getBottom(density) > 0
-        val targetFraction = if (keyboardOpen) 1f else ReaderSheetHalfFraction
-        val progress = remember { Animatable(0f) }
-        LaunchedEffect(targetFraction) {
-            progress.animateTo(targetFraction, animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing))
-        }
+        // Configure adjustResize for this window while the editor is attached, instead
+        // of leaving Android free to pan the entire reader when a text field focuses.
+        val ime = com.itos.coui.layout.rememberCouiImeInsets()
+        // Exactly one inset owner. Union (not addition) keeps navigation/cutout and
+        // IME overlap from being deducted twice. Embedded MailEditor adds no insets.
+        val sheetInsets = WindowInsets.systemBars.union(WindowInsets.displayCutout).union(ime)
+        val keyboardOpen = ime.getBottom(density) > 0
 
         // Single exit funnel: every close path goes through the editor's guarded close
         // callback (save/discard/cancel protection), never straight to a destructive path.
@@ -520,7 +518,10 @@ internal fun ReaderReplySheetHost(
         }
         val closeHolder = rememberUpdatedState<() -> Unit>(requestUnifiedClose)
 
-        androidx.activity.compose.BackHandler(enabled = true) { closeHolder.value() }
+        // Let the system dismiss the IME first. The reader NavDisplay's own back
+        // input is already disabled while this session exists; the next back still
+        // reaches the same guarded editor-close funnel after the keyboard is gone.
+        androidx.activity.compose.BackHandler(enabled = !keyboardOpen) { closeHolder.value() }
         DisposableEffect(request.sessionId) {
             latestOnCloseController.value.invoke({ closeHolder.value() })
             onDispose { latestOnCloseController.value.invoke(null) }
@@ -541,10 +542,7 @@ internal fun ReaderReplySheetHost(
             Box(
                 Modifier
                     .fillMaxSize()
-                    // One place owns the insets: safeDrawing covers status bar / nav bar /
-                    // cutout / IME; MailEditor(embedded) adds none of its own.
-                    .safeDrawingPadding()
-                    .imePadding(),
+                    .windowInsetsPadding(sheetInsets),
                 contentAlignment = Alignment.BottomCenter
             ) {
                 val sheetShape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
@@ -563,8 +561,11 @@ internal fun ReaderReplySheetHost(
                             }
                         }
                         .layout { measurable, constraints ->
-                            val maxH = constraints.maxHeight
-                            val h = (maxH * progress.value).roundToInt().coerceIn(0, maxH)
+                            // Read the SAME frame's IME in measurement, after the sole
+                            // inset owner has bounded the viewport. Never multiply its
+                            // animated size by a second 220ms half->full animation, and
+                            // never re-subtract the raw IME from these safe constraints.
+                            val h = readerReplySheetHeight(constraints.maxHeight, ime.getBottom(this))
                             val placeable = measurable.measure(
                                 constraints.copy(minWidth = constraints.maxWidth, minHeight = h, maxHeight = h)
                             )

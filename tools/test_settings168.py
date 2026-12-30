@@ -93,7 +93,13 @@ class Settings168SourceTests(unittest.TestCase):
         self.assertIn('BackHandler(enabled = visible.value) { dismiss() }', ui)
         self.assertIn('onDismissRequest = dismiss', ui)
         self.assertIn('if (!enabled && visible.value) dismiss()', ui)
-        self.assertIn('label = "取消", onClick = dismiss', ui)
+        slot = between(ui, 'header = {', '\n            },\n        ) {')
+        self.assertIn('PageLimitHeader(', slot)
+        self.assertIn('onCancel = dismiss', slot)
+        header = between(ui, 'private fun PageLimitHeader(', 'private fun PageLimitHeaderAction(')
+        self.assertIn('label = "取消", enabled = cancelEnabled, onClick = onCancel', header)
+        action = ui.split('private fun PageLimitHeaderAction(', 1)[1]
+        self.assertIn('.clickable(enabled = enabled, role = Role.Button, onClick = onClick)', action)
         self.assertEqual(ui.count('currentOnConfirm('), 1)
 
     def test_only_valid_explicit_accept_consumes_before_external_callback(self):
@@ -109,23 +115,35 @@ class Settings168SourceTests(unittest.TestCase):
         close = between(source('PageLimitUi.kt'), 'val close = {', 'val dismiss = {')
         self.assertLess(close.index('draftState.value = opening.draft'), close.index('visible.value = false'))
         ui = source('PageLimitUi.kt')
-        self.assertIn('label = "确定", onClick = accept', ui)
-        self.assertIn('enabled = enabled && visible.value && draft.active && draft.value != null', ui)
+        slot = between(ui, 'header = {', '\n            },\n        ) {')
+        self.assertIn('onConfirm = accept', slot)
+        self.assertIn('confirmEnabled = enabled && visible.value && draft.active && draft.value != null', slot)
+        header = between(ui, 'private fun PageLimitHeader(', 'private fun PageLimitHeaderAction(')
+        self.assertIn('label = "确定", enabled = confirmEnabled, onClick = onConfirm', header)
 
-    def test_presets_edit_only_local_draft_with_accessible_wrapping_targets(self):
-        presets = between(source('PageLimitUi.kt'), 'FlowRow(', 'UnderlinedTextField(')
+    def test_presets_edit_only_local_draft_with_accessible_equal_width_targets(self):
+        ui = source('PageLimitUi.kt')
+        body = between(ui, 'private fun PageLimitBody(', 'private fun PageLimitSheetContent(')
+        self.assertIn('visible: Boolean', body)
+        self.assertIn('PageLimitBody(draft, enabled, visible.value, edit)', ui)
+        presets = between(body, 'Row(\n            modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)', 'UnderlinedTextField(')
         for token in ('selectableGroup()', 'SETTINGS_PAGE_LIMIT_PRESETS.forEach',
                       'val selected = draft.value == preset', 'Role.RadioButton',
-                      'Modifier.heightIn(min = 48.dp)', 'enabled = enabled && visible.value && draft.active',
-                      'onClick = { edit(preset.toString()) }'):
+                      'Modifier.weight(1f).fillMaxHeight().heightIn(min = 64.dp)',
+                      'Arrangement.spacedBy(8.dp)', 'enabled = enabled && visible && draft.active',
+                      'onClick = { edit(preset.toString()) }', 'text = preset.toString()', 'text = "封"'):
             self.assertIn(token, presets)
-        for forbidden in ('currentOnConfirm(', 'accept()', 'visible.value = false', 'LazyColumn'):
+        for forbidden in ('currentOnConfirm(', 'accept()', 'visible.value = false', 'LazyColumn',
+                          'FlowRow', 'LazyVerticalGrid', 'GridCells', 'chunked('):
             self.assertNotIn(forbidden, presets)
+        self.assertNotIn('FlowRow', ui)
+        self.assertNotIn('LazyVerticalGrid', ui)
 
     def test_input_can_clear_reports_errors_and_has_numeric_keyboard_without_auto_focus(self):
-        field = source('PageLimitUi.kt').split('UnderlinedTextField(', 1)[1]
+        body = between(source('PageLimitUi.kt'), 'private fun PageLimitBody(', 'private fun PageLimitSheetContent(')
+        field = body.split('UnderlinedTextField(', 1)[1]
         for token in ('value = draft.input', 'onValueChange = edit',
-                      'enabled = enabled && visible.value && draft.active', 'KeyboardType.Number',
+                      'enabled = enabled && visible && draft.active', 'KeyboardType.Number',
                       'autoFocus = false', 'minLines = 1', 'maxLines = 1',
                       'counter = draft.error', 'counterIsError = draft.error != null',
                       'contentDescription = "自定义数量，1 至 100 封"'):
@@ -148,7 +166,7 @@ class Settings168SourceTests(unittest.TestCase):
         edit_ui = between(ui, 'val edit: (String) -> Unit =', 'BackHandler(')
         self.assertIn('if (opening.edit(input, currentEnabled, visible.value))', edit_ui)
         self.assertIn('draftState.value = opening.draft', edit_ui)
-        self.assertIn('enabled = visible.value && draft.active', ui)
+        self.assertIn('cancelEnabled = visible.value && draft.active', ui)
         self.assertNotIn('var draft by', ui)
 
     def test_junit_exercises_production_opening_callbacks_not_only_immutable_drafts(self):
@@ -169,22 +187,42 @@ class Settings168SourceTests(unittest.TestCase):
                       'assertEquals("99", b.opening.draft.input)', 'assertEquals(emptyList<Int>(), sheet.saved)'):
             self.assertIn(token, old_callbacks)
 
-    def test_both_sheets_wrap_use_coui_scroll_and_own_insets_not_fixed_height(self):
+    def test_both_sheets_wrap_keep_coui_insets_and_one_scroller_not_fixed_height(self):
         for name in ('SettingsChoiceUi.kt', 'PageLimitUi.kt'):
             with self.subTest(file=name):
                 ui = source(name)
                 self.assertEqual(ui.count('BottomSheet('), 1)
-                self.assertIn('sheetHeight = null', ui)
-                self.assertIn('nestedScrollEnabled = true', ui)
-                self.assertIn('scrollableContent = true', ui)
-                self.assertIn('backdrop = null', ui)
-                self.assertIn('material = null', ui)
-                for forbidden in ('LocalConfiguration', 'heightFraction', 'fillMaxHeight(',
-                                  'fill = true', 'LazyColumn', 'verticalScroll(',
+                for token in ('sheetHeight = null', 'nestedScrollEnabled = true',
+                              'backdrop = null', 'material = null'):
+                    self.assertIn(token, ui)
+                for forbidden in ('LocalConfiguration', 'heightFraction',
+                                  'fill = true', 'LazyColumn', 'requiredHeight(',
                                   'navigationBarsPadding(', 'imePadding(', 'WindowInsets'):
                     self.assertNotIn(forbidden, ui)
-                # Horizontal label weight is intentional; no Column may force vertical fill.
-                self.assertNotRegex(ui, r'Column\([^\n]*\.weight\(')
+                if name == 'PageLimitUi.kt':
+                    self.assertIn('scrollableContent = false', ui)
+                    self.assertNotIn('scrollableContent = true', ui)
+                    for slot in ('leadingButton', 'titleContent', 'trailingButton'):
+                        self.assertIn(f'{slot} = null', ui)
+                    # Only horizontal cards fill; bounded normal body weight does not fill.
+                    body = between(ui, 'private fun PageLimitBody(', 'private fun PageLimitSheetContent(')
+                    cards = between(body, 'SETTINGS_PAGE_LIMIT_PRESETS.forEach', 'UnderlinedTextField(')
+                    self.assertEqual(ui.count('.fillMaxHeight('), 1)
+                    self.assertIn('Modifier.weight(1f).fillMaxHeight().heightIn(min = 64.dp)', cards)
+                    outside_cards = body.replace(cards, '')
+                    self.assertNotIn('.fillMaxHeight(', outside_cards)
+                    self.assertNotIn('.weight(', outside_cards)
+                    content = between(ui, 'private fun PageLimitSheetContent(', 'private fun PageLimitHeader(')
+                    self.assertIn('BoxWithConstraints(Modifier.fillMaxWidth())', content)
+                    self.assertIn('if (scrollHeader) Modifier.verticalScroll(scroll) else Modifier', content)
+                    self.assertIn('if (scrollHeader) Modifier\n                    else Modifier.weight(1f, fill = false).verticalScroll(scroll)', content)
+                    self.assertEqual(ui.count('verticalScroll('), 2)
+                    self.assertEqual(content.count('.weight('), 1)
+                else:
+                    self.assertIn('scrollableContent = true', ui)
+                    self.assertNotIn('verticalScroll(', ui)
+                    self.assertNotIn('fillMaxHeight(', ui)
+                    self.assertNotRegex(ui, r'Column\([^\n]*\.weight\(')
 
     def test_sheets_stay_mounted_to_allow_coui_exit_and_tappable_header_actions(self):
         controls = source('SettingsControls.kt')
@@ -194,8 +232,18 @@ class Settings168SourceTests(unittest.TestCase):
         for name in ('PageLimitUi.kt', 'SettingsChoiceUi.kt'):
             ui = source(name)
             self.assertNotRegex(ui, r'if\s*\(\s*!?visible\.value\s*\)\s*(?:return|\{\s*BottomSheet)')
-        toolbar = between(source('PageLimitUi.kt'), 'leadingButton = CouiSheetButton(', 'titleContent = null,')
-        self.assertEqual(toolbar.count('modifier = Modifier.heightIn(min = 48.dp)'), 2)
+        ui = source('PageLimitUi.kt')
+        self.assertIn('leadingButton = null', ui)
+        self.assertIn('trailingButton = null', ui)
+        slot = between(ui, 'header = {', '\n            },\n        ) {')
+        self.assertEqual(slot.count('PageLimitHeader('), 1)
+        header = between(ui, 'private fun PageLimitHeader(', 'private fun PageLimitHeaderAction(')
+        self.assertEqual(header.count('PageLimitHeaderAction('), 2)
+        self.assertEqual(header.count('modifier = Modifier.weight(1f)'), 2)
+        self.assertIn('Modifier.weight(2f).semantics { heading() }', header)
+        action = ui.split('private fun PageLimitHeaderAction(', 1)[1]
+        self.assertIn('modifier.widthIn(min = 48.dp).heightIn(min = 48.dp)', action)
+        self.assertEqual(ui.count('text = "每次收取数量"'), 1)
 
     def test_remote_image_options_remain_exact_and_wired_to_real_setting(self):
         model = source('SettingsChoiceModel.kt')
