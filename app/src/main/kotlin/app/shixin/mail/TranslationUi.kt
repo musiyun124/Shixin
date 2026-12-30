@@ -762,7 +762,9 @@ private data class TranslationPanelConfiguration(
         if(engine!=null)loadOutput(true)
     }
     val choices=engines.flatMap{e->e.models.map{e to it}}
-    val selected=choices.indexOfFirst{it.first.id==engine?.id && it.second==engine?.model}.takeIf{it>=0}
+    val selected=engine?.let{chosen->
+        choices.indexOfFirst{it.first.id==chosen.id && it.second==chosen.model}.takeIf{it>=0}
+    }
     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)){
         T("应用内翻译 · AI",14,true)
         if(engines.isEmpty())T("在「设置 → AI 服务」中添加自己的 AI 服务。",14,c=colors.onSurfaceVariant,lines=3)
