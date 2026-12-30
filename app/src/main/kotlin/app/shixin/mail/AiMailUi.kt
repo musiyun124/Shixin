@@ -173,8 +173,10 @@ private fun AiDetailsSummaryContent(
     val latestActive by rememberUpdatedState(active)
     var resumeEpoch by remember { mutableIntStateOf(0) }
     var reloadEpoch by remember { mutableIntStateOf(0) }
+    val accepted = remember(vault) { peekAiConfiguration(vault)?.tasks?.get(AiTask.SUMMARY) }
     var config by remember { mutableStateOf<AiSummaryConfig?>(null) }
     var loadingConfig by remember { mutableStateOf(true) }
+    val showLoadingConfig = rememberDelayedLoading(loadingConfig && config == null && accepted == null, vault)
     var session by remember { mutableStateOf(AiSummarySession()) }
     var error by remember { mutableStateOf("") }
     var requestJob by remember { mutableStateOf<Job?>(null) }
@@ -207,11 +209,12 @@ private fun AiDetailsSummaryContent(
         val loaded = try {
             withContext(Dispatchers.IO) {
                 currentCoroutineContext().ensureActive()
-                val selection = loadAiTaskSelection(vault, AiTask.SUMMARY)
+                val snapshot = loadAiConfiguration(vault).tasks.getValue(AiTask.SUMMARY)
+                val selection = snapshot.selection
                 if (selection == null) LoadedSummaryConfig(null, null, null, 0L)
                 else LoadedSummaryConfig(
                     selection.first.withModel(selection.second),
-                    loadAiTaskOptions(vault, AiTask.SUMMARY),
+                    snapshot.options,
                     aiMailPlainBody(mail.body, mail.html),
                     aiSummaryGeneration(),
                 )
@@ -221,8 +224,9 @@ private fun AiDetailsSummaryContent(
         } catch (_: Exception) { null }
         loadingConfig = false
         if (loaded == null) {
-            cancelRequest(discard = true)
-            config = null
+            // Keep the last accepted display/result on a refresh failure. A new request still
+            // has to pass the independent current-config fingerprint/generation check below.
+            cancelRequest()
             error = "无法读取 AI 服务配置，请稍后重试"
             return@LaunchedEffect
         }
@@ -270,10 +274,10 @@ private fun AiDetailsSummaryContent(
                 if (token != session.sequence || !isActive() || config?.key != cfg.key ||
                     aiSummaryGeneration() != generation) return@launch
                 val verified = withContext(Dispatchers.IO) {
-                    val selection = loadAiTaskSelection(vault, AiTask.SUMMARY)
-                        ?: return@withContext false
+                    val snapshot = loadAiConfiguration(vault).tasks.getValue(AiTask.SUMMARY)
+                    val selection = snapshot.selection ?: return@withContext false
                     val engine = selection.first.withModel(selection.second)
-                    val opts = loadAiTaskOptions(vault, AiTask.SUMMARY)
+                    val opts = snapshot.options
                     aiEngineSignature(engine) == aiEngineSignature(cfg.engine) && opts == cfg.options
                 }
                 if (!verified) {
@@ -319,9 +323,12 @@ private fun AiDetailsSummaryContent(
         Text(text = "AI 摘要", kind = CouiTextKind.ItemTitle, color = palette.onSurface)
         Text(
             text = when {
-                loadingConfig && session.output == null && !session.running -> "正在读取 AI 服务配置…"
-                config == null && !loadingConfig && error.isBlank() -> "尚未配置 AI 服务，请先在设置中添加服务。"
-                else -> aiSummaryDisclosure(session, config?.engine?.name)
+                showLoadingConfig && session.output == null && !session.running -> "正在读取 AI 服务配置…"
+                config == null && error.isBlank() &&
+                    (!loadingConfig || (accepted != null && accepted.selection == null)) ->
+                    "尚未配置 AI 服务，请先在设置中添加服务。"
+                else -> aiSummaryDisclosure(session, config?.engine?.name ?:
+                    accepted?.selection?.first?.name?.takeIf { loadingConfig || error.isNotBlank() })
             },
             kind = CouiTextKind.ItemSummary,
             color = palette.onSurfaceVariant,
@@ -411,9 +418,12 @@ private fun AiReplyInlineContent(
 
     var resumeEpoch by remember { mutableIntStateOf(0) }
     var reloadEpoch by remember { mutableIntStateOf(0) }
+    val accepted = remember(vault) { peekAiConfiguration(vault)?.tasks?.get(AiTask.REPLY) }
     var config by remember { mutableStateOf<AiReplyConfig?>(null) }
     var loadingConfig by remember { mutableStateOf(true) }
-    var options by remember { mutableStateOf(defaultAiTaskOptions()) }
+    val showLoadingConfig = rememberDelayedLoading(loadingConfig && config == null && accepted == null, vault)
+    val showPreparing = rememberDelayedLoading(preparing, contextKey)
+    var options by remember { mutableStateOf(accepted?.options ?: defaultAiTaskOptions()) }
     var optionsLoaded by remember { mutableStateOf(false) }
     var optionsTouched by remember { mutableStateOf(false) }
     var intent by remember { mutableStateOf("") }
@@ -492,12 +502,13 @@ private fun AiReplyInlineContent(
         val loaded = try {
             withContext(Dispatchers.IO) {
                 currentCoroutineContext().ensureActive()
-                val selection = loadAiTaskSelection(vault, AiTask.REPLY)
+                val snapshot = loadAiConfiguration(vault).tasks.getValue(AiTask.REPLY)
+                val selection = snapshot.selection
                 if (selection == null) {
                     LoadedReplyConfig(null, null, null, 0L)
                 } else {
                     val engine = selection.first.withModel(selection.second)
-                    val opts = loadAiTaskOptions(vault, AiTask.REPLY)
+                    val opts = snapshot.options
                     val generation = aiSummaryGeneration()
                     val key = fingerprint(
                         "ai-reply-ui",
@@ -514,9 +525,8 @@ private fun AiReplyInlineContent(
         }
         loadingConfig = false
         if (loaded == null) {
+            // Preserve accepted content while failing closed in request/apply verification.
             cancelRequest()
-            config = null
-            result = null
             error = "无法读取 AI 服务配置，请稍后重试"
             return@LaunchedEffect
         }
@@ -716,17 +726,20 @@ private fun AiReplyInlineContent(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text(
-            text = if (preparing) "正在准备邮件内容…"
-                else aiReplyDisclosure(currentConfig?.engine?.name, contextDescription),
+            text = if (showPreparing) "正在准备邮件内容…"
+                else aiReplyDisclosure(currentConfig?.engine?.name ?:
+                    accepted?.selection?.first?.name?.takeIf { loadingConfig || error.isNotBlank() }, contextDescription),
             kind = CouiTextKind.ItemSummary,
             color = palette.onSurfaceVariant,
         )
 
-        if (currentConfig == null) {
+        if (currentConfig == null &&
+            (showLoadingConfig || error.isNotBlank() || !loadingConfig ||
+                (accepted != null && accepted.selection == null))) {
             T(
                 s = when {
-                    loadingConfig -> "正在读取 AI 服务配置…"
                     error.isNotBlank() -> error
+                    showLoadingConfig -> "正在读取 AI 服务配置…"
                     else -> "尚未配置 AI 服务，请先在设置中添加服务。"
                 },
                 n = 14,

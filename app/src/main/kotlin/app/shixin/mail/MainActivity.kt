@@ -32,6 +32,7 @@ import java.util.Locale
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.*
 import androidx.activity.enableEdgeToEdge
+import androidx.lifecycle.ViewModelProvider
 import androidx.compose.foundation.*
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
@@ -86,6 +87,9 @@ internal fun Modifier.readerSegmentGap(top:Dp,bottom:Dp):Modifier =
   layout(placeable.width,reported){placeable.place(0,-topPx)}
  }
 class MainActivity: ComponentActivity(){
+ private val startupModel by lazy(LazyThreadSafetyMode.NONE) {
+  ViewModelProvider(this)[MailStartupViewModel::class.java]
+ }
  private lateinit var stores: Accounts
  private val pendingOpen = mutableStateOf<Int?>(null)
  private fun handleOpenIntent(intent: Intent?) {
@@ -130,7 +134,7 @@ class MainActivity: ComponentActivity(){
    if(prefs.getInt("remoteImages",2)==0)edit.putInt("remoteImages",2)
    edit.apply()
   }
-  stores=Accounts(applicationContext)
+  stores=startupModel.stores
   val vault=LocalVault.get(applicationContext)
   setContent { MailWindow {
    val a=colors.accentOnSurface;val muted=colors.onSurfaceVariant
@@ -150,18 +154,23 @@ class MainActivity: ComponentActivity(){
    var threadSelection by remember(threadKey){mutableStateOf<Set<Long>?>(null)}
    var contactOverlay by remember { mutableStateOf<MailContact?>(null) }
    var previewMail by remember { mutableStateOf<Letter?>(null) }
-   // The first StateFlow emission (including version 0) drives the initial load.
-   // An empty placeholder is not a loaded mailbox and must not trigger account setup.
-   var snapshot by remember { mutableStateOf(InboxSnapshot(emptyList())) }
-   var ready by remember { mutableStateOf(false) }
+   // Reuse only a gate-accepted disk snapshot, never an optimistic UI snapshot. A stale
+   // baseline still enables incremental IO, but cannot open any business surface (notably
+   // after the last account was removed). A fresh process starts unknown, not empty/loaded.
+   val startup = remember { startupModel.retained.presentation(MailDataBus.version.value) }
+   var baseline by remember { mutableStateOf(startup.baseline) }
+   var snapshot by remember { mutableStateOf(startup.baseline.snapshot) }
+   var ready by remember { mutableStateOf(startup.ready) }
    var initialAttempt by remember { mutableIntStateOf(0) }
-   val reloadGate = remember(initialAttempt) { MailReloadGate(-1L) }
-   var baseline by remember { mutableStateOf(MailBaseline(snapshot,-1L)) }
+   val reloadGate = remember(initialAttempt) {
+       MailReloadGate(initialMailReloadVersion(baseline.version, MailDataBus.version.value, ready))
+   }
    val settingsOptimism = remember { mutableStateOf(AccountSettingsOptimismState()) }
    fun applyLoadedSnapshot(next: InboxSnapshot, version: Long) {
        if (version < baseline.version) return
+       if (!startupModel.retained.acceptDiskSnapshot(next, version)) return
        snapshot = next
-       baseline = MailBaseline(next,version)
+       baseline = startupModel.retained.baseline
        settingsOptimism.value = settingsOptimism.value.reconcile(
            next.accounts.associate { it.settingsKey() to it.settings },
            version
@@ -243,9 +252,10 @@ class MainActivity: ComponentActivity(){
        previewMail=null;contactOverlay=null;threadKey=null;threadSelection=null
        while(stack.size>1)stack.removeAt(stack.lastIndex)
    }
-   var busy by remember{mutableStateOf(true)};var note by remember{mutableStateOf("")}
+   var busy by remember{mutableStateOf(startup.busy)};var note by remember{mutableStateOf("")}
    var accountSetupInFlight by remember{mutableStateOf(false)}
    val entryState = appEntryState(ready, busy, accounts.size)
+   val showStartupLoading = rememberDelayedLoading(entryState == AppEntryState.LOADING, initialAttempt)
    val notifyPermission = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()){ granted ->
        if(!granted) note="未授予通知权限，无法显示新邮件通知"
        runCatching { MailAlertController.apply(applicationContext) }
@@ -294,7 +304,10 @@ class MainActivity: ComponentActivity(){
    var localPageSnapshot by remember(pager){mutableStateOf<InboxSnapshot?>(null)}
    var localPageRequest by remember(pager){mutableIntStateOf(1)}
    var localPageLoading by remember(pager){mutableStateOf(pager!=null)}
-   LaunchedEffect(pager,snapshot,scopeSlot,localPageRequest){
+   LaunchedEffect(pager,snapshot,scopeSlot,localPageRequest,ready){
+       // A stale retained baseline is for incremental disk IO only. Do not prefill the
+       // first visible list from accounts that the authoritative reload may remove.
+       if(!ready)return@LaunchedEffect
        val active=pager ?: return@LaunchedEffect
        val source=snapshot
        localPageLoading=true
@@ -1257,6 +1270,10 @@ class MainActivity: ComponentActivity(){
              }
             }
            }
+           val localListPreparing = !filter.remote && query.isEmpty() && pager != null &&
+               (localPageData == null || (localPageData?.loadedPages == 0 &&
+                   (localPageLoading || localPageSnapshot !== snapshot)))
+           val showListPreparing = rememberDelayedLoading(localListPreparing, pager)
            androidx.compose.material3.pulltorefresh.PullToRefreshBox(
             state=pullState,indicator={},isRefreshing=pulling,
             onRefresh={if(canPull()){if(filter.remote)feed.reload() else sync()}},modifier=Modifier.fillMaxSize()
@@ -1291,8 +1308,9 @@ class MainActivity: ComponentActivity(){
                 }
                 if (!ready) {
                     item(key = "inbox-startup", contentType = "status") {
-                        if (busy) T("正在读取本地邮件…", 15, c=muted, m=Modifier.padding(18.dp))
-                        else Action("本地邮件读取失败，点击重试", true) {
+                        if (busy) {
+                            if (showStartupLoading) T("正在读取本地邮件…", 15, c=muted, m=Modifier.padding(18.dp))
+                        } else Action("本地邮件读取失败，点击重试", true) {
                             if (!ready && !busy) { busy=true; initialAttempt++ }
                         }
                     }
@@ -1317,13 +1335,9 @@ class MainActivity: ComponentActivity(){
                         openItem={item->feed.current=item;push("folder")},
                         book=contactBook,own=ownAddresses){editor=it;push("editor")}
                 }else{
-                val localPage = localPageData
-                val localLoading = !filter.remote && query.isEmpty() && pager != null &&
-                    (localPage == null || (localPage.loadedPages == 0 &&
-                        (localPageLoading || localPageSnapshot !== snapshot)))
-                if (localLoading) {
+                if (localListPreparing) {
                     item(key = "inbox-local-loading", contentType = "status") {
-                        T("正在读取本地邮件…", 15, c = muted, m = Modifier.padding(18.dp))
+                        if (showListPreparing) T("正在整理邮件列表…", 15, c = muted, m = Modifier.padding(18.dp))
                     }
                 } else {
                 if (groups.isEmpty() && ready) item(key = "inbox-empty", contentType = "empty") {
@@ -2305,7 +2319,7 @@ class MainActivity: ComponentActivity(){
     }
     AppEntryState.LOADING -> {
      Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-      T("正在读取本地邮件…", 15, c = muted)
+      if (showStartupLoading) T("正在读取本地邮件…", 15, c = muted)
      }
     }
     AppEntryState.LOAD_FAILED -> {

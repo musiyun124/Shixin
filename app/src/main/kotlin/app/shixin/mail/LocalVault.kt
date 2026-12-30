@@ -54,10 +54,27 @@ internal class LocalVault private constructor(ctx:Context) : SQLiteOpenHelper(ct
         c.updateAAD("$owner:$kind:$ref".toByteArray())
         return String(c.doFinal(bytes,12,bytes.size-12), Charsets.UTF_8)
     }
-    fun read(owner:String,kind:String,ref:String):String? = readableDatabase.rawQuery(
-        "SELECT data FROM local_data WHERE owner=? AND kind=? AND ref=?",arrayOf(owner,kind,ref)
-    ).use { if (it.moveToFirst()) decode(owner,kind,ref,it.getBlob(0)) else null }
+    internal val configurationMemory = ConfigurationMemoryCache()
+    private data class ConfigRow(val owner: String, val kind: String, val ref: String)
+    private data class ConfigRefs(val owner: String, val kind: String)
+    // Deliberately exclude mailbox content, drafts, translation results and render/file caches.
+
+    fun read(owner:String,kind:String,ref:String):String? {
+        val load = {
+            readableDatabase.rawQuery(
+                "SELECT data FROM local_data WHERE owner=? AND kind=? AND ref=?",arrayOf(owner,kind,ref)
+            ).use { if (it.moveToFirst()) decode(owner,kind,ref,it.getBlob(0)) else null }
+        }
+        return if (ConfigurationRoutePolicy.cachesRow(owner, kind, ref)) {
+            configurationMemory.read(ConfigRow(owner, kind, ref), load)
+        } else load()
+    }
     fun write(owner:String,kind:String,ref:String,value:String,max:Int=900000) {
+        if (ConfigurationRoutePolicy.cachesRow(owner, kind, ref)) configurationMemory.mutate {
+            writeStored(owner, kind, ref, value, max)
+        } else writeStored(owner, kind, ref, value, max)
+    }
+    private fun writeStored(owner:String,kind:String,ref:String,value:String,max:Int) {
         val bytes=value.toByteArray(); require(bytes.size < max)
         val c = Cipher.getInstance("AES/GCM/NoPadding")
         c.init(Cipher.ENCRYPT_MODE,key); require(c.iv.size==12)
@@ -65,22 +82,40 @@ internal class LocalVault private constructor(ctx:Context) : SQLiteOpenHelper(ct
         writableDatabase.execSQL("INSERT OR REPLACE INTO local_data VALUES(?,?,?,?,?)",
             arrayOf(owner,kind,ref,System.currentTimeMillis(),c.iv+c.doFinal(bytes)))
     }
-    fun refs(owner:String,kind:String):List<String> = readableDatabase.rawQuery(
-        "SELECT ref FROM local_data WHERE owner=? AND kind=? ORDER BY updated DESC",arrayOf(owner,kind)
-    ).use { cur -> buildList { while(cur.moveToNext()) add(cur.getString(0)) } }
-    fun delete(owner:String,kind:String,ref:String) = writableDatabase.delete("local_data","owner=? AND kind=? AND ref=?",arrayOf(owner,kind,ref))
-    fun <R> atomic(action: () -> R): R {
+    fun refs(owner:String,kind:String):List<String> {
+        val load = {
+            readableDatabase.rawQuery(
+                "SELECT ref FROM local_data WHERE owner=? AND kind=? ORDER BY updated DESC",arrayOf(owner,kind)
+            ).use { cur -> buildList { while(cur.moveToNext()) add(cur.getString(0)) } }
+        }
+        return if (ConfigurationRoutePolicy.cachesRefs(owner, kind)) {
+            configurationMemory.read(ConfigRefs(owner, kind), load)
+        } else load()
+    }
+    fun delete(owner:String,kind:String,ref:String): Int {
+        val remove = { writableDatabase.delete("local_data","owner=? AND kind=? AND ref=?",arrayOf(owner,kind,ref)) }
+        return if (ConfigurationRoutePolicy.cachesRow(owner, kind, ref)) configurationMemory.mutate(remove) else remove()
+    }
+    fun <R> atomic(action: () -> R): R = configurationMemory.transaction {
         val database = writableDatabase
         database.beginTransaction()
         try {
             val value = action()
             database.setTransactionSuccessful()
-            return value
+            value
         } finally { database.endTransaction() }
     }
-    fun removeKind(owner: String, kind: String) = writableDatabase.delete("local_data", "owner=? AND kind=?", arrayOf(owner, kind))
+    fun removeKind(owner: String, kind: String): Int {
+        val remove = { writableDatabase.delete("local_data", "owner=? AND kind=?", arrayOf(owner, kind)) }
+        return if (ConfigurationRoutePolicy.invalidatesKind(owner, kind)) configurationMemory.mutate(remove) else remove()
+    }
     // Keep the newest rows for one owner/kind within count and encoded-byte budgets.
     fun trimKind(owner: String, kind: String, maxEntries: Int, maxBytes: Long) {
+        if (ConfigurationRoutePolicy.invalidatesKind(owner, kind)) configurationMemory.mutate {
+            trimStoredKind(owner, kind, maxEntries, maxBytes)
+        } else trimStoredKind(owner, kind, maxEntries, maxBytes)
+    }
+    private fun trimStoredKind(owner: String, kind: String, maxEntries: Int, maxBytes: Long) {
         if (maxEntries < 0 || maxBytes < 0) return
         val database = writableDatabase
         database.beginTransaction()

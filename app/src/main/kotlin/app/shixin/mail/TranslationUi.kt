@@ -36,12 +36,10 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.itos.coui.button.CouiButtonStyle
 import com.itos.coui.dialog.CouiDialogAction
 import com.itos.coui.dialog.CouiDialogActionStyle
 import com.itos.coui.dialog.CouiDialogDefaults
 import com.itos.coui.dialog.Dialog
-import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.icon.Icon
 import com.itos.coui.layout.CouiPageDefaults
 import com.itos.coui.layout.Item
@@ -67,20 +65,11 @@ private data class TranslationSettingsState(
     val thinkingOverride:String?,
     val legacyThinking:Boolean
 )
-private fun readTranslationStyle(vault:LocalVault):String =
-    runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_STYLE_KEY)}.getOrNull()
-        ?.takeIf{it==TRANSLATION_STYLE_CUSTOM || TRANSLATION_STYLE_PRESETS.any{p->p.first==it}} ?: TRANSLATION_STYLE_DEFAULT
-private fun readTranslationPrompt(vault:LocalVault):String =
-    runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_PROMPT_KEY)}.getOrNull()
-        ?.trim()?.takeIf{it.isNotEmpty()} ?: DEFAULT_TRANSLATION_PROMPT
 private fun translationTaskSelectionRaw(vault:LocalVault):String? =
-    runCatching{vault.read("app",LocalVault.SETTINGS,aiTaskSelectionKey(AiTask.TRANSLATION))}.getOrNull()
-private fun readTranslationThinkingOverride(vault:LocalVault):String? =
-    runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_THINKING_KEY)}.getOrNull()
-        ?.let(::normalizeThinking)?.takeIf{it!="default"}
+    vault.read("app",LocalVault.SETTINGS,aiTaskSelectionKey(AiTask.TRANSLATION))
 private fun saveTranslationThinking(
     vault:LocalVault,value:String,selection:Pair<Engine,String>?,defaultSelection:Pair<Engine,String>?
-){
+) = vault.atomic {
     if(value=="follow"){
         vault.delete("app",LocalVault.SETTINGS,TRANSLATION_THINKING_KEY)
         // Legacy translation without a task selection falls back to the old key, not the global
@@ -91,22 +80,24 @@ private fun saveTranslationThinking(
             if(sameAsDefault)saveAiTaskSelection(vault,AiTask.TRANSLATION,null,null)
             else saveAiTaskSelection(vault,AiTask.TRANSLATION,selection.first.id,selection.second)
         }
-        return
+        return@atomic
     }
     vault.write("app",LocalVault.SETTINGS,TRANSLATION_THINKING_KEY,value)
 }
-private fun readTranslationSettings(vault:LocalVault):TranslationSettingsState {
-    val configs=Engine.all(vault)
-    val selection=runCatching{loadAiTaskSelection(vault,AiTask.TRANSLATION)}.getOrNull()
-    val defaultSelection=runCatching{loadAiDefaultSelection(vault)}.getOrNull()
-    val defaultThinking=normalizeThinking(runCatching{loadAiDefaultThinking(vault)}.getOrDefault("default"))
-    val followsDefault=runCatching{aiTaskFollowsDefault(vault,AiTask.TRANSLATION)}.getOrDefault(true)
-    val override=readTranslationThinkingOverride(vault)
-    val thinking=normalizeThinking(selection?.first?.thinking ?: override ?: defaultThinking)
-    return TranslationSettingsState(configs,selection,readTranslationStyle(vault),readTranslationPrompt(vault),
-        readReaderTranslationEngine(vault),followsDefault,defaultSelection,defaultThinking,thinking,override,
-        translationTaskSelectionRaw(vault)==null && override==null)
+private fun AiConfigurationSnapshot.translationSettings():TranslationSettingsState {
+    val view=tasks.getValue(AiTask.TRANSLATION)
+    val override=translationThinkingRaw?.let(::normalizeThinking)?.takeIf{it!="default"}
+    val style=translationStyle?.takeIf{
+        it==TRANSLATION_STYLE_CUSTOM || TRANSLATION_STYLE_PRESETS.any{p->p.first==it}
+    } ?: TRANSLATION_STYLE_DEFAULT
+    val prompt=translationPrompt?.trim()?.takeIf{it.isNotEmpty()} ?: DEFAULT_TRANSLATION_PROMPT
+    val thinking=normalizeThinking(view.selection?.first?.thinking ?: override ?: defaultThinking)
+    return TranslationSettingsState(engines,view.selection,style,prompt,
+        readerTranslationEngine,view.followsDefault,defaultSelection,defaultThinking,thinking,override,
+        translationTaskRaw==null && override==null)
 }
+private fun readTranslationSettings(vault:LocalVault):TranslationSettingsState =
+    loadAiConfiguration(vault).translationSettings()
 // A hidden custom prompt is still a draft. In particular, an intentionally empty draft
 // must not be mistaken for an uninitialised field during a style change/reload.
 internal fun translationPromptDraftAfterReload(draft:String?,previousPrompt:String,savedPrompt:String):String =
@@ -128,17 +119,18 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
 
 @Composable internal fun TranslationSettings(vault:LocalVault, onOpenAiServices:()->Unit){
     val scope=rememberCoroutineScope()
-    var readerEngine by remember { mutableStateOf<String?>(null) }
-    var configs by remember { mutableStateOf(emptyList<Engine>()) }
-    var selection by remember { mutableStateOf<Pair<Engine,String>?>(null) }
-    var followsDefault by remember { mutableStateOf(true) }
-    var defaultSelection by remember { mutableStateOf<Pair<Engine,String>?>(null) }
-    var defaultThinking by remember { mutableStateOf("default") }
-    var style by remember { mutableStateOf(TRANSLATION_STYLE_DEFAULT) }
-    var thinking by remember { mutableStateOf("default") }
-    var thinkingOverride by remember { mutableStateOf<String?>(null) }
-    var legacyThinking by remember { mutableStateOf(false) }
-    var prompt by remember { mutableStateOf(DEFAULT_TRANSLATION_PROMPT) }
+    val accepted=remember(vault){peekAiConfiguration(vault)?.translationSettings()}
+    var readerEngine by remember { mutableStateOf<String?>(accepted?.readerEngine) }
+    var configs by remember { mutableStateOf(accepted?.configs ?: emptyList()) }
+    var selection by remember { mutableStateOf(accepted?.selection) }
+    var followsDefault by remember { mutableStateOf(accepted?.followsDefault ?: true) }
+    var defaultSelection by remember { mutableStateOf(accepted?.defaultSelection) }
+    var defaultThinking by remember { mutableStateOf(accepted?.defaultThinking ?: "default") }
+    var style by remember { mutableStateOf(accepted?.style ?: TRANSLATION_STYLE_DEFAULT) }
+    var thinking by remember { mutableStateOf(accepted?.thinking ?: "default") }
+    var thinkingOverride by remember { mutableStateOf(accepted?.thinkingOverride) }
+    var legacyThinking by remember { mutableStateOf(accepted?.legacyThinking ?: false) }
+    var prompt by remember { mutableStateOf(accepted?.prompt ?: DEFAULT_TRANSLATION_PROMPT) }
     var error by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var clear by remember { mutableStateOf(false) }
@@ -207,7 +199,13 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
         previewWorking=true
         scope.launch {
             try{
-                val result=withContext(Dispatchers.IO){translateText(sel.first.withModel(sel.second),language,text,promptArg)}
+                val result=withContext(Dispatchers.IO){
+                    val current=loadAiTaskSelection(vault,AiTask.TRANSLATION)
+                    require(current!=null && current.second==sel.second && current.first.encode()==sel.first.encode()) {
+                        "AI 服务配置已变化，请重新选择后测试"
+                    }
+                    translateText(sel.first.withModel(sel.second),language,text,promptArg)
+                }
                 previewOutput=result
             }catch(e:CancellationException){throw e}
             catch(e:TranslationHttp){previewError="测试失败（HTTP ${e.status}），请检查地址、模型、Key 和额度"}
@@ -234,7 +232,7 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
     val styleIndex=styleOptions.indexOf(style).let{if(it<0)0 else it}
     com.itos.coui.layout.Group(title="阅读页翻译") {
         AiChoiceRow("翻译引擎",listOf("Google 在线翻译","AI 模型"),
-            if(readerEngine=="ai")1 else 0,!busy && readerEngine!=null){ idx->
+            if(readerEngine==null)null else if(readerEngine=="ai")1 else 0,!busy && readerEngine!=null){ idx->
             update{vault.write("app",LocalVault.SETTINGS,READER_TRANSLATION_ENGINE_KEY,if(idx==1)"ai" else "google")}
         }
         if(readerEngine=="google") {
@@ -242,6 +240,9 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
                 c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=16.dp,vertical=10.dp),lines=10)
         }
     }
+    val showLoading=rememberDelayedLoading(readerEngine==null && error.isBlank(),vault)
+    if(showLoading) T("正在读取翻译设置…",14,c=colors.onSurfaceVariant,
+        m=Modifier.padding(horizontal=24.dp,vertical=12.dp),lines=2)
     if(readerEngine=="ai") {
         if(configs.isEmpty()){
             com.itos.coui.layout.Group(title="AI 服务") {
@@ -308,9 +309,13 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
             }
         }
     }
-    if(error.isNotBlank()) T(error,14,m=Modifier.padding(horizontal=32.dp,vertical=8.dp),lines=4)
+    if(error.isNotBlank()) {
+        T(error,14,m=Modifier.padding(horizontal=32.dp,vertical=8.dp),lines=4)
+        Action("管理或修复 AI 服务",!busy,modifier=Modifier.padding(horizontal=24.dp)){onOpenAiServices()}
+        Action("重试",!busy,modifier=Modifier.padding(horizontal=24.dp)){update{}}
+    }
     com.itos.coui.layout.Group {
-        com.itos.coui.layout.Item(enabled=!busy,onClick={if(!busy)clear=true}) {
+        com.itos.coui.layout.Item(enabled=!busy && readerEngine!=null,onClick={if(!busy && readerEngine!=null)clear=true}) {
             com.itos.coui.text.Text(text="清除译文缓存",kind=com.itos.coui.text.CouiTextKind.ItemTitle)
         }
     }
@@ -658,89 +663,154 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
     }
 }
 
+private data class TranslationPanelConfiguration(
+    val snapshot:AiConfigurationSnapshot,val style:String,val thinking:String,val revision:Long,
+)
+
 @Composable internal fun TranslationPanel(vault:LocalVault,acc:Account,source:String,html:String?,size:Int,
                                           defaultLanguage:String,applyDraft:((String)->Unit)?=null){
     val scope=rememberCoroutineScope()
-    var engines by remember {mutableStateOf(emptyList<Engine>())}
-    var selected by remember {mutableIntStateOf(0)}
-    var selection by remember {mutableStateOf<Pair<Engine,String>?>(null)}
-    var stylePrompt by remember {mutableStateOf("")}
-    var thinking by remember {mutableStateOf("default")}
+    var engines by remember(vault) {mutableStateOf(emptyList<Engine>())}
+    var selection by remember(vault) {mutableStateOf<Pair<Engine,String>?>(null)}
+    var loaded by remember(vault) {mutableStateOf(false)}
+    var configRevision by remember(vault) {mutableStateOf(-1L)}
+    var stylePrompt by remember(vault) {mutableStateOf("")}
+    var thinking by remember(vault) {mutableStateOf("default")}
     var language by remember {mutableStateOf(defaultLanguage)}
     var output by remember {mutableStateOf<Translated?>(null)}
+    var outputEngine by remember {mutableStateOf<Engine?>(null)}
+    var outputRevision by remember {mutableStateOf(-1L)}
     var both by remember {mutableStateOf(false)};var plain by remember {mutableStateOf(false)}
     var working by remember {mutableStateOf(false)}
     var replace by remember {mutableStateOf(false)};var error by remember {mutableStateOf("")}
-    val engine=remember(engines,selected,selection,thinking){
-        engines.getOrNull(selected)?.let{e->selection?.takeIf{it.first.id==e.id}?.let{e.withModel(it.second,thinking)} ?: e.withModel(e.model,thinking)}
+    var sequence by remember {mutableIntStateOf(0)}
+    var requestJob by remember {mutableStateOf<Job?>(null)}
+    var reloadJob by remember {mutableStateOf<Job?>(null)}
+    var reloadSequence by remember {mutableIntStateOf(0)}
+    val engine=remember(engines,selection){translationPanelSelection(engines,selection)}
+    val latestEngine by rememberUpdatedState(engine)
+    val latestSource by rememberUpdatedState(source)
+    val latestHtml by rememberUpdatedState(html)
+    val latestOwner by rememberUpdatedState(acc.owner)
+    val latestLanguage by rememberUpdatedState(language)
+    val latestApplyDraft by rememberUpdatedState(applyDraft)
+
+    fun discard() {
+        sequence++;requestJob?.cancel();requestJob=null;working=false
+        output=null;outputEngine=null;outputRevision=-1L;replace=false
     }
-    fun chooseEngine(idx:Int){
-        if(working)return
-        val e=engines.getOrNull(idx)?:return
-        val m=e.model.ifBlank{e.models.firstOrNull().orEmpty()}
-        selected=idx;selection=e to m
-        scope.launch {
-            try{withContext(Dispatchers.IO){
-                saveAiTaskSelection(vault,AiTask.TRANSLATION,e.id,m)
-            }}
-            catch(e:CancellationException){throw e}
-            catch(e:Exception){error="无法保存翻译模型"}
+    fun verify(expected:Engine,revision:Long) = vault.configurationMemory.locked {
+        check(translationConfigurationIsCurrent(revision,vault.configurationMemory.revision,
+            expected,Engine.all(vault))) { "AI 服务配置已变化，请重新选择后翻译" }
+        validateTranslationEngine(expected)
+    }
+    fun reload() {
+        discard()
+        reloadJob?.cancel()
+        val token=++reloadSequence
+        reloadJob=scope.launch {
+            try {
+                val data=withContext(Dispatchers.IO){vault.configurationMemory.locked {
+                    val snapshot=loadAiConfiguration(vault)
+                    TranslationPanelConfiguration(snapshot,loadStylePrompt(vault),loadThinking(vault),
+                        vault.configurationMemory.revision)
+                }}
+                if(token!=reloadSequence)return@launch
+                val next=data.snapshot
+                selection=if(!loaded)next.tasks.getValue(AiTask.TRANSLATION).selection
+                    else reloadTranslationPanelSelection(next.engines,selection,data.thinking)
+                engines=next.engines;stylePrompt=data.style;thinking=data.thinking
+                configRevision=data.revision;loaded=true;error=""
+            }catch(e:CancellationException){throw e}
+            catch(_:Exception){if(token==reloadSequence){selection=null;error="无法读取翻译配置，请在设置 → AI 服务中管理或修复"}}
         }
     }
-    LaunchedEffect(Unit){
-        try{
-            val data=withContext(Dispatchers.IO){
-                Triple(Engine.all(vault),loadCurrentSelection(vault),loadStylePrompt(vault))
-            }
-            engines=data.first;selection=data.second;stylePrompt=data.third
-            thinking=data.second?.first?.thinking?.let(::normalizeThinking) ?: withContext(Dispatchers.IO){loadThinking(vault)}
-            selected=data.second?.let{sel->data.first.indexOfFirst{it.id==sel.first.id}}.let{it?.takeIf{i->i>=0} ?: 0}
-        }catch(e:CancellationException){throw e}
-        catch(e:Exception){error="无法读取翻译配置"}
-    }
-    LaunchedEffect(engine,language,source,html,stylePrompt){
-        output=null;plain=false;both=false
-        if(engine!=null){
-            working=true;error=""
-            try { output=translate(vault,acc.owner,engine,language,source,html,true,stylePrompt) }
-            catch(e:CancellationException){throw e}
-            catch(e:Exception){error="缓存无法读取，请在设置中清除译文后重试"}
-            finally {working=false}
+    fun loadOutput(cacheOnly:Boolean) {
+        val chosen=engine ?: return
+        discard()
+        val token=sequence
+        val revision=configRevision
+        val owner=acc.owner;val input=source;val markup=html;val target=language;val prompt=stylePrompt
+        plain=false;both=false;working=true;error=""
+        requestJob=scope.launch {
+            try {
+                val result=withContext(Dispatchers.IO){
+                    verify(chosen,revision)
+                    val translated=translate(vault,owner,chosen,target,input,markup,cacheOnly,prompt,
+                        verifyConfiguration={verify(chosen,revision)})
+                    verify(chosen,revision)
+                    translated
+                }
+                ensureActive()
+                if(token==sequence && vault.configurationMemory.revision==revision &&
+                    latestEngine?.encode()==chosen.encode() && latestOwner==owner &&
+                    latestSource==input && latestHtml==markup && latestLanguage==target) {
+                    output=result;outputEngine=chosen;outputRevision=revision
+                }
+            }catch(e:CancellationException){throw e}
+            catch(e:TranslationHttp){if(token==sequence)error="服务返回 HTTP ${e.status}，请检查地址、模型、Key 和额度"}
+            catch(_:Exception){if(token==sequence)error="翻译未完成：配置可能已变化，或网络、文本及缓存无效。请重新选择服务后重试，原文未改变。"}
+            finally {if(token==sequence)working=false}
         }
     }
+    DisposableEffect(vault){onDispose{sequence++;reloadSequence++;requestJob?.cancel();reloadJob?.cancel()}}
+    LaunchedEffect(vault){reload()}
+    ReloadOnResume{reload()}
+    LaunchedEffect(engine,language,source,html,stylePrompt,acc.owner){
+        discard()
+        // Cache-only reads never upload content. Network generation remains an explicit action.
+        if(engine!=null)loadOutput(true)
+    }
+    val choices=engines.flatMap{e->e.models.map{e to it}}
+    val selected=choices.indexOfFirst{it.first.id==engine?.id && it.second==engine?.model}.takeIf{it>=0}
     Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(6.dp)){
         T("应用内翻译 · AI",14,true)
-        if(engine==null)T("在「设置 → AI 服务」中添加自己的 AI 服务。",14,c=colors.onSurfaceVariant,lines=3)
-        else{
-            val languages=remember { TRANSLATION_LANGUAGES }
-            ChoiceRow("翻译服务", engines.map { e->"${e.name} · ${selection?.takeIf{it.first.id==e.id}?.second ?: e.model}" },
-                selected, !working) { chooseEngine(it) }
-            com.itos.coui.layout.Divider()
-            ChoiceRow("目标语言", languages, languages.indexOf(language), !working) { language=languages[it] }
-            if(working) T("正在处理…",14,c=colors.onSurfaceVariant)
-            else if(output==null) Action("翻译为$language", primary=true){
-            working=true;error=""
-            scope.launch {
-                try {output=translate(vault,acc.owner,engine,language,source,html,false,stylePrompt)}
-                catch(e:CancellationException){throw e}
-                catch(e:TranslationHttp){error="服务返回 HTTP ${e.status}，请检查地址、模型、Key 和额度"}
-                catch(e:Exception){error="翻译失败，可能是网络、文本过长、占位符变化或模型未返回预期格式。原文未改变。"}
-                finally {working=false}
+        if(engines.isEmpty())T("在「设置 → AI 服务」中添加自己的 AI 服务。",14,c=colors.onSurfaceVariant,lines=3)
+        else {
+            AiChoiceRow("翻译模型",choices.map{(e,m)->"${e.name} · $m"},selected,!working,
+                placeholder="请明确选择服务和模型") { index ->
+                if(!working)choices.getOrNull(index)?.let{(e,m)->
+                    discard();selection=e.withModel(m,thinking) to m;error=""
+                }
             }
+            if(engine==null)T("当前选择已失效，请重新选择服务和模型。不会自动切换到其他服务。",14,c=colors.onSurfaceVariant,lines=3)
+            com.itos.coui.layout.Divider()
+            ChoiceRow("目标语言",TRANSLATION_LANGUAGES,TRANSLATION_LANGUAGES.indexOf(language),!working){language=TRANSLATION_LANGUAGES[it]}
+            if(working)T("正在处理…",14,c=colors.onSurfaceVariant)
+            else if(output==null)Action("翻译为$language",enabled=engine!=null,primary=true){loadOutput(false)}
         }
+        if(error.isNotBlank()) {
+            T(error,14,c=colors.onSurfaceVariant,lines=5)
+            Action("重新读取配置",!working){reload()}
         }
-        if(error.isNotBlank())T(error,14,c=colors.onSurfaceVariant,lines=5)
         output?.let { result->
             val markup=if(both)result.dualHtml else result.html
             MailSegments(listOf("译文", "双语对照"), if (both) 1 else 0) { both = it == 1 }
             if (markup != null) Action(if (plain) "显示排版" else "纯文本") { plain = !plain }
             if(!plain && markup!=null) HtmlReader(markup,size,acc.owner,vault){plain=true}
             else SelectionContainer{T(if(both)result.both else result.text,size,lines=Int.MAX_VALUE)}
-            if(applyDraft!=null)Action("将译文用于草稿"){replace=true}
+            if(applyDraft!=null)Action("将译文用于草稿",!working){replace=true}
         }
     }
     if(replace)Confirm("替换草稿正文？","只替换正文，不会发送邮件。","替换",{replace=false}){
-        replace=false;output?.let{applyDraft?.invoke(it.text)}
+        replace=false
+        val result=output;val chosen=outputEngine;val revision=outputRevision
+        val token=sequence;val owner=acc.owner;val input=source;val markup=html;val target=language
+        if(result!=null && chosen!=null && !working){
+            working=true
+            requestJob=scope.launch {
+                try {
+                    withContext(Dispatchers.IO){verify(chosen,revision)}
+                    ensureActive()
+                    if(token==sequence && output===result && vault.configurationMemory.revision==revision &&
+                        latestOwner==owner && latestSource==input && latestHtml==markup && latestLanguage==target) {
+                        latestApplyDraft?.invoke(result.text)
+                    }
+                }catch(e:CancellationException){throw e}
+                catch(_:Exception){if(token==sequence){output=null;error="服务配置已变化，未替换草稿，请重新翻译"}}
+                finally {if(token==sequence)working=false}
+            }
+        }
     }
 }
 

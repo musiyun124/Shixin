@@ -68,10 +68,52 @@ internal class Engine(
             return Engine(id,o.optString("name",o.optString("base")),o.optString("base"),model,o.optString("key"),
                 preset,protocol,o.optString("modelsUrl",""),list,hdrs,thinking)
         }
-        fun all(vault:LocalVault) = vault.refs("app",LocalVault.CONFIG).mapNotNull { id->
-            val raw=vault.read("app",LocalVault.CONFIG,id) ?: return@mapNotNull null
-            val o=runCatching{JSONObject(raw)}.getOrNull() ?: return@mapNotNull null
-            runCatching{decode(id,o)}.getOrNull()
+        fun all(vault:LocalVault): List<Engine> = loadAiConfiguration(vault).engines
+
+        // Only the snapshot loader calls this, while holding the per-vault consistency monitor.
+        // A missing/corrupt provider must not become a successful empty list or silently cause
+        // fallback to another provider. Do not include credentials/raw JSON in error messages.
+        internal fun readStored(vault:LocalVault): List<Engine> =
+            vault.refs("app",LocalVault.CONFIG).map { id ->
+                val raw = checkNotNull(vault.read("app",LocalVault.CONFIG,id)) { "AI 服务配置缺失" }
+                decodeStored(id, raw)
+            }
+
+        internal fun decodeStored(id:String,raw:String):Engine {
+            val o=JSONObject(raw)
+            // Check storage shape, not provider usability. Old/unused services with blank keys,
+            // obsolete URLs or empty model lists must remain editable, not lock every feature.
+            for(field in listOf("base","model","key")) {
+                require(o.has(field) && o.get(field) is String) { "AI 服务记录结构无效" }
+            }
+            for(field in listOf("name","preset","protocol","modelsUrl","thinking")) {
+                require(!o.has(field) || o.get(field) is String) { "AI 服务记录结构无效" }
+            }
+            if(o.has("models")) {
+                val models=o.getJSONArray("models")
+                require((0 until models.length()).all{models.get(it) is String}) { "AI 服务记录结构无效" }
+            }
+            if(o.has("headers")) {
+                val headers=o.getJSONArray("headers")
+                for(i in 0 until headers.length()) {
+                    val pair=headers.getJSONArray(i)
+                    require(pair.length()==2 && pair.get(0) is String && pair.get(1) is String) {
+                        "AI 服务记录结构无效"
+                    }
+                }
+            }
+            return decode(id,o)
+        }
+
+        // Management-only path: never used to resolve a request or publish a partial snapshot.
+        // Return ids only; neither exception messages nor unreadable raw rows reach the UI.
+        internal fun unreadableIds(vault:LocalVault):List<String> = vault.configurationMemory.locked {
+            vault.refs("app",LocalVault.CONFIG).filter { id ->
+                try {
+                    decodeStored(id,checkNotNull(vault.read("app",LocalVault.CONFIG,id)))
+                    false
+                } catch (_: Exception) { true }
+            }
         }
     }
 }
@@ -104,10 +146,11 @@ internal fun styleLabel(value:String):String=when(value){
     else->TRANSLATION_STYLE_PRESETS.firstOrNull{it.first==value}?.second ?: "默认"
 }
 internal fun loadThinking(vault:LocalVault):String {
-    val selected=runCatching{loadAiTaskSelection(vault,AiTask.TRANSLATION)}.getOrNull()
+    val snapshot=loadAiConfiguration(vault)
+    val selected=snapshot.tasks.getValue(AiTask.TRANSLATION).selection
     if(selected!=null)return normalizeThinking(selected.first.thinking)
-    // Legacy fallback for installs without a resolved translation selection.
-    return normalizeThinking(runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_THINKING_KEY)}.getOrNull().orEmpty())
+    // Legacy fallback is only for a genuinely unresolved selection, never a failed read.
+    return normalizeThinking(snapshot.translationThinkingRaw.orEmpty())
 }
 internal const val TRANSLATION_STYLE_DEFAULT="default"
 internal const val TRANSLATION_STYLE_CUSTOM="custom"
@@ -115,11 +158,11 @@ internal const val DEFAULT_TRANSLATION_PROMPT="准确、自然、忠实，通顺
 
 // Global style prompt used by translation requests; default style appends nothing.
 internal fun loadStylePrompt(vault:LocalVault):String {
-    val style=runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_STYLE_KEY)}.getOrNull().orEmpty()
+    val snapshot=loadAiConfiguration(vault)
+    val style=snapshot.translationStyle.orEmpty()
     translationPresetPrompt(style)?.let{return it}
     if(style!=TRANSLATION_STYLE_CUSTOM)return ""
-    val saved=runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_PROMPT_KEY)}.getOrNull()
-    return saved?.trim()?.takeIf{it.isNotEmpty()} ?: DEFAULT_TRANSLATION_PROMPT
+    return snapshot.translationPrompt?.trim()?.takeIf{it.isNotEmpty()} ?: DEFAULT_TRANSLATION_PROMPT
 }
 
 // Resolve on every load so a replaced model list cannot retain a stale global
@@ -136,7 +179,7 @@ internal fun resolveCurrentSelection(engines:List<Engine>,saved:String?,thinking
     return engine.withModel(model,thinking) to model
 }
 internal fun loadCurrentSelection(vault:LocalVault):Pair<Engine,String>? =
-    runCatching{loadAiTaskSelection(vault,AiTask.TRANSLATION)}.getOrNull()
+    loadAiTaskSelection(vault,AiTask.TRANSLATION)
 
 internal fun translationRef(engine:Engine,source:String,html:String?,language:String,stylePrompt:String=""):String {
     val base=if(engine.protocol==AI_CHAT && engine.headers.isEmpty())
@@ -247,7 +290,9 @@ private fun translationSystemPrompt(language:String,stylePrompt:String):String {
     return if(style.isEmpty()) baseSystem else baseSystem+"\n翻译风格要求：$style"
 }
 
-private fun request(engine:Engine,language:String,texts:List<String>,stylePrompt:String = ""):List<String> {
+private fun request(engine:Engine,language:String,texts:List<String>,stylePrompt:String = "",
+                    verifyConfiguration:()->Unit = {}):List<String> {
+    validateTranslationEngine(engine)
     val system=translationSystemPrompt(language,stylePrompt)
     val batch=texts
     val batchJson=JSONArray(batch).toString()
@@ -258,6 +303,7 @@ private fun request(engine:Engine,language:String,texts:List<String>,stylePrompt
         c.instanceFollowRedirects=false;c.useCaches=false;c.connectTimeout=15000;c.readTimeout=60000
         c.requestMethod="POST";c.doOutput=true;c.setFixedLengthStreamingMode(payload.size)
         c.setEngineHeaders(engine,true)
+        verifyConfiguration()
         c.outputStream.use { it.write(payload) }
         if(c.responseCode!=200)throw TranslationHttp(c.responseCode)
         val raw=c.inputStream.bufferedReader().use { r -> readCapped(r,512000) }
@@ -277,8 +323,10 @@ private fun readCapped(reader:java.io.BufferedReader,max:Int):String {
 
 private suspend fun requestStreaming(
     engine:Engine,language:String,texts:List<String>,stylePrompt:String,
+    verifyConfiguration:()->Unit,
     onItem:suspend (Int,String)->Unit
 ):List<String> {
+    validateTranslationEngine(engine)
     val system=translationSystemPrompt(language,stylePrompt)
     val batchJson=JSONArray(texts).toString()
     val payload=aiRequestPayload(engine.protocol,engine.model,system,batchJson,engine.thinking,true).toByteArray()
@@ -291,6 +339,7 @@ private suspend fun requestStreaming(
             c.requestMethod="POST";c.doOutput=true;c.setFixedLengthStreamingMode(payload.size)
             c.setEngineHeaders(engine,true)
             c.setRequestProperty("Accept","text/event-stream")
+            verifyConfiguration()
             c.outputStream.use { it.write(payload) }
             if(c.responseCode!=200)throw TranslationHttp(c.responseCode)
             val contentType=c.getHeaderField("Content-Type").orEmpty().lowercase()
@@ -354,15 +403,16 @@ private suspend fun requestStreaming(
  */
 private suspend fun requestWithStream(
     engine:Engine,language:String,texts:List<String>,stylePrompt:String,
+    verifyConfiguration:()->Unit,
     onItem:suspend (Int,String)->Unit
 ):List<String> {
     try {
-        return requestStreaming(engine,language,texts,stylePrompt,onItem)
+        return requestStreaming(engine,language,texts,stylePrompt,verifyConfiguration,onItem)
     } catch(e:CancellationException){
         throw e
     } catch(e:Exception){
         currentCoroutineContext().ensureActive()
-        val response=withContext(Dispatchers.IO){ request(engine,language,texts,stylePrompt) }
+        val response=withContext(Dispatchers.IO){ request(engine,language,texts,stylePrompt,verifyConfiguration) }
         currentCoroutineContext().ensureActive()
         response.forEachIndexed { i,value -> onItem(i,value) }
         return response
@@ -386,25 +436,39 @@ internal fun translateText(engine:Engine,language:String,text:String,stylePrompt
 internal data class Translated(val text:String,val both:String,val html:String?,val dualHtml:String?)
 internal suspend fun translate(vault:LocalVault,owner:String,engine:Engine,language:String,source:String,
                               html:String?,cacheOnly:Boolean,stylePrompt:String="",
-                              onProgress:suspend (TranslationProgress)->Unit={}):Translated?=withContext(Dispatchers.IO){
-    val key=translationRef(engine,source,html,language,stylePrompt)
-    val saved=vault.read(owner,LocalVault.TRANSLATION,key)
-    if(saved==null && cacheOnly)return@withContext null
-    val plan=TextPlan.make(source,html)
-    val cached=if(saved!=null){
-        val data=JSONArray(saved);require(data.length()==plan.originals.size)
-        List(data.length()){data.getString(it)}
-    }else null
-    val values=runAiTranslation(
-        plan=plan,signature=key,cached=cached,cacheOnly=cacheOnly,onProgress=onProgress,
-        requestBatch={ masked,onItem ->
-            requestWithStream(engine,language,masked,stylePrompt,onItem)
-        },
-        writeCache={ finalValues ->
-            vault.write(owner,LocalVault.TRANSLATION,key,JSONArray(finalValues).toString())
-        }
-    )?:return@withContext null
-    Translated(plan.plain(values,false),plan.plain(values,true),plan.styled(values,false),plan.styled(values,true))
+                              verifyConfiguration:()->Unit = {},
+                              onProgress:suspend (TranslationProgress)->Unit={}):Translated? {
+    // Capture before dispatch: removal while queued on IO must also invalidate this request.
+    val generation=aiSummaryGeneration()
+    return withContext(Dispatchers.IO){
+        val requestContext=currentCoroutineContext()
+        fun verifyRequest() = withAiTranslationBoundary(vault,generation,
+            ensureActive={requestContext.ensureActive()},verifyConfiguration=verifyConfiguration)
+        verifyRequest()
+        val key=translationRef(engine,source,html,language,stylePrompt)
+        val saved=vault.read(owner,LocalVault.TRANSLATION,key)
+        if(saved==null && cacheOnly)return@withContext null
+        val plan=TextPlan.make(source,html)
+        val cached=if(saved!=null){
+            val data=JSONArray(saved);require(data.length()==plan.originals.size)
+            List(data.length()){data.getString(it)}
+        }else null
+        val values=runAiTranslation(
+            plan=plan,signature=key,cached=cached,cacheOnly=cacheOnly,onProgress=onProgress,
+            requestBatch={ masked,onItem ->
+                requestWithStream(engine,language,masked,stylePrompt,::verifyRequest,onItem)
+            },
+            writeCache={ finalValues ->
+                val encoded=JSONArray(finalValues).toString()
+                withAiTranslationBoundary(vault,generation,
+                    ensureActive={requestContext.ensureActive()},verifyConfiguration=verifyConfiguration) {
+                    vault.write(owner,LocalVault.TRANSLATION,key,encoded)
+                }
+            }
+        )?:return@withContext null
+        verifyRequest()
+        Translated(plan.plain(values,false),plan.plain(values,true),plan.styled(values,false),plan.styled(values,true))
+    }
 }
 
 internal fun fetchModels(base:String,key:String,protocol:String=AI_CHAT,modelsUrl:String="",

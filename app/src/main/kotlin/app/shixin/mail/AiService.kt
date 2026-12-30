@@ -243,74 +243,24 @@ private fun ensureAiSettingsMigrated(vault: LocalVault) {
     }
 }
 
-internal fun loadAiDefaultThinking(vault: LocalVault): String {
-    ensureAiSettingsMigrated(vault)
-    return normalizeThinking(readAiSetting(vault, AI_DEFAULT_THINKING_KEY).orEmpty())
-}
+internal fun loadAiDefaultThinking(vault: LocalVault): String =
+    loadAiConfiguration(vault).defaultThinking
 
 internal fun saveAiDefaultThinking(vault: LocalVault, value: String) {
     ensureAiSettingsMigrated(vault)
     writeAiSetting(vault, AI_DEFAULT_THINKING_KEY, normalizeThinking(value))
 }
 
-internal fun loadAiDefaultSelection(vault: LocalVault): Pair<Engine, String>? {
-    ensureAiSettingsMigrated(vault)
-    return vault.atomic {
-        val engines = Engine.all(vault)
-        val saved = readAiSetting(vault, AI_DEFAULT_MODEL_KEY)
-        val thinking = normalizeThinking(readAiSetting(vault, AI_DEFAULT_THINKING_KEY).orEmpty())
-        val selection = resolveAiSelection(engines, saved, thinking, allowFirstFallback = true)
-        // Pin the initial fallback. Editing/deleting a provider must never silently switch services.
-        if (saved == null && selection != null) {
-            writeAiSetting(vault, AI_DEFAULT_MODEL_KEY, encodeAiSelection(selection.first.id, selection.second))
-        }
-        selection
-    }
-}
+internal fun loadAiDefaultSelection(vault: LocalVault): Pair<Engine, String>? =
+    loadAiConfiguration(vault).defaultSelection
 
 internal fun saveAiDefaultSelection(vault: LocalVault, engineId: String, model: String) {
     ensureAiSettingsMigrated(vault)
     writeAiSetting(vault, AI_DEFAULT_MODEL_KEY, encodeAiSelection(engineId, model))
 }
 
-internal fun loadAiTaskSelection(vault: LocalVault, task: AiTask): Pair<Engine, String>? {
-    ensureAiSettingsMigrated(vault)
-    loadAiDefaultSelection(vault) // also pins an initially implicit default
-    val engines = Engine.all(vault)
-    val taskRaw = readAiSetting(vault, aiTaskSelectionKey(task))
-    val defaultRaw = readAiSetting(vault, AI_DEFAULT_MODEL_KEY)
-    val defaultThinking = normalizeThinking(readAiSetting(vault, AI_DEFAULT_THINKING_KEY).orEmpty())
-    val legacyRaw = if (task == AiTask.TRANSLATION) {
-        vault.atomic {
-            val old = readAiSetting(vault, TRANSLATION_MODEL_KEY)
-            val pinned = readAiSetting(vault, AI_LEGACY_SELECTION_KEY)
-            if (old != null || pinned != null) old ?: pinned
-            else {
-                val initial = resolveLegacyTranslationSelection(engines, null, "default")
-                initial?.let { encodeAiSelection(it.first.id, it.second) }?.also {
-                    writeAiSetting(vault, AI_LEGACY_SELECTION_KEY, it)
-                }
-            }
-        }
-    } else null
-    val rawLegacyThinking = if (task == AiTask.TRANSLATION) {
-        readAiSetting(vault, TRANSLATION_THINKING_KEY)
-    } else null
-    val legacyThinking = normalizeThinking(rawLegacyThinking.orEmpty())
-    val translationThinkingOverride = rawLegacyThinking
-        ?.let(::normalizeThinking)
-        ?.takeIf { it != "default" }
-    return resolveAiTaskSelection(
-        engines = engines,
-        task = task,
-        taskRaw = taskRaw,
-        legacyRaw = legacyRaw,
-        legacyThinking = legacyThinking,
-        defaultRaw = defaultRaw,
-        defaultThinking = defaultThinking,
-        translationThinkingOverride = translationThinkingOverride,
-    )
-}
+internal fun loadAiTaskSelection(vault: LocalVault, task: AiTask): Pair<Engine, String>? =
+    loadAiConfiguration(vault).tasks.getValue(task).selection
 
 internal fun saveAiTaskSelection(
     vault: LocalVault,
@@ -328,21 +278,98 @@ internal fun saveAiTaskSelection(
     writeAiSetting(vault, aiTaskSelectionKey(task), value)
 }
 
-internal fun aiTaskFollowsDefault(vault: LocalVault, task: AiTask): Boolean {
-    ensureAiSettingsMigrated(vault)
-    return aiTaskFollowsDefaultState(task, readAiSetting(vault, aiTaskSelectionKey(task)))
-}
+internal fun aiTaskFollowsDefault(vault: LocalVault, task: AiTask): Boolean =
+    loadAiConfiguration(vault).tasks.getValue(task).followsDefault
 
-internal fun loadAiTaskOptions(vault: LocalVault, task: AiTask): AiTaskOptions {
-    ensureAiSettingsMigrated(vault)
-    val raw = readAiSetting(vault, aiTaskOptionsKey(task))
-    return if (raw == null && task == AiTask.REPLY) AiTaskOptions(language = "跟随原邮件")
-    else parseAiTaskOptions(raw)
-}
+internal fun loadAiTaskOptions(vault: LocalVault, task: AiTask): AiTaskOptions =
+    loadAiConfiguration(vault).tasks.getValue(task).options
 
 internal fun saveAiTaskOptions(vault: LocalVault, task: AiTask, options: AiTaskOptions) {
     ensureAiSettingsMigrated(vault)
     writeAiSetting(vault, aiTaskOptionsKey(task), encodeAiTaskOptions(options))
+}
+
+/** Immutable, process-local configuration only. Never holds generated text or mailbox data. */
+internal data class AiTaskConfiguration(
+    val followsDefault: Boolean,
+    val selection: Pair<Engine, String>?,
+    val options: AiTaskOptions,
+)
+
+internal data class AiConfigurationSnapshot(
+    val engines: List<Engine>,
+    val defaultSelection: Pair<Engine, String>?,
+    val defaultThinking: String,
+    val tasks: Map<AiTask, AiTaskConfiguration>,
+    val translationStyle: String?,
+    val translationPrompt: String?,
+    val readerTranslationEngine: String,
+    val translationTaskRaw: String?,
+    val translationThinkingRaw: String?,
+)
+
+private object AiConfigurationSnapshotKey
+
+// No DB, KeyStore or contended monitor access from composition. Display only.
+internal fun peekAiConfiguration(vault: LocalVault): AiConfigurationSnapshot? =
+    vault.configurationMemory.peek(AiConfigurationSnapshotKey)
+
+internal fun loadAiConfiguration(vault: LocalVault): AiConfigurationSnapshot =
+    vault.configurationMemory.locked {
+        val first = vault.configurationMemory.read(AiConfigurationSnapshotKey) {
+            readAiConfiguration(vault)
+        }
+        // A first migration/pin changes revision reentrantly and deliberately cannot publish.
+        // Re-read once after commit so subsequent entry points can immediately peek the snapshot.
+        if (peekAiConfiguration(vault) != null) first
+        else vault.configurationMemory.read(AiConfigurationSnapshotKey) {
+            // Normally all decrypted rows are already warm; failures still propagate, never default.
+            readAiConfiguration(vault)
+        }
+    }
+
+private fun readAiConfiguration(vault: LocalVault): AiConfigurationSnapshot {
+    ensureAiSettingsMigrated(vault)
+    val engines = Engine.readStored(vault)
+    var defaultRaw = readAiSetting(vault, AI_DEFAULT_MODEL_KEY)
+    val thinking = normalizeThinking(readAiSetting(vault, AI_DEFAULT_THINKING_KEY).orEmpty())
+    val defaultSelection = resolveAiSelection(engines, defaultRaw, thinking, allowFirstFallback = true)
+    if (defaultRaw == null && defaultSelection != null) {
+        defaultRaw = encodeAiSelection(defaultSelection.first.id, defaultSelection.second)
+        writeAiSetting(vault, AI_DEFAULT_MODEL_KEY, defaultRaw)
+    }
+    val old = readAiSetting(vault, TRANSLATION_MODEL_KEY)
+    val pinned = readAiSetting(vault, AI_LEGACY_SELECTION_KEY)
+    val legacyRaw = old ?: pinned ?: resolveLegacyTranslationSelection(engines, null, "default")?.let {
+        encodeAiSelection(it.first.id, it.second).also { value ->
+            writeAiSetting(vault, AI_LEGACY_SELECTION_KEY, value)
+        }
+    }
+    val rawLegacyThinking = readAiSetting(vault, TRANSLATION_THINKING_KEY)
+    val legacyThinking = normalizeThinking(rawLegacyThinking.orEmpty())
+    val tasks = AiTask.entries.associateWith { task ->
+        val taskRaw = readAiSetting(vault, aiTaskSelectionKey(task))
+        val optionsRaw = readAiSetting(vault, aiTaskOptionsKey(task))
+        AiTaskConfiguration(
+            followsDefault = aiTaskFollowsDefaultState(task, taskRaw),
+            selection = resolveAiTaskSelection(
+                engines, task, taskRaw, legacyRaw, legacyThinking, defaultRaw, thinking,
+                rawLegacyThinking?.let(::normalizeThinking)?.takeIf { it != "default" },
+            ),
+            options = if (optionsRaw == null && task == AiTask.REPLY) {
+                AiTaskOptions(language = "跟随原邮件")
+            } else parseAiTaskOptions(optionsRaw),
+        )
+    }
+    return AiConfigurationSnapshot(
+        engines, defaultSelection, thinking, tasks,
+        translationStyle = readAiSetting(vault, TRANSLATION_STYLE_KEY),
+        translationPrompt = readAiSetting(vault, TRANSLATION_PROMPT_KEY),
+        readerTranslationEngine = readAiSetting(vault, READER_TRANSLATION_ENGINE_KEY)
+            ?.takeIf { it == "ai" } ?: "google",
+        translationTaskRaw = readAiSetting(vault, aiTaskSelectionKey(AiTask.TRANSLATION)),
+        translationThinkingRaw = rawLegacyThinking,
+    )
 }
 
 internal const val AI_SUMMARY_KIND = "ai-summary"
@@ -383,15 +410,37 @@ private var aiSummaryGenerationValue = 0L
 
 internal fun aiSummaryGeneration(): Long = synchronized(AiSummaryLock) { aiSummaryGenerationValue }
 
-internal fun removeAiAccountData(vault: LocalVault, owner: String): Int = synchronized(AiSummaryLock) {
-    aiSummaryGenerationValue++
-    vault.writableDatabase.delete("local_data", "owner=?", arrayOf(owner))
+/**
+ * Always acquire configurationMemory before AiSummaryLock, including when verification
+ * re-enters the configuration loader. Hold both only for validation/short DB work, never network.
+ * Account removal shares AiSummaryLock, so a deleted owner's translation cannot reappear.
+ */
+internal fun withAiTranslationBoundary(
+    vault: LocalVault,
+    generation: Long,
+    ensureActive: () -> Unit,
+    verifyConfiguration: () -> Unit,
+    commit: () -> Unit = {},
+) = vault.configurationMemory.locked {
+    synchronized(AiSummaryLock) {
+        commitTranslationIfCurrent(generation, { aiSummaryGenerationValue }, ensureActive,
+            verifyConfiguration, commit)
+    }
+}
+
+internal fun removeAiAccountData(vault: LocalVault, owner: String): Int = vault.configurationMemory.locked {
+    synchronized(AiSummaryLock) {
+        aiSummaryGenerationValue++
+        vault.writableDatabase.delete("local_data", "owner=?", arrayOf(owner))
+    }
 }
 
 internal fun clearAiSummaries(vault: LocalVault) {
-    synchronized(AiSummaryLock) {
-        aiSummaryGenerationValue++
-        // Dedicated kind only: never touch accounts, settings, drafts, translations or other kinds.
-        vault.writableDatabase.delete("local_data", "kind=?", arrayOf(AI_SUMMARY_KIND))
+    vault.configurationMemory.locked {
+        synchronized(AiSummaryLock) {
+            aiSummaryGenerationValue++
+            // Dedicated kind only: never touch accounts, settings, drafts, translations or other kinds.
+            vault.writableDatabase.delete("local_data", "kind=?", arrayOf(AI_SUMMARY_KIND))
+        }
     }
 }

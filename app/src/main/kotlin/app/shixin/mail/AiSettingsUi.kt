@@ -204,21 +204,18 @@ private data class AiServicesState(
     val tasks: List<AiTaskView>,
 )
 
-private fun readAiTaskView(vault: LocalVault, task: AiTask): AiTaskView = AiTaskView(
-    task = task,
-    followsDefault = runCatching { aiTaskFollowsDefault(vault, task) }.getOrDefault(true),
-    selection = runCatching { loadAiTaskSelection(vault, task) }.getOrNull(),
-    options = runCatching { loadAiTaskOptions(vault, task) }.getOrDefault(AiTaskOptions()),
+private fun AiConfigurationSnapshot.servicesState(): AiServicesState = AiServicesState(
+    configs = engines,
+    defaultSelection = defaultSelection,
+    defaultThinking = defaultThinking,
+    tasks = AiTask.entries.map { task ->
+        val view = tasks.getValue(task)
+        AiTaskView(task, view.followsDefault, view.selection, view.options)
+    },
 )
 
-private fun readAiServicesState(vault: LocalVault): AiServicesState = AiServicesState(
-    configs = Engine.all(vault),
-    defaultSelection = runCatching { loadAiDefaultSelection(vault) }.getOrNull(),
-    defaultThinking = normalizeThinking(
-        runCatching { loadAiDefaultThinking(vault) }.getOrDefault("default"),
-    ),
-    tasks = listOf(AiTask.TRANSLATION, AiTask.SUMMARY, AiTask.REPLY).map { readAiTaskView(vault, it) },
-)
+private fun readAiServicesState(vault: LocalVault): AiServicesState =
+    loadAiConfiguration(vault).servicesState()
 
 @Composable internal fun AiServicesSettings(
     vault: LocalVault,
@@ -226,13 +223,16 @@ private fun readAiServicesState(vault: LocalVault): AiServicesState = AiServices
     onOpenTask: (AiTask) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
-    var state by remember {
-        mutableStateOf(AiServicesState(emptyList(), null, "default", emptyList()))
+    val accepted = remember(vault) { peekAiConfiguration(vault)?.servicesState() }
+    var state by remember(vault) {
+        mutableStateOf(accepted ?: AiServicesState(emptyList(), null, "default", emptyList()))
     }
-    var loaded by remember { mutableStateOf(false) }
+    var loaded by remember(vault) { mutableStateOf(accepted != null) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var seq by remember { mutableIntStateOf(0) }
+    var unreadableIds by remember(vault) { mutableStateOf(emptyList<String>()) }
+    var removeUnreadable by remember(vault) { mutableStateOf<String?>(null) }
 
     fun reload() {
         if (busy) return
@@ -243,13 +243,19 @@ private fun readAiServicesState(vault: LocalVault): AiServicesState = AiServices
                 if (token == seq) {
                     state = next
                     loaded = true
+                    unreadableIds = emptyList()
                     error = ""
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
+                val invalid = withContext(Dispatchers.IO) {
+                    runCatching { Engine.unreadableIds(vault) }.getOrDefault(emptyList())
+                }
                 if (token == seq) {
-                    error = if (loaded) "无法刷新 AI 服务设置，请稍后重试"
+                    unreadableIds = invalid
+                    error = if (invalid.isNotEmpty()) "部分 AI 服务记录损坏或无法解密。已暂停配置加载，不会跳过记录并切换到其他服务。可按记录编号删除后重新添加。"
+                    else if (loaded) "无法刷新 AI 服务设置，请稍后重试"
                     else "无法读取 AI 服务设置，请检查本机存储"
                 }
             }
@@ -284,14 +290,47 @@ private fun readAiServicesState(vault: LocalVault): AiServicesState = AiServices
     LaunchedEffect(Unit) { reload() }
     ReloadOnResume { reload() }
 
+    val showLoading = rememberDelayedLoading(!loaded && error.isBlank(), vault)
     if (!loaded && error.isBlank()) {
-        T("正在读取 AI 服务设置…", 14, c = colors.onSurfaceVariant,
+        if (showLoading) T("正在读取 AI 服务设置…", 14, c = colors.onSurfaceVariant,
             m = Modifier.padding(horizontal = 24.dp, vertical = 12.dp), lines = 2)
         return
     }
-    if (!loaded) {
+    if (!loaded || unreadableIds.isNotEmpty()) {
         T(error, 14, c = colors.onSurfaceVariant,
-            m = Modifier.padding(horizontal = 24.dp, vertical = 12.dp), lines = 4)
+            m = Modifier.padding(horizontal = 24.dp, vertical = 12.dp), lines = 6)
+        unreadableIds.forEachIndexed { index, id ->
+            Group(title = "无法读取的服务 ${index + 1}") {
+                T("记录编号：${id.take(80)}", 13, c = colors.onSurfaceVariant,
+                    m = Modifier.padding(horizontal = 16.dp, vertical = 8.dp), lines = 3)
+                Action("删除此损坏记录", !busy, modifier = Modifier.padding(horizontal = 16.dp)) {
+                    removeUnreadable = id
+                }
+            }
+        }
+        removeUnreadable?.let { id ->
+            Confirm("删除损坏的 AI 服务记录？",
+                "仅删除编号 ${id.take(80)} 对应的本地服务配置和凭据，不修改其他服务或译文缓存。关联功能需要重新选择服务。",
+                "删除", { removeUnreadable = null }) {
+                removeUnreadable = null
+                if (!busy) {
+                    busy = true
+                    scope.launch {
+                        try {
+                            withContext(Dispatchers.IO) {
+                                vault.configurationMemory.locked {
+                                    check(id in Engine.unreadableIds(vault))
+                                    vault.delete("app", LocalVault.CONFIG, id)
+                                }
+                            }
+                        } catch (e: CancellationException) { throw e }
+                        catch (_: Exception) { error = "记录可能已变化或删除失败，请重新读取后再试" }
+                        finally { busy = false }
+                        reload()
+                    }
+                }
+            }
+        }
         Action("重试", !busy, modifier = Modifier.padding(horizontal = 24.dp)) { reload() }
         return
     }
@@ -430,20 +469,21 @@ private data class AiTaskPageState(
     val defaultSelection: Pair<Engine, String>?,
 )
 
-private fun readAiTaskPageState(vault: LocalVault, task: AiTask): AiTaskPageState = AiTaskPageState(
-    configs = Engine.all(vault),
-    followsDefault = runCatching { aiTaskFollowsDefault(vault, task) }.getOrDefault(true),
-    selection = runCatching { loadAiTaskSelection(vault, task) }.getOrNull(),
-    options = runCatching { loadAiTaskOptions(vault, task) }.getOrDefault(AiTaskOptions()),
-    defaultSelection = runCatching { loadAiDefaultSelection(vault) }.getOrNull(),
-)
+private fun AiConfigurationSnapshot.taskPageState(task: AiTask): AiTaskPageState {
+    val view = tasks.getValue(task)
+    return AiTaskPageState(engines, view.followsDefault, view.selection, view.options, defaultSelection)
+}
+
+private fun readAiTaskPageState(vault: LocalVault, task: AiTask): AiTaskPageState =
+    loadAiConfiguration(vault).taskPageState(task)
 
 @Composable internal fun AiTaskSettings(vault: LocalVault, task: AiTask) {
     val scope = rememberCoroutineScope()
-    var state by remember(task) {
-        mutableStateOf(AiTaskPageState(emptyList(), true, null, AiTaskOptions(), null))
+    val accepted = remember(vault, task) { peekAiConfiguration(vault)?.taskPageState(task) }
+    var state by remember(vault, task) {
+        mutableStateOf(accepted ?: AiTaskPageState(emptyList(), true, null, AiTaskOptions(), null))
     }
-    var loaded by remember(task) { mutableStateOf(false) }
+    var loaded by remember(vault, task) { mutableStateOf(accepted != null) }
     var busy by remember(task) { mutableStateOf(false) }
     var error by remember(task) { mutableStateOf("") }
     var seq by remember(task) { mutableIntStateOf(0) }
@@ -498,8 +538,9 @@ private fun readAiTaskPageState(vault: LocalVault, task: AiTask): AiTaskPageStat
     LaunchedEffect(task) { reload() }
     ReloadOnResume { reload() }
 
+    val showLoading = rememberDelayedLoading(!loaded && error.isBlank(), task)
     if (!loaded && error.isBlank()) {
-        T("正在读取设置…", 14, c = colors.onSurfaceVariant,
+        if (showLoading) T("正在读取设置…", 14, c = colors.onSurfaceVariant,
             m = Modifier.padding(horizontal = 24.dp, vertical = 12.dp), lines = 2)
         return
     }
@@ -572,7 +613,7 @@ private fun readAiTaskPageState(vault: LocalVault, task: AiTask): AiTaskPageStat
             ) { index ->
                 summaryLengthOptions.getOrNull(index)?.first?.let { value ->
                     update {
-                        val current = runCatching { loadAiTaskOptions(vault, task) }.getOrDefault(AiTaskOptions())
+                        val current = loadAiTaskOptions(vault, task)
                         saveAiTaskOptions(vault, task, AiTaskOptions(length = value, language = current.language, tone = current.tone))
                     }
                 }
@@ -586,7 +627,7 @@ private fun readAiTaskPageState(vault: LocalVault, task: AiTask): AiTaskPageStat
             ) { index ->
                 summaryLanguageOptions.getOrNull(index)?.first?.let { value ->
                     update {
-                        val current = runCatching { loadAiTaskOptions(vault, task) }.getOrDefault(AiTaskOptions())
+                        val current = loadAiTaskOptions(vault, task)
                         saveAiTaskOptions(vault, task, AiTaskOptions(length = current.length, language = value, tone = current.tone))
                     }
                 }
@@ -606,7 +647,7 @@ private fun readAiTaskPageState(vault: LocalVault, task: AiTask): AiTaskPageStat
             ) { index ->
                 replyToneOptions.getOrNull(index)?.first?.let { value ->
                     update {
-                        val current = runCatching { loadAiTaskOptions(vault, task) }.getOrDefault(AiTaskOptions())
+                        val current = loadAiTaskOptions(vault, task)
                         saveAiTaskOptions(vault, task, AiTaskOptions(length = current.length, language = current.language, tone = value))
                     }
                 }
@@ -620,7 +661,7 @@ private fun readAiTaskPageState(vault: LocalVault, task: AiTask): AiTaskPageStat
             ) { index ->
                 replyLengthOptions.getOrNull(index)?.first?.let { value ->
                     update {
-                        val current = runCatching { loadAiTaskOptions(vault, task) }.getOrDefault(AiTaskOptions())
+                        val current = loadAiTaskOptions(vault, task)
                         saveAiTaskOptions(vault, task, AiTaskOptions(length = value, language = current.language, tone = current.tone))
                     }
                 }
@@ -634,7 +675,7 @@ private fun readAiTaskPageState(vault: LocalVault, task: AiTask): AiTaskPageStat
             ) { index ->
                 replyLanguageOptions.getOrNull(index)?.first?.let { value ->
                     update {
-                        val current = runCatching { loadAiTaskOptions(vault, task) }.getOrDefault(AiTaskOptions())
+                        val current = loadAiTaskOptions(vault, task)
                         saveAiTaskOptions(vault, task, AiTaskOptions(length = current.length, language = value, tone = current.tone))
                     }
                 }

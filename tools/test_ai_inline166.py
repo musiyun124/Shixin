@@ -98,7 +98,11 @@ class AiInline166SourceTest(unittest.TestCase):
         self.assertIn("Lifecycle.Event.ON_STOP) cancelRequest()", REPLY)
         self.assertIn("LaunchedEffect(enabled, preparing)", REPLY)
         self.assertIn("latestPreparing", REPLY)
-        self.assertIn("aiReplyDisclosure(currentConfig?.engine?.name, contextDescription)", REPLY)
+        # 167 can display the last accepted configuration while async request-time
+        # verification still keeps generation disabled; this is not result caching.
+        self.assertRegex(REPLY, r"aiReplyDisclosure\(currentConfig\?\.engine\?\.name\s*\?:\s*"
+                         r"accepted\?\.selection\?\.first\?\.name\?\.takeIf\s*\{\s*"
+                         r"loadingConfig\s*\|\|\s*error\.isNotBlank\(\)\s*\},\s*contextDescription\)")
         self.assertEqual(REPLY.count("startRequest()"), 3)  # function, generate, regenerate
 
     def test_cleanup_precedes_existing_migration_early_return(self):

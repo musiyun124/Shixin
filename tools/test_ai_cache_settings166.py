@@ -20,8 +20,12 @@ class AiCacheSettings166SourceTest(unittest.TestCase):
     def test_summary_page_has_one_temporary_notice_and_no_cache_controls(self):
         self.assertEqual(SETTINGS.count(NOTICE), 1)
         self.assertIn(NOTICE, SUMMARY_PAGE)
-        for old in ("摘要缓存", "clearConfirm", "clearAiSummaries", "Confirm("):
+        for old in ("摘要缓存", "clearConfirm", "clearAiSummaries",
+                    "AI_SUMMARY_KIND", "aiSummaryRef(", "loadAiSummary(", "storeAiSummary("):
             self.assertNotIn(old, SETTINGS)
+        # Service-record recovery has its own confirmation, unrelated to summaries.
+        # Keep cache-clear confirmations out of the task page, including shared controls.
+        self.assertNotIn("Confirm(", TASK_PAGE)
         # The privacy explanation belongs to settings, not repeated on every mail card.
         self.assertNotIn(NOTICE, (SOURCE / "AiMailUi.kt").read_text())
 

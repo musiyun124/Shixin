@@ -53,6 +53,10 @@ jobs:
             python3 tools/test_update_manifest.py -v
             echo '== tools/test_verify_third_party.py (15 tests) =='
             python3 tools/test_verify_third_party.py -v
+            echo '== existing AI source gates (not device/functional tests) =='
+            python3 -B -m unittest discover -s tools -p 'test_ai_*.py' -v
+            echo '== tools/test_loading167.py (source gates, not device/functional tests) =='
+            python3 -B tools/test_loading167.py -v
             echo '== real assets static check =='
             python3 tools/verify-third-party.py --assets-root app/src/main/assets
           } 2>&1 | tee evaluation/tool-tests.log
