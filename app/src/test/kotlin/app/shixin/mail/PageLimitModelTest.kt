@@ -95,7 +95,7 @@ class PageLimitModelTest {
             }
             return Callbacks(
                 opening,
-                { input -> opening.edit(input, enabled, visible); Unit },
+                { input -> opening.edit(input, enabled, visible) },
                 { opening.dismiss(visible, close) },
                 { opening.accept(enabled, visible, close) { saved += it } },
             )
