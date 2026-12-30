@@ -5,12 +5,17 @@ import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -26,9 +31,18 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -44,33 +58,10 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private const val AI_REPLY_INTENT_LIMIT = 1400
-
-// Quick intents are only inserted when the user taps them; nothing is selected automatically.
-private val AI_REPLY_QUICK_INTENTS = listOf(
-    "确认收到，谢谢。",
-    "同意这个安排。",
-    "需要更多信息。",
-    "稍后答复。",
-)
-
-private val AI_REPLY_LENGTHS = listOf(
-    "short" to "简短",
-    "standard" to "标准",
-    "detailed" to "详细",
-)
-
-private val AI_REPLY_TONES = listOf(
-    "natural" to "自然",
-    "formal" to "正式",
-    "friendly" to "友好",
-    "concise" to "简洁",
-)
-
 private val AI_REPLY_LANGUAGES = (listOf("跟随原邮件") + TRANSLATION_LANGUAGES).map { it to it }
 
 private fun defaultAiTaskOptions(): AiTaskOptions =
-    AiTaskOptions(length = "standard", language = "简体中文", tone = "natural")
+    AiTaskOptions(length = "standard", language = "跟随原邮件", tone = "natural")
 
 private fun withCurrentChoice(
     choices: List<Pair<String, String>>,
@@ -391,6 +382,7 @@ internal fun AiReplyInlineAssistant(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AiReplyInlineContent(
     vault: LocalVault,
@@ -427,6 +419,9 @@ private fun AiReplyInlineContent(
     var optionsLoaded by remember { mutableStateOf(false) }
     var optionsTouched by remember { mutableStateOf(false) }
     var intent by remember { mutableStateOf("") }
+    var intentFocused by remember { mutableStateOf(false) }
+    var optionsExpanded by remember { mutableStateOf(false) }
+    var disclosureExpanded by remember { mutableStateOf(false) }
     var result by remember { mutableStateOf<AiReplyResult?>(null) }
     var running by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -699,9 +694,9 @@ private fun AiReplyInlineContent(
                     reloadEpoch++
                     return@launch
                 }
+                // The editor may only open confirmation or reject the insert. Keep the
+                // preview/intent until the parent actually inserts and collapses us.
                 latestOnApply(current.text)
-                visible.value = false
-                result = null
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -725,13 +720,9 @@ private fun AiReplyInlineContent(
         modifier = modifier.fillMaxWidth().padding(vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text(
-            text = if (showPreparing) "正在准备邮件内容…"
-                else aiReplyDisclosure(currentConfig?.engine?.name ?:
-                    accepted?.selection?.first?.name?.takeIf { loadingConfig || error.isNotBlank() }, contextDescription),
-            kind = CouiTextKind.ItemSummary,
-            color = palette.onSurfaceVariant,
-        )
+        if (showPreparing) {
+            Text(text = "正在准备邮件内容…", kind = CouiTextKind.ItemSummary, color = palette.onSurfaceVariant)
+        }
 
         if (currentConfig == null &&
             (showLoadingConfig || error.isNotBlank() || !loadingConfig ||
@@ -753,78 +744,41 @@ private fun AiReplyInlineContent(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Field(
-                label = "回复意图（最多 $AI_REPLY_INTENT_LIMIT 字）",
+            val intentShape = RoundedCornerShape(12.dp)
+            com.itos.coui.textfield.TextField(
+                modifier = Modifier.fillMaxWidth()
+                    .background(palette.card, intentShape)
+                    .border(1.dp, palette.outlineVariant, intentShape)
+                    .onFocusChanged { intentFocused = it.hasFocus }
+                    .semantics { contentDescription = "回复要求" },
                 value = intent,
+                onValueChange = { updateIntent(it) },
                 enabled = enabled,
-                multiline = true,
-                limit = AI_REPLY_INTENT_LIMIT,
-                change = { updateIntent(it) },
+                minLines = 2,
+                // Expand with input; the parent editor is the only vertical scroll owner.
+                maxLines = Int.MAX_VALUE,
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 10.dp),
+                placeholder = "想怎么回复？例如：婉拒，并说明下周再联系",
             )
-            T(
-                s = "${intent.length}/$AI_REPLY_INTENT_LIMIT",
-                n = 12,
-                c = palette.onSurfaceVariant,
-                m = Modifier.fillMaxWidth(),
-            )
-        }
-
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(6.dp),
-        ) {
-            Text(
-                text = "快捷意图（点击填入）",
-                kind = CouiTextKind.ItemSummary,
-                color = palette.onSurfaceVariant,
-            )
-            AI_REPLY_QUICK_INTENTS.chunked(2).forEach { pair ->
-                Row(
+            if (shouldShowAiReplyIntentCount(intentFocused, intent.length)) {
+                Text(
+                    text = "${intent.length}/$AI_REPLY_INTENT_LIMIT",
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    pair.forEach { quick ->
-                        Action(
-                            label = quick,
-                            enabled = enabled,
-                            modifier = Modifier.weight(1f),
-                        ) {
-                            val next = when {
-                                intent.isBlank() -> quick
-                                intent.contains(quick) -> intent
-                                else -> intent.trimEnd() + "\n" + quick
-                            }.take(AI_REPLY_INTENT_LIMIT)
-                            updateIntent(next)
-                        }
-                    }
-                    if (pair.size == 1) Spacer(Modifier.weight(1f))
-                }
+                    kind = CouiTextKind.ItemSummary,
+                    textAlign = TextAlign.End,
+                    color = palette.onSurfaceVariant,
+                )
             }
         }
 
-        if (running || currentResult == null) {
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                if (running) {
-                    T("正在生成回复草稿…", 14, c = palette.onSurfaceVariant, lines = 2)
-                    Action("取消生成", modifier = Modifier.fillMaxWidth()) {
-                        cancelRequest()
-                        error = "已取消生成，可重试。"
-                    }
-                } else {
-                    Action(
-                        label = if (error.isNotBlank()) "重试" else "生成回复",
-                        enabled = enabled && !preparing && currentConfig != null && !loadingConfig,
-                        primary = true,
-                        modifier = Modifier.fillMaxWidth(),
-                    ) { startRequest() }
-                    if (currentConfig == null && error.isNotBlank()) {
-                        Action("重试读取配置", enabled = enabled && !loadingConfig, modifier = Modifier.fillMaxWidth()) {
-                            reloadEpoch++
-                        }
-                    }
+        FlowRow(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) {
+            AI_REPLY_QUICK_INTENTS.forEach { quick ->
+                ReplyIntentTag(quick.label, enabled, intent.contains(quick.text)) {
+                    updateIntent(appendAiReplyQuickIntent(intent, quick))
                 }
             }
         }
@@ -839,7 +793,7 @@ private fun AiReplyInlineContent(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(
-                    text = "回复草稿 · AI 生成，需核实后使用",
+                    text = "由${currentConfig?.engine?.name ?: "所选 AI 服务"}生成 · 需核实后使用",
                     kind = CouiTextKind.ItemSummary,
                     color = palette.onSurfaceVariant,
                 )
@@ -867,94 +821,183 @@ private fun AiReplyInlineContent(
                 modifier = Modifier.fillMaxWidth(),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    Action(
-                        label = "复制",
-                        enabled = enabled,
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        if (copyAiText(context, currentResult.text)) {
-                            toast.show("已复制回复草稿")
-                        } else {
-                            toast.show("复制失败，请长按草稿手动复制")
-                        }
-                    }
-                    Action(
-                        label = "重新生成",
-                        enabled = enabled && !preparing && currentConfig != null && !loadingConfig,
-                        modifier = Modifier.weight(1f),
-                    ) { startRequest() }
-                }
                 Action(
                     label = "写入正文",
                     enabled = enabled && !preparing && currentConfig != null && !loadingConfig,
                     primary = true,
                     modifier = Modifier.fillMaxWidth(),
                 ) { applyResult() }
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    ReplyTextAction(
+                        label = "重新生成",
+                        enabled = enabled && !preparing && currentConfig != null && !loadingConfig,
+                    ) { startRequest() }
+                    ReplyTextAction(label = "复制", enabled = enabled) {
+                        if (copyAiText(context, currentResult.text)) {
+                            toast.show("已复制回复草稿")
+                        } else {
+                            toast.show("复制失败，请长按草稿手动复制")
+                        }
+                    }
+                }
             }
         }
         if (error.isNotBlank() && currentConfig != null) {
             T(error, 13, c = palette.onSurfaceVariant, m = Modifier.fillMaxWidth(), lines = 4)
         }
 
-        Column(
+        Row(
             modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            ChoiceRow(
-                title = "回复长度",
-                labels = lengthChoices.map { it.second },
-                selected = lengthIndex,
+            Text(
+                text = aiReplyOptionsSummary(options),
+                modifier = Modifier.weight(1f),
+                kind = CouiTextKind.ItemSummary,
+                color = palette.onSurfaceVariant,
+            )
+            ReplyTextAction(
+                label = if (optionsExpanded) "收起" else "调整",
                 enabled = enabled,
-            ) { idx ->
-                if (idx in lengthChoices.indices) {
-                    val value = lengthChoices[idx].first
-                    updateOptions(
-                        AiTaskOptions(
-                            length = value,
-                            language = options.language,
-                            tone = options.tone,
+                modifier = Modifier.semantics { stateDescription = if (optionsExpanded) "已展开" else "已收起" },
+            ) { optionsExpanded = !optionsExpanded }
+        }
+        if (optionsExpanded) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                ChoiceRow(
+                    title = "回复长度",
+                    labels = lengthChoices.map { it.second },
+                    selected = lengthIndex,
+                    enabled = enabled,
+                ) { idx ->
+                    if (idx in lengthChoices.indices) {
+                        val value = lengthChoices[idx].first
+                        updateOptions(
+                            AiTaskOptions(
+                                length = value,
+                                language = options.language,
+                                tone = options.tone,
+                            )
                         )
-                    )
+                    }
                 }
-            }
-            ChoiceRow(
-                title = "语气",
-                labels = toneChoices.map { it.second },
-                selected = toneIndex,
-                enabled = enabled,
-            ) { idx ->
-                if (idx in toneChoices.indices) {
-                    val value = toneChoices[idx].first
-                    updateOptions(
-                        AiTaskOptions(
-                            length = options.length,
-                            language = options.language,
-                            tone = value,
+                ChoiceRow(
+                    title = "语气",
+                    labels = toneChoices.map { it.second },
+                    selected = toneIndex,
+                    enabled = enabled,
+                ) { idx ->
+                    if (idx in toneChoices.indices) {
+                        val value = toneChoices[idx].first
+                        updateOptions(
+                            AiTaskOptions(
+                                length = options.length,
+                                language = options.language,
+                                tone = value,
+                            )
                         )
-                    )
+                    }
                 }
-            }
-            ChoiceRow(
-                title = "语言",
-                labels = languageChoices.map { it.second },
-                selected = languageIndex,
-                enabled = enabled,
-            ) { idx ->
-                if (idx in languageChoices.indices) {
-                    val value = languageChoices[idx].first
-                    updateOptions(
-                        AiTaskOptions(
-                            length = options.length,
-                            language = value,
-                            tone = options.tone,
+                ChoiceRow(
+                    title = "语言",
+                    labels = languageChoices.map { it.second },
+                    selected = languageIndex,
+                    enabled = enabled,
+                ) { idx ->
+                    if (idx in languageChoices.indices) {
+                        val value = languageChoices[idx].first
+                        updateOptions(
+                            AiTaskOptions(
+                                length = options.length,
+                                language = value,
+                                tone = options.tone,
+                            )
                         )
-                    )
+                    }
                 }
             }
         }
+
+        // One pre-generation disclosure; full scope expands in place, never in a modal.
+        if (currentResult == null) {
+            val displayService = currentConfig?.engine?.name ?:
+                accepted?.selection?.first?.name?.takeIf { loadingConfig || error.isNotBlank() }
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = if (disclosureExpanded) aiReplyDisclosure(displayService, contextDescription)
+                    else compactAiReplyDisclosure(displayService, contextDescription),
+                    kind = CouiTextKind.ItemSummary,
+                    color = palette.onSurfaceVariant,
+                )
+                ReplyTextAction(
+                    label = if (disclosureExpanded) "收起发送范围" else "查看发送范围",
+                    modifier = Modifier.semantics { stateDescription = if (disclosureExpanded) "已展开" else "已收起" },
+                ) { disclosureExpanded = !disclosureExpanded }
+            }
+        }
+        if (running) {
+            Text(
+                text = if (currentResult == null) "正在生成回复草稿…" else "正在核对 AI 服务配置…",
+                kind = CouiTextKind.ItemSummary,
+                color = palette.onSurfaceVariant,
+            )
+            ReplyTextAction(label = "取消生成") {
+                cancelRequest()
+                error = "已取消生成，可重试。"
+            }
+        } else if (currentResult == null) {
+            Action(
+                label = if (error.isNotBlank()) "重试" else "生成回复",
+                enabled = enabled && !preparing && currentConfig != null && !loadingConfig,
+                primary = true,
+                modifier = Modifier.fillMaxWidth(),
+            ) { startRequest() }
+            if (currentConfig == null && error.isNotBlank()) {
+                ReplyTextAction(label = "重试读取配置", enabled = enabled && !loadingConfig) { reloadEpoch++ }
+            }
+        }
     }
+}
+
+/** Wrap-content COUI text with an explicit, accessible 48dp touch target. */
+@Composable
+private fun ReplyTextAction(
+    label: String,
+    enabled: Boolean = true,
+    modifier: Modifier = Modifier,
+    click: () -> Unit,
+) {
+    Box(
+        modifier = modifier.clip(RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, role = Role.Button, onClick = click)
+            .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(
+            text = label,
+            kind = CouiTextKind.ItemSummary,
+            color = if (enabled) colors.accent else colors.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun ReplyIntentTag(label: String, enabled: Boolean, selected: Boolean, click: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    ReplyTextAction(
+        label = label,
+        enabled = enabled,
+        modifier = Modifier.background(colors.card, shape)
+            .border(1.dp, colors.outlineVariant, shape)
+            .semantics { this.selected = selected },
+        click = click,
+    )
 }

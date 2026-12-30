@@ -56,10 +56,15 @@ class AiEditor166SourceTest(unittest.TestCase):
 
     def test_both_editor_forms_put_tool_between_subject_and_body(self):
         embedded = between(EDITOR, 'RecipientField.TO, vault, compact = true', '\n        } else {\n            Column(')
-        standalone = between(EDITOR, 'MailForm {\n                    ComposeFieldRow("主题"', '\n                MailGroup {')
-        self.assertLess(embedded.index('"主题"'), embedded.index('aiSection()'))
-        for form in (embedded, standalone):
-            self.assertLess(form.index('aiSection()'), form.index('"正文"'))
+        standalone = between(EDITOR, '                MailForm {\n', '\n                MailGroup {')
+        for form, body_call in ((embedded, 'bodyInput(true)'), (standalone, 'bodyInput(false)')):
+            self.assertLess(form.index('"主题"'), form.index('aiSection()'))
+            self.assertLess(form.index('aiSection()'), form.index(body_call))
+            self.assertEqual(form.count(body_call), 1)
+        shared_body = between(EDITOR, 'val bodyInput: @Composable (Boolean) -> Unit', 'val aiSection:')
+        self.assertEqual(shared_body.count('ComposeFieldRow('), 1)
+        self.assertIn('"正文", d.body, bodyEnabled', shared_body)
+        self.assertIn('multiline = true, compact = compact, limit = 140000', shared_body)
         self.assertIn('if (embeddedTitle == "转发") "辅助写作" else "辅助回复"', EDITOR)
 
     def test_expand_captures_draft_and_account_before_showing(self):

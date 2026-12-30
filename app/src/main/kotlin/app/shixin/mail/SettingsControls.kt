@@ -90,15 +90,11 @@ internal fun previewMeasurePolicy(current: BodySize) = MeasurePolicy { texts, co
         Text(text = "每次收取数量", kind = CouiTextKind.ItemTitle,
             color = if (enabled) palette.title else palette.disabled)
     }
-    SettingsChoiceSheet(
+    PageLimitSheet(
         visible = visible,
-        title = "每次收取数量",
-        description = "每个账户单次收取的邮件数量，可选 1–100 封。",
-        options = settingsPageLimitOptions,
-        selectedValue = selection,
+        selection = selection,
         enabled = enabled,
-        onDismiss = { visible.value = false },
-        onSelect = { value ->
+        onConfirm = { value ->
             if (currentEnabled && value in SETTINGS_PAGE_LIMIT_RANGE) currentCommit(value)
         },
     )

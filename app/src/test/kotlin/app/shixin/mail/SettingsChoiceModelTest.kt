@@ -23,16 +23,6 @@ class SettingsChoiceModelTest {
     }
 
     @Test
-    fun pageLimitOptionsExposeAllOneHundredValuesInOrder() {
-        val options = settingsPageLimitOptions
-        assertEquals(100, options.size)
-        assertEquals((1..100).toList(), options.map { it.value })
-        assertEquals("1 封", options.first().label)
-        assertEquals("25 封", options[24].label)
-        assertEquals("100 封", options.last().label)
-    }
-
-    @Test
     fun remoteImageOptionsPreserveOrderAndIntegerSemantics() {
         val options = REMOTE_IMAGE_OPTIONS
         assertEquals(listOf(0, 1, 2, 3), options.map { it.value })

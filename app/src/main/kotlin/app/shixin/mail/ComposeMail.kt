@@ -11,6 +11,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -18,6 +20,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
@@ -107,6 +112,38 @@ internal fun aiEditorSnapshotMatches(
     expectedAccount.owner == currentAccount.owner &&
     expectedAccount.generation == currentAccount.generation &&
     expectedAccount.oauth == currentAccount.oauth
+
+private data class AiBodyFocusRequest(val draft: Draft, val account: Account)
+
+@Composable
+private fun AiReplyToggle(title: String, expanded: Boolean, enabled: Boolean, onToggle: () -> Unit) {
+    val source = remember { MutableInteractionSource() }
+    val rotation by animateFloatAsState(if (expanded) 180f else 0f, label = "AI reply arrow")
+    val tint = if (enabled) colors.onSurfaceVariant else colors.onSurface.copy(alpha = .38f)
+    Row(
+        Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(11.dp))
+            .couiButtonFeedback(CouiTheme.isDark, source, enabled)
+            .semantics { stateDescription = if (expanded) "已展开" else "已收起" }
+            .clickable(
+                enabled = enabled,
+                interactionSource = source,
+                indication = null,
+                role = Role.Button,
+                onClick = onToggle
+            )
+            .padding(vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        T(title, 15, false, tint, m = Modifier.weight(1f), lines = 1)
+        Spacer(Modifier.width(8.dp))
+        Icon(
+            Modifier.size(16.dp).graphicsLayer { rotationZ = rotation },
+            detailChevron,
+            contentDescription = null,
+            tint = tint
+        )
+    }
+}
 
 private data class PendingAuthorization(val attemptId: Int, val account: Account, val draft: Draft)
 private data class StoredDraftBackup(val draft: Draft, val files: List<MailFile>)
@@ -347,6 +384,7 @@ internal class MailEditorCloseHandle(
     var aiDraftSnapshot by remember { mutableStateOf<Draft?>(null) }
     var aiAccountSnapshot by remember { mutableStateOf<Account?>(null) }
     var aiInsertPending by remember { mutableStateOf<String?>(null) }
+    var aiBodyFocusRequest by remember { mutableStateOf<AiBodyFocusRequest?>(null) }
     var askSaveDraft by remember { mutableStateOf(false) }
     val baseline = remember { readerDraftBaseline(start.draft) }
     var storedFiles by remember { mutableStateOf(start.draft.files) }
@@ -794,12 +832,59 @@ internal class MailEditorCloseHandle(
     LaunchedEffect(aiMatches, aiCanUse) {
         if (!aiMatches || !aiCanUse) { aiReplyVisible.value = false; aiInsertPending = null }
     }
+    // Keep requesters in the actual body's composition, shared by both editor layouts.
+    // Only a successful insert schedules this one-shot effect; opening/cancelling never focuses.
+    val bodyInput: @Composable (Boolean) -> Unit = { compact ->
+        val focusRequester = remember { FocusRequester() }
+        val bringRequester = remember { BringIntoViewRequester() }
+        val request = aiBodyFocusRequest
+        val canReturnToBody by rememberUpdatedState(
+            request != null && bodyEnabled && aiCanUse && !aiBusy && !exited.get() &&
+                aiEditorSnapshotMatches(request.draft, d, request.account, current)
+        )
+        DisposableEffect(request) {
+            onDispose {
+                // A detached body must not leave a request to focus a later editor.
+                // Replacing the request never consumes its successor.
+                if (aiBodyFocusRequest === request) aiBodyFocusRequest = null
+            }
+        }
+        LaunchedEffect(request) {
+            if (request != null) {
+                try {
+                    // Read the latest predicate after the collapsed assistant and enabled
+                    // body have been applied. Account message refreshes do not restart us.
+                    withFrameNanos { }
+                    if (canReturnToBody && focusRequester.requestFocus()) {
+                        withFrameNanos { }
+                        if (canReturnToBody) {
+                            // Reveal only the body's leading edge, not a long draft's trailing cursor.
+                            // The COUI String field owns selection: do not replace its editor state.
+                            bringRequester.bringIntoView(Rect(0f, 0f, 1f, 1f))
+                        }
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: IllegalStateException) {
+                    // The body may detach during account removal or sheet disposal.
+                }
+                // Consume success or an explicitly invalid/detached target, never from
+                // a cancelled coroutine's finally block. Disposal is handled above.
+                if (aiBodyFocusRequest === request) aiBodyFocusRequest = null
+            }
+        }
+        ComposeFieldRow(
+            "正文", d.body, bodyEnabled,
+            fieldModifier = Modifier.focusRequester(focusRequester).bringIntoViewRequester(bringRequester),
+            multiline = true, compact = compact, limit = 140000
+        ) { d = d.copy(body = it) }
+    }
     // This section is shared by embedded reply/forward and standalone compose. Expanding
     // captures immutable input immediately, but does not upload or request generated text.
     val aiSection: @Composable () -> Unit = {
         val toolTitle = if (embeddedTitle == "转发") "辅助写作" else "辅助回复"
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
-            Action(if (aiReplyVisible.value) "收起$toolTitle" else toolTitle,
+            AiReplyToggle(toolTitle, aiReplyVisible.value,
                 // Never derive this from inputsEnabled: opening intentionally locks inputs,
                 // but must leave the collapse control available even during generation.
                 aiReplyVisible.value || (aiCanUse && aiInsertPending == null)) {
@@ -825,8 +910,7 @@ internal class MailEditorCloseHandle(
                     contextKey = "draft:${acc.owner}:${acc.generation}:${acc.oauth}:${aiSnapshot?.id}",
                     visible = aiReplyVisible, enabled = aiCanUse && aiMatches && aiReference != null,
                     preparing = aiCanUse && aiMatches && aiReference == null,
-                    contextDescription = if (aiSource == null) "仅使用当前草稿主题与正文，不包含未提供的原邮件。"
-                        else "使用本封原邮件与当前草稿，不包含附件或其他邮件。",
+                    contextDescription = if (aiSource == null) AI_REPLY_DRAFT_SCOPE else AI_REPLY_SOURCE_SCOPE,
                     onApply = { text ->
                         val expected = aiDraftSnapshot
                         val expectedAccount = aiAccountSnapshot
@@ -835,7 +919,12 @@ internal class MailEditorCloseHandle(
                             message = "草稿或账户已变化，未写入回复"
                         } else if (d.body.isBlank()) {
                             val next = insertAiReply(d, requireNotNull(expected), text)
-                            if (next != null) d = next else message = "草稿已变化或内容过长，未写入回复"
+                            if (next != null) {
+                                d = next
+                                aiReplyVisible.value = false
+                                aiInsertPending = null
+                                aiBodyFocusRequest = AiBodyFocusRequest(next, requireNotNull(expectedAccount))
+                            } else message = "草稿已变化或内容过长，未写入回复"
                         } else aiInsertPending = text
                     })
             }
@@ -915,9 +1004,7 @@ internal class MailEditorCloseHandle(
                     d = d.copy(subject = it)
                 }
                 aiSection()
-                ComposeFieldRow(
-                    "正文", d.body, bodyEnabled, multiline = true, compact = true, limit = 140000
-                ) { d = d.copy(body = it) }
+                bodyInput(true)
             }
         } else {
             Column(
@@ -938,9 +1025,7 @@ internal class MailEditorCloseHandle(
                 MailForm {
                     ComposeFieldRow("主题", d.subject, inputsEnabled, limit = 300) { d = d.copy(subject = it) }
                     aiSection()
-                    ComposeFieldRow(
-                        "正文", d.body, bodyEnabled, multiline = true, limit = 140000
-                    ) { d = d.copy(body = it) }
+                    bodyInput(false)
                 }
                 MailGroup {
                     DraftFileRows(
@@ -975,7 +1060,11 @@ internal class MailEditorCloseHandle(
             val next = if (aiCanUse && aiEditorSnapshotMatches(expected, d, expectedAccount, current) &&
                 expectedAccount != null && accountStillValid(expectedAccount))
                 insertAiReply(d, requireNotNull(expected), text) else null
-            if (next != null) d = next else message = "草稿或账户已变化，未写入回复"
+            if (next != null) {
+                d = next
+                aiReplyVisible.value = false
+                aiBodyFocusRequest = AiBodyFocusRequest(next, requireNotNull(expectedAccount))
+            } else message = "草稿或账户已变化，未写入回复"
         }
     }
     if (askSaveDraft) {

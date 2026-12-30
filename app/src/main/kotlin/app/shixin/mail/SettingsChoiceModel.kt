@@ -8,9 +8,6 @@ internal const val SETTINGS_PAGE_LIMIT_DEFAULT = 50
 internal fun settingsPageLimitSelection(limit: Int): Int =
     if (limit in SETTINGS_PAGE_LIMIT_RANGE) limit else SETTINGS_PAGE_LIMIT_DEFAULT
 
-internal val settingsPageLimitOptions: List<SettingsChoiceOption> =
-    SETTINGS_PAGE_LIMIT_RANGE.map { value -> SettingsChoiceOption(value, "$value 封") }
-
 internal const val REMOTE_IMAGE_DEFAULT = 2
 
 internal val REMOTE_IMAGE_OPTIONS: List<SettingsChoiceOption> = listOf(

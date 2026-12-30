@@ -32,9 +32,15 @@ internal fun aiSummaryDisclosure(session: AiSummarySession, configuredService: S
     else "将主题与正文发送至${session.requestService ?: configuredService ?: "所选 AI 服务"}，不含附件。"
 }
 
+internal const val AI_REPLY_DRAFT_SCOPE = "仅使用当前草稿主题与正文，不包含未提供的原邮件。"
+internal const val AI_REPLY_SOURCE_SCOPE = "使用本封原邮件的主题与正文、当前草稿正文，不包含附件或其他邮件。"
+
 /** The parent supplies the actual scope, including an existing reply draft when applicable. */
-internal fun aiReplyDisclosure(service: String?, contextDescription: String): String =
-    "$contextDescription\n生成时将上述内容、回复意图和选项发送至${service ?: "所选 AI 服务"}，不含附件；不会自动发送。"
+internal fun aiReplyDisclosure(service: String?, contextDescription: String): String {
+    // Preserve the parent's exact scope: a reply sends the original subject, not the draft subject.
+    val attachmentExclusion = if ("附件" in contextDescription) "" else "不含附件；"
+    return "$contextDescription\n生成时将上述内容、回复意图和选项发送至${service ?: "所选 AI 服务"}；${attachmentExclusion}不会自动发送。"
+}
 
 internal data class AiReplySnapshot(
     val contextKey: String,

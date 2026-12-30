@@ -78,17 +78,33 @@ class AiInline166SourceTest(unittest.TestCase):
             self.assertNotIn(forbidden, REPLY)
         self.assertIn("modifier = modifier.fillMaxWidth().padding(vertical = 8.dp)", REPLY)
         self.assertNotIn('T("关闭"', REPLY)
-        self.assertNotIn("收起", REPLY)
+        # Only the two inline sub-disclosures may expose collapse text. The
+        # assistant itself still has exactly one toggle, owned by its editor.
+        collapse_labels = re.findall(r'label = ([^\n]*"收起[^\n]*)', REPLY)
+        self.assertEqual(collapse_labels, [
+            'if (optionsExpanded) "收起" else "调整",',
+            'if (disclosureExpanded) "收起发送范围" else "查看发送范围",',
+        ])
+        self.assertNotIn('label = "关闭"', REPLY)
 
     def test_reply_order_and_manual_apply_only(self):
+        # Compact UI drops the old Field label, quick-intent heading and preview
+        # heading. Locate the actual input, tags, result, actions and options.
         positions = [REPLY.index(x) for x in (
-            'label = "回复意图', 'text = "快捷意图', 'label = if (error.isNotBlank())',
-            'text = "回复草稿', 'label = "复制"', 'label = "写入正文"',
-            'title = "回复长度"', 'title = "语气"', 'title = "语言"')]
+            'placeholder = "想怎么回复？', 'AI_REPLY_QUICK_INTENTS.forEach',
+            'text = "由${currentConfig?.engine?.name', 'text = currentResult.text',
+            'label = "写入正文"', 'label = "重新生成"', 'label = "复制"',
+            'text = aiReplyOptionsSummary(options)',
+            'title = "回复长度"', 'title = "语气"', 'title = "语言"',
+            'label = if (error.isNotBlank())')]
         self.assertEqual(positions, sorted(positions))
         apply = REPLY.split("fun applyResult()", 1)[1].split("val lengthChoices", 1)[0]
         self.assertIn("latestOnApply(current.text)", apply)
-        self.assertIn("visible.value = false", apply)
+        # A callback can only open confirmation or reject; the child must retain
+        # the preview. The editor collapses only after an actual successful insert.
+        callback_tail = apply.split("latestOnApply(current.text)", 1)[1].split("} catch", 1)[0]
+        self.assertNotIn("visible.value = false", callback_tail)
+        self.assertNotIn("result = null", callback_tail)
         self.assertNotRegex(apply, r"\b(send|smtp|enqueue)\b")
         self.assertIn("!matches(current)", apply)
         self.assertIn("val verified = withContext", apply)
@@ -100,9 +116,11 @@ class AiInline166SourceTest(unittest.TestCase):
         self.assertIn("latestPreparing", REPLY)
         # 167 can display the last accepted configuration while async request-time
         # verification still keeps generation disabled; this is not result caching.
-        self.assertRegex(REPLY, r"aiReplyDisclosure\(currentConfig\?\.engine\?\.name\s*\?:\s*"
+        self.assertRegex(REPLY, r"val displayService = currentConfig\?\.engine\?\.name\s*\?:\s*"
                          r"accepted\?\.selection\?\.first\?\.name\?\.takeIf\s*\{\s*"
-                         r"loadingConfig\s*\|\|\s*error\.isNotBlank\(\)\s*\},\s*contextDescription\)")
+                         r"loadingConfig\s*\|\|\s*error\.isNotBlank\(\)\s*\}")
+        self.assertIn("aiReplyDisclosure(displayService, contextDescription)", REPLY)
+        self.assertIn("compactAiReplyDisclosure(displayService, contextDescription)", REPLY)
         self.assertEqual(REPLY.count("startRequest()"), 3)  # function, generate, regenerate
 
     def test_cleanup_precedes_existing_migration_early_return(self):

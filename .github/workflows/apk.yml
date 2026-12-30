@@ -60,6 +60,14 @@ jobs:
             echo '== real assets static check =='
             python3 tools/verify-third-party.py --assets-root app/src/main/assets
           } 2>&1 | tee evaluation/tool-tests.log
+      - name: Run settings 168 source gates
+        shell: bash
+        run: |
+          set -euo pipefail
+          {
+            echo '== tools/test_settings168.py (source gates, not device/functional tests) =='
+            python3 -B tools/test_settings168.py -v
+          } 2>&1 | tee -a evaluation/tool-tests.log
       - name: Build and check APK
         id: build
         shell: bash
