@@ -1,0 +1,399 @@
+package app.shixin.mail
+
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+
+internal enum class AiTask(val key: String) {
+    TRANSLATION("translation"),
+    SUMMARY("summary"),
+    REPLY("reply"),
+}
+
+internal data class AiTaskOptions(
+    val length: String = "standard",
+    val language: String = "简体中文",
+    val tone: String = "natural",
+)
+
+internal const val AI_DEFAULT_MODEL_KEY = "ai-default-model"
+internal const val AI_DEFAULT_THINKING_KEY = "ai-default-thinking"
+internal const val AI_SETTINGS_MIGRATION_KEY = "ai-settings-migration"
+private const val AI_SETTINGS_MIGRATION_VERSION = "1"
+private const val AI_SELECTION_FOLLOW = "follow"
+private const val AI_LEGACY_SELECTION_KEY = "ai-legacy-translation-model"
+private const val AI_SETTINGS_OWNER = "app"
+
+internal fun aiTaskSelectionKey(task: AiTask): String = "ai-task-${task.key}-selection"
+internal fun aiTaskOptionsKey(task: AiTask): String = "ai-task-${task.key}-options"
+
+internal val AI_OPTION_LENGTHS = listOf("short", "standard", "detailed")
+internal val AI_OPTION_TONES = listOf("natural", "formal", "friendly", "concise")
+internal val AI_TASK_LANGUAGE_OPTIONS = TRANSLATION_LANGUAGES + listOf("跟随原文", "跟随原邮件")
+
+internal fun normalizeAiTaskOptions(options: AiTaskOptions): AiTaskOptions {
+    val length = when (options.length.trim().lowercase()) {
+        "short", "brief", "concise", "简洁", "简短" -> "short"
+        "detailed", "long", "full", "详细" -> "detailed"
+        "standard", "medium", "normal", "适中", "标准" -> "standard"
+        else -> "standard"
+    }
+    val tone = when (options.tone.trim().lowercase()) {
+        "natural", "自然" -> "natural"
+        "formal", "professional", "正式" -> "formal"
+        "friendly", "warm", "友好", "亲切" -> "friendly"
+        "concise", "direct", "简洁", "直接" -> "concise"
+        else -> "natural"
+    }
+    val language = options.language.trim().takeIf { it in AI_TASK_LANGUAGE_OPTIONS } ?: "简体中文"
+    return AiTaskOptions(length = length, language = language, tone = tone)
+}
+
+internal fun encodeAiTaskOptions(options: AiTaskOptions): String {
+    val normalized = normalizeAiTaskOptions(options)
+    return JSONObject()
+        .put("v", 1)
+        .put("length", normalized.length)
+        .put("language", normalized.language)
+        .put("tone", normalized.tone)
+        .toString()
+}
+
+internal fun parseAiTaskOptions(raw: String?): AiTaskOptions {
+    if (raw.isNullOrBlank()) return AiTaskOptions()
+    return runCatching {
+        val obj = JSONObject(raw)
+        normalizeAiTaskOptions(
+            AiTaskOptions(
+                length = obj.optString("length", "standard"),
+                language = obj.optString("language", "简体中文"),
+                tone = obj.optString("tone", "natural"),
+            )
+        )
+    }.getOrDefault(AiTaskOptions())
+}
+
+internal sealed interface AiSelectionState {
+    data object Missing : AiSelectionState
+    data object Follow : AiSelectionState
+    data class Explicit(val engineId: String, val model: String) : AiSelectionState
+    data object Invalid : AiSelectionState
+}
+
+internal fun encodeAiSelection(engineId: String, model: String): String {
+    val id = engineId.trim()
+    val cleanedModel = model.trim()
+    require(id.isNotEmpty() && id.length <= 200 && id.none(Char::isISOControl)) { "请选择有效的服务" }
+    require(
+        cleanedModel.isNotEmpty() && cleanedModel.length <= 240 && cleanedModel.none(Char::isISOControl)
+    ) { "请选择有效的模型" }
+    return id + "\u0000" + cleanedModel
+}
+
+internal fun parseAiSelectionState(raw: String?): AiSelectionState {
+    if (raw == null) return AiSelectionState.Missing
+    if (raw == AI_SELECTION_FOLLOW) return AiSelectionState.Follow
+    if (raw.isBlank()) return AiSelectionState.Invalid
+    val separator = raw.indexOf('\u0000')
+    if (separator <= 0 || separator >= raw.length - 1) return AiSelectionState.Invalid
+    val engineId = raw.substring(0, separator).trim()
+    val model = raw.substring(separator + 1).trim()
+    if (engineId.isEmpty() || engineId.length > 200 || engineId.any(Char::isISOControl)) {
+        return AiSelectionState.Invalid
+    }
+    if (model.isEmpty() || model.length > 240 || model.any(Char::isISOControl)) {
+        return AiSelectionState.Invalid
+    }
+    return AiSelectionState.Explicit(engineId, model)
+}
+
+// Exact legacy translation model priority: saved model, then provider default, then first model.
+private fun legacyModelPriority(engine: Engine, savedModel: String?): String? =
+    savedModel?.trim()?.takeIf { it.isNotBlank() && it in engine.models }
+        ?: engine.model.takeIf { it.isNotBlank() && it in engine.models }
+        ?: engine.models.firstOrNull { it.isNotBlank() }
+
+/**
+ * Strict resolution for new AI default and explicit per-task selections. Any saved explicit
+ * provider/model that no longer exists fails closed instead of switching providers.
+ * The first-provider fallback is only used when there is no saved reference at all.
+ */
+internal fun resolveAiSelection(
+    engines: List<Engine>,
+    savedRaw: String?,
+    thinking: String,
+    allowFirstFallback: Boolean = true,
+): Pair<Engine, String>? {
+    val normalizedThinking = normalizeThinking(thinking)
+    return when (val state = parseAiSelectionState(savedRaw)) {
+        AiSelectionState.Missing -> {
+            if (!allowFirstFallback) return null
+            val engine = engines.firstOrNull() ?: return null
+            val model = legacyModelPriority(engine, null) ?: return null
+            engine.withModel(model, normalizedThinking) to model
+        }
+        is AiSelectionState.Explicit -> {
+            val engine = engines.firstOrNull { it.id == state.engineId } ?: return null
+            val model = state.model.takeIf { it in engine.models } ?: return null
+            engine.withModel(model, normalizedThinking) to model
+        }
+        else -> null
+    }
+}
+
+/**
+ * Legacy translation keeps its old saved model priority and thinking, but an explicitly saved
+ * provider id that no longer exists still fails closed rather than switching providers.
+ */
+internal fun resolveLegacyTranslationSelection(
+    engines: List<Engine>,
+    legacyRaw: String?,
+    thinking: String,
+): Pair<Engine, String>? {
+    val normalizedThinking = normalizeThinking(thinking)
+    return when (val state = parseAiSelectionState(legacyRaw)) {
+        AiSelectionState.Missing -> {
+            val engine = engines.firstOrNull() ?: return null
+            val model = legacyModelPriority(engine, null) ?: return null
+            engine.withModel(model, normalizedThinking) to model
+        }
+        is AiSelectionState.Explicit -> {
+            val engine = engines.firstOrNull { it.id == state.engineId } ?: return null
+            val model = legacyModelPriority(engine, state.model) ?: return null
+            engine.withModel(model, normalizedThinking) to model
+        }
+        else -> null
+    }
+}
+
+internal fun resolveAiTaskSelection(
+    engines: List<Engine>,
+    task: AiTask,
+    taskRaw: String?,
+    legacyRaw: String?,
+    legacyThinking: String,
+    defaultRaw: String?,
+    defaultThinking: String,
+    translationThinkingOverride: String? = null,
+): Pair<Engine, String>? {
+    val translationThinking = normalizeThinking(translationThinkingOverride ?: defaultThinking)
+    fun defaultSelection(thinking: String) = resolveAiSelection(
+        engines, defaultRaw, thinking, allowFirstFallback = true
+    )
+    val state = parseAiSelectionState(taskRaw)
+    return when (task) {
+        AiTask.TRANSLATION -> when (state) {
+            AiSelectionState.Missing ->
+                resolveLegacyTranslationSelection(engines, legacyRaw, legacyThinking)
+            AiSelectionState.Follow -> defaultSelection(translationThinking)
+            is AiSelectionState.Explicit ->
+                resolveAiSelection(engines, taskRaw, translationThinking, allowFirstFallback = false)
+            AiSelectionState.Invalid -> null
+        }
+        AiTask.SUMMARY, AiTask.REPLY -> when (state) {
+            AiSelectionState.Missing, AiSelectionState.Follow -> defaultSelection(defaultThinking)
+            is AiSelectionState.Explicit ->
+                resolveAiSelection(engines, taskRaw, defaultThinking, allowFirstFallback = false)
+            AiSelectionState.Invalid -> null
+        }
+    }
+}
+
+internal fun aiTaskFollowsDefaultState(task: AiTask, taskRaw: String?): Boolean {
+    val state = parseAiSelectionState(taskRaw)
+    return when (task) {
+        AiTask.TRANSLATION -> state == AiSelectionState.Follow
+        AiTask.SUMMARY, AiTask.REPLY ->
+            state == AiSelectionState.Missing || state == AiSelectionState.Follow
+    }
+}
+
+private fun readAiSetting(vault: LocalVault, key: String): String? =
+    vault.read(AI_SETTINGS_OWNER, LocalVault.SETTINGS, key)
+
+private fun writeAiSetting(vault: LocalVault, key: String, value: String) {
+    vault.write(AI_SETTINGS_OWNER, LocalVault.SETTINGS, key, value)
+}
+
+/**
+ * One-time, atomic and idempotent copy of the legacy translation default into the new shared
+ * AI settings. Legacy translation keys are only read here and are never modified.
+ */
+private fun ensureAiSettingsMigrated(vault: LocalVault) {
+    if (readAiSetting(vault, AI_SETTINGS_MIGRATION_KEY) == AI_SETTINGS_MIGRATION_VERSION) return
+    vault.atomic {
+        if (readAiSetting(vault, AI_SETTINGS_MIGRATION_KEY) != AI_SETTINGS_MIGRATION_VERSION) {
+            if (readAiSetting(vault, AI_DEFAULT_MODEL_KEY).isNullOrBlank()) {
+                val legacySelection = readAiSetting(vault, TRANSLATION_MODEL_KEY)
+                if (!legacySelection.isNullOrBlank()) {
+                    writeAiSetting(vault, AI_DEFAULT_MODEL_KEY, legacySelection)
+                }
+            }
+            if (readAiSetting(vault, AI_DEFAULT_THINKING_KEY).isNullOrBlank()) {
+                val legacyThinking = readAiSetting(vault, TRANSLATION_THINKING_KEY)
+                if (!legacyThinking.isNullOrBlank()) {
+                    writeAiSetting(
+                        vault,
+                        AI_DEFAULT_THINKING_KEY,
+                        normalizeThinking(legacyThinking),
+                    )
+                }
+            }
+            writeAiSetting(vault, AI_SETTINGS_MIGRATION_KEY, AI_SETTINGS_MIGRATION_VERSION)
+        }
+    }
+}
+
+internal fun loadAiDefaultThinking(vault: LocalVault): String {
+    ensureAiSettingsMigrated(vault)
+    return normalizeThinking(readAiSetting(vault, AI_DEFAULT_THINKING_KEY).orEmpty())
+}
+
+internal fun saveAiDefaultThinking(vault: LocalVault, value: String) {
+    ensureAiSettingsMigrated(vault)
+    writeAiSetting(vault, AI_DEFAULT_THINKING_KEY, normalizeThinking(value))
+}
+
+internal fun loadAiDefaultSelection(vault: LocalVault): Pair<Engine, String>? {
+    ensureAiSettingsMigrated(vault)
+    return vault.atomic {
+        val engines = Engine.all(vault)
+        val saved = readAiSetting(vault, AI_DEFAULT_MODEL_KEY)
+        val thinking = normalizeThinking(readAiSetting(vault, AI_DEFAULT_THINKING_KEY).orEmpty())
+        val selection = resolveAiSelection(engines, saved, thinking, allowFirstFallback = true)
+        // Pin the initial fallback. Editing/deleting a provider must never silently switch services.
+        if (saved == null && selection != null) {
+            writeAiSetting(vault, AI_DEFAULT_MODEL_KEY, encodeAiSelection(selection.first.id, selection.second))
+        }
+        selection
+    }
+}
+
+internal fun saveAiDefaultSelection(vault: LocalVault, engineId: String, model: String) {
+    ensureAiSettingsMigrated(vault)
+    writeAiSetting(vault, AI_DEFAULT_MODEL_KEY, encodeAiSelection(engineId, model))
+}
+
+internal fun loadAiTaskSelection(vault: LocalVault, task: AiTask): Pair<Engine, String>? {
+    ensureAiSettingsMigrated(vault)
+    loadAiDefaultSelection(vault) // also pins an initially implicit default
+    val engines = Engine.all(vault)
+    val taskRaw = readAiSetting(vault, aiTaskSelectionKey(task))
+    val defaultRaw = readAiSetting(vault, AI_DEFAULT_MODEL_KEY)
+    val defaultThinking = normalizeThinking(readAiSetting(vault, AI_DEFAULT_THINKING_KEY).orEmpty())
+    val legacyRaw = if (task == AiTask.TRANSLATION) {
+        vault.atomic {
+            val old = readAiSetting(vault, TRANSLATION_MODEL_KEY)
+            val pinned = readAiSetting(vault, AI_LEGACY_SELECTION_KEY)
+            if (old != null || pinned != null) old ?: pinned
+            else {
+                val initial = resolveLegacyTranslationSelection(engines, null, "default")
+                initial?.let { encodeAiSelection(it.first.id, it.second) }?.also {
+                    writeAiSetting(vault, AI_LEGACY_SELECTION_KEY, it)
+                }
+            }
+        }
+    } else null
+    val rawLegacyThinking = if (task == AiTask.TRANSLATION) {
+        readAiSetting(vault, TRANSLATION_THINKING_KEY)
+    } else null
+    val legacyThinking = normalizeThinking(rawLegacyThinking.orEmpty())
+    val translationThinkingOverride = rawLegacyThinking
+        ?.let(::normalizeThinking)
+        ?.takeIf { it != "default" }
+    return resolveAiTaskSelection(
+        engines = engines,
+        task = task,
+        taskRaw = taskRaw,
+        legacyRaw = legacyRaw,
+        legacyThinking = legacyThinking,
+        defaultRaw = defaultRaw,
+        defaultThinking = defaultThinking,
+        translationThinkingOverride = translationThinkingOverride,
+    )
+}
+
+internal fun saveAiTaskSelection(
+    vault: LocalVault,
+    task: AiTask,
+    engineId: String?,
+    model: String?,
+) {
+    ensureAiSettingsMigrated(vault)
+    val value = if (engineId == null && model == null) {
+        AI_SELECTION_FOLLOW
+    } else {
+        require(engineId != null && model != null) { "服务与模型需同时选择或同时跟随默认" }
+        encodeAiSelection(engineId, model)
+    }
+    writeAiSetting(vault, aiTaskSelectionKey(task), value)
+}
+
+internal fun aiTaskFollowsDefault(vault: LocalVault, task: AiTask): Boolean {
+    ensureAiSettingsMigrated(vault)
+    return aiTaskFollowsDefaultState(task, readAiSetting(vault, aiTaskSelectionKey(task)))
+}
+
+internal fun loadAiTaskOptions(vault: LocalVault, task: AiTask): AiTaskOptions {
+    ensureAiSettingsMigrated(vault)
+    val raw = readAiSetting(vault, aiTaskOptionsKey(task))
+    return if (raw == null && task == AiTask.REPLY) AiTaskOptions(language = "跟随原邮件")
+    else parseAiTaskOptions(raw)
+}
+
+internal fun saveAiTaskOptions(vault: LocalVault, task: AiTask, options: AiTaskOptions) {
+    ensureAiSettingsMigrated(vault)
+    writeAiSetting(vault, aiTaskOptionsKey(task), encodeAiTaskOptions(options))
+}
+
+internal const val AI_SUMMARY_KIND = "ai-summary"
+internal const val AI_SUMMARY_MAX_ENTRIES = 100
+internal const val AI_SUMMARY_MAX_BYTES = 2L * 1024 * 1024
+
+private val AiSummaryLock = Any()
+private var aiSummaryGenerationValue = 0L
+
+internal fun aiSummaryGeneration(): Long = synchronized(AiSummaryLock) { aiSummaryGenerationValue }
+
+internal fun removeAiAccountData(vault: LocalVault, owner: String): Int = synchronized(AiSummaryLock) {
+    aiSummaryGenerationValue++
+    vault.writableDatabase.delete("local_data", "owner=?", arrayOf(owner))
+}
+
+internal fun clearAiSummaries(vault: LocalVault) {
+    synchronized(AiSummaryLock) {
+        aiSummaryGenerationValue++
+        // Dedicated kind only: never touch accounts, settings, drafts, translations or other kinds.
+        vault.writableDatabase.delete("local_data", "kind=?", arrayOf(AI_SUMMARY_KIND))
+    }
+}
+
+internal suspend fun loadAiSummary(vault: LocalVault, owner: String, ref: String): String? =
+    withContext(Dispatchers.IO) {
+        runCatching { vault.read(owner, AI_SUMMARY_KIND, ref) }.getOrNull()
+    }
+
+internal suspend fun storeAiSummary(vault: LocalVault, owner: String, ref: String, text: String) {
+    storeAiSummary(vault, owner, ref, text, aiSummaryGeneration())
+}
+
+internal suspend fun storeAiSummary(
+    vault: LocalVault,
+    owner: String,
+    ref: String,
+    text: String,
+    generation: Long,
+) {
+    withContext(Dispatchers.IO) {
+        synchronized(AiSummaryLock) {
+            if (generation == aiSummaryGenerationValue) {
+                require(owner.isNotEmpty()) { "账户标识无效" }
+                require(ref.isNotBlank()) { "摘要缓存标识无效" }
+                require(text.isNotBlank()) { "摘要内容为空" }
+                require(text.length <= AI_MAIL_MAX_OUTPUT_CHARS) { "摘要内容过长" }
+                vault.write(owner, AI_SUMMARY_KIND, ref, text)
+                vault.trimKind(owner, AI_SUMMARY_KIND, AI_SUMMARY_MAX_ENTRIES, AI_SUMMARY_MAX_BYTES)
+            }
+        }
+    }
+}

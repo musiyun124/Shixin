@@ -103,8 +103,12 @@ internal fun styleLabel(value:String):String=when(value){
     TRANSLATION_STYLE_DEFAULT->"默认"
     else->TRANSLATION_STYLE_PRESETS.firstOrNull{it.first==value}?.second ?: "默认"
 }
-internal fun loadThinking(vault:LocalVault):String=
-    normalizeThinking(runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_THINKING_KEY)}.getOrNull().orEmpty())
+internal fun loadThinking(vault:LocalVault):String {
+    val selected=runCatching{loadAiTaskSelection(vault,AiTask.TRANSLATION)}.getOrNull()
+    if(selected!=null)return normalizeThinking(selected.first.thinking)
+    // Legacy fallback for installs without a resolved translation selection.
+    return normalizeThinking(runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_THINKING_KEY)}.getOrNull().orEmpty())
+}
 internal const val TRANSLATION_STYLE_DEFAULT="default"
 internal const val TRANSLATION_STYLE_CUSTOM="custom"
 internal const val DEFAULT_TRANSLATION_PROMPT="准确、自然、忠实，通顺地翻译原文，保持原意和语气，不添加原文没有的内容"
@@ -131,11 +135,8 @@ internal fun resolveCurrentSelection(engines:List<Engine>,saved:String?,thinking
         ?: engine.models.firstOrNull().orEmpty()
     return engine.withModel(model,thinking) to model
 }
-internal fun loadCurrentSelection(vault:LocalVault):Pair<Engine,String>? = resolveCurrentSelection(
-    Engine.all(vault),
-    runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_MODEL_KEY)}.getOrNull(),
-    loadThinking(vault)
-)
+internal fun loadCurrentSelection(vault:LocalVault):Pair<Engine,String>? =
+    runCatching{loadAiTaskSelection(vault,AiTask.TRANSLATION)}.getOrNull()
 
 internal fun translationRef(engine:Engine,source:String,html:String?,language:String,stylePrompt:String=""):String {
     val base=if(engine.protocol==AI_CHAT && engine.headers.isEmpty())

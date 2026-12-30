@@ -304,6 +304,7 @@ internal class MailEditorCloseHandle(
     book: ContactBook,
     accounts: List<Account>,
     embedded: Boolean = false,
+    aiSource: Letter? = null,
     embeddedTitle: String? = null,
     onEmbeddedCloseHandle: ((MailEditorCloseHandle?) -> Unit)? = null,
     exit: (String) -> Unit
@@ -329,6 +330,10 @@ internal class MailEditorCloseHandle(
     var awaiting by remember { mutableStateOf<PendingAuthorization?>(null) }
     var message by remember { mutableStateOf("") }
     var translating by remember { mutableStateOf(false) }
+    val aiReplyVisible = remember { mutableStateOf(false) }
+    var aiDraftSnapshot by remember { mutableStateOf<Draft?>(null) }
+    var aiOwnerSnapshot by remember { mutableStateOf("") }
+    var aiInsertPending by remember { mutableStateOf<String?>(null) }
     var askSaveDraft by remember { mutableStateOf(false) }
     val baseline = remember { readerDraftBaseline(start.draft) }
     var storedFiles by remember { mutableStateOf(start.draft.files) }
@@ -464,6 +469,8 @@ internal class MailEditorCloseHandle(
     }
 
     fun requestClose() {
+        if (aiReplyVisible.value) { aiReplyVisible.value = false; return }
+        if (aiInsertPending != null) { aiInsertPending = null; return }
         if (sending || switching) return
         if (current == null) {
             finish("发件账号已变化或已移除，未保存草稿")
@@ -492,7 +499,7 @@ internal class MailEditorCloseHandle(
         val handle = remember {
             MailEditorCloseHandle(
                 requestClose = { onEditorBackState.value() },
-                canInteract = { !sending && !switching && !translating && review == null && awaiting == null },
+                canInteract = { !sending && !switching && !translating && !aiReplyVisible.value && aiInsertPending == null && review == null && awaiting == null },
                 canDismissSheet = { !sending && !switching && review == null && !askSaveDraft && awaiting == null }
             )
         }
@@ -761,9 +768,12 @@ internal class MailEditorCloseHandle(
 
     BackHandler(enabled = !embedded) { onEditorBack() }
 
-    val inputsEnabled = !sending && !switching && current != null
+    val aiCanUse = !sending && !switching && !translating && current != null &&
+        review == null && awaiting == null && !askSaveDraft && !d.uncertain
+    val aiBusy = aiReplyVisible.value || aiInsertPending != null
+    val inputsEnabled = !sending && !switching && current != null && !aiBusy
     val bodyEnabled = inputsEnabled && !translating
-    val canSwitch = accounts.size > 1 && !sending && !translating && !switching &&
+    val canSwitch = accounts.size > 1 && !sending && !translating && !switching && !aiBusy &&
         review == null && awaiting == null && current != null
 
     val openReview: () -> Unit = {
@@ -876,8 +886,14 @@ internal class MailEditorCloseHandle(
                     if (d.body.isNotBlank()) {
                         Action(
                             if (translating) "关闭翻译" else "翻译正文",
-                            !sending && !switching && current != null
+                            inputsEnabled
                         ) { translating = !translating }
+                    }
+                    Action("辅助回复", aiCanUse && !aiBusy &&
+                        (d.subject.isNotBlank() || d.body.isNotBlank())) {
+                        aiDraftSnapshot = d
+                        aiOwnerSnapshot = acc.owner
+                        aiReplyVisible.value = true
                     }
                     if (translating) TranslationPanel(vault, acc, d.body, null, 17, "英语", applyDraft = { value ->
                         if (value.length <= 140000) {
@@ -887,6 +903,42 @@ internal class MailEditorCloseHandle(
                     })
                 }
             }
+        }
+    }
+    val aiSnapshot = aiDraftSnapshot
+    val aiMatches = aiSnapshot != null && aiSnapshot == d && aiOwnerSnapshot == acc.owner
+    LaunchedEffect(aiMatches, aiCanUse) {
+        if (!aiMatches || !aiCanUse) { aiReplyVisible.value = false; aiInsertPending = null }
+    }
+    val aiReference by key(aiSource, aiSnapshot) { produceState<String?>(null, aiSource, aiSnapshot) {
+        value = withContext(Dispatchers.Default) {
+            if (aiSource == null) aiSnapshot?.body.orEmpty()
+            else "原邮件正文：\n${aiMailPlainBody(aiSource.body, aiSource.html)}\n\n当前回复草稿：\n${aiSnapshot?.body.orEmpty()}"
+        }
+    } }
+    // Kept in composition for the sheet's exit animation. Only explicit apply can touch the draft.
+    AiReplyAssistant(vault, acc, aiSource?.title ?: aiSnapshot?.subject.orEmpty(), aiReference.orEmpty(),
+        contextKey = "draft:${aiOwnerSnapshot}:${aiSnapshot?.id}",
+        visible = aiReplyVisible, enabled = aiCanUse && aiMatches && aiReference != null,
+        preparing = aiCanUse && aiMatches && aiReference == null,
+        contextDescription = if (aiSource == null) "仅使用当前草稿主题与正文，不包含未提供的原邮件。"
+            else "使用本封原邮件与当前回复草稿，不包含附件或其他邮件。",
+        onApply = { text ->
+            val expected = aiDraftSnapshot
+            if (expected == null || aiOwnerSnapshot != acc.owner || !aiCanUse) {
+                message = "草稿或账户已变化，未写入回复"
+            } else if (d.body.isBlank()) {
+                val next = insertAiReply(d, expected, text)
+                if (next != null) d = next else message = "草稿已变化或内容过长，未写入回复"
+            } else aiInsertPending = text
+        })
+    aiInsertPending?.let { text ->
+        Confirm("插入 AI 回复？", "将建议插入正文开头，原有正文与引用全部保留；不会修改收件人、主题或附件，也不会自动发送。", "插入", { aiInsertPending = null }) {
+            aiInsertPending = null
+            val expected = aiDraftSnapshot
+            val next = if (aiCanUse && aiOwnerSnapshot == acc.owner && expected != null)
+                insertAiReply(d, expected, text) else null
+            if (next != null) d = next else message = "草稿或账户已变化，未写入回复"
         }
     }
     if (askSaveDraft) {

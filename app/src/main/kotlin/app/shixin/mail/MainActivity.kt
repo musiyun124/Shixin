@@ -1414,7 +1414,7 @@ class MainActivity: ComponentActivity(){
              }){Text(text="我的邮箱",kind=CouiTextKind.ItemTitle)}
             }
             Group(title="邮件与阅读"){
-             Setting("显示邮件摘要",preview){preview=it;prefs.edit().putBoolean("preview",it).apply()}
+             Setting("显示正文预览",preview){preview=it;prefs.edit().putBoolean("preview",it).apply()}
              Divider()
              Setting("按主题聚合邮件",groupBySubject,"同一主题合并显示，支持跨邮箱"){groupBySubject=it;prefs.edit().putBoolean("groupBySubject",it).apply()}
              Divider()
@@ -1432,6 +1432,8 @@ class MainActivity: ComponentActivity(){
              CacheStorageItem(vault)
             }
             Group(title="通用"){
+             Item(onClick={push("ai-services")},trailing={PreferenceArrow()}){Text(text="AI 服务",kind=CouiTextKind.ItemTitle)}
+             Divider()
              Item(onClick={push("appearance")},trailing={PreferenceArrow()}){Text(text="外观",kind=CouiTextKind.ItemTitle)}
              Divider()
              Item(onClick={push("translation")},trailing={PreferenceArrow()}){Text(text="邮件翻译",kind=CouiTextKind.ItemTitle)}
@@ -1576,9 +1578,22 @@ class MainActivity: ComponentActivity(){
        }
       }
       "third-party-licenses" -> ThirdPartyLicensesPage(onBack={backFrom("third-party-licenses")})
+      "ai-services" -> {
+       DetailPage("AI 服务", onBack={backFrom("ai-services")}) {
+        AiServicesSettings(vault,
+            onOpenProvider={e->providerEdit=e;push("provider")},
+            onOpenTask={task->push(if(task==AiTask.SUMMARY)"ai-summary-settings" else "ai-reply-settings")})
+       }
+      }
+      "ai-summary-settings" -> {
+       DetailPage("邮件摘要", onBack={backFrom("ai-summary-settings")}) { AiTaskSettings(vault,AiTask.SUMMARY) }
+      }
+      "ai-reply-settings" -> {
+       DetailPage("辅助回复", onBack={backFrom("ai-reply-settings")}) { AiTaskSettings(vault,AiTask.REPLY) }
+      }
       "translation" -> {
        DetailPage("邮件翻译", onBack={backFrom("translation")}) {
-        TranslationSettings(vault, onOpenProvider={e->providerEdit=e;push("provider")})
+        TranslationSettings(vault, onOpenAiServices={push("ai-services")})
        }
       }
       "provider" -> {
@@ -1782,6 +1797,16 @@ class MainActivity: ComponentActivity(){
         val acc=accounts.firstOrNull{it.slot==current.slot}
         if(acc==null){LaunchedEffect(stack.lastOrNull(),readerReplySession==null){if(stack.lastOrNull()=="reader" && readerReplySession==null)backFrom("reader")}}
         else {
+         val readerAi=remember(acc.owner,acc.generation,current.identity,current.messageId,current.title,current.body,current.html){ReaderAiState()}
+         val latestAiAccounts by rememberUpdatedState(accounts)
+         val aiContentKey=remember(acc.owner,acc.generation,current.identity,current.messageId,current.title,current.body,current.html){
+          fingerprint("reader-ai",acc.owner,acc.generation,current.identity.toString(),current.messageId,current.title,current.body.orEmpty(),current.html.orEmpty())
+         }
+         val readerAiReady=stack.lastOrNull()=="reader" && !busy && current.body!=null && readerReplySession==null
+         LaunchedEffect(readerAiReady){if(!readerAiReady)readerAi.replyVisible.value=false}
+         val aiReplyPlain by key(readerAi){produceState<String?>(null,readerAi){
+          value=withContext(Dispatchers.Default){aiMailPlainBody(current.body,current.html)}
+         }}
          val exportVisible=remember(current.identity){mutableStateOf(false)}
          var exportMemory by remember(current.identity){mutableStateOf<ExportTranslationMemory?>(null)}
          var exportLiveVersion by remember(current.identity){mutableStateOf("")}
@@ -1812,7 +1837,7 @@ class MainActivity: ComponentActivity(){
           val mode=if(forward)ReaderReplyMode.FORWARD else ReaderReplyMode.REPLY
           // The MailEditor inside the sheet shows 收件人 / 主题 / 正文 first; an empty draft keeps
           // Cc/Bcc folded, and switching the mode later never reuses the stale request account.
-          readerReplySession=ReaderReplyRequest(readerReplySeq,current.identity,mode,EditDraft(acc,readerRespondDraft(current,forward)))
+          readerReplySession=ReaderReplyRequest(readerReplySeq,current.identity,mode,EditDraft(acc,readerRespondDraft(current,forward)),aiSource=current)
          }
          val toggleReaderReplyMenu:()->Unit={ if(readerReplyMenuOpen)readerReplyMenuOpen=false else if(itemEnabled(0))readerReplyMenuOpen=true }
          val dismissReaderReplyMenu:()->Unit={ readerReplyMenuOpen=false }
@@ -1844,6 +1869,9 @@ class MainActivity: ComponentActivity(){
            navigationIcon={RoundBack{backFrom("reader")}},
            actions={
             TopIconAction(readerDownloadIcon,"导出邮件",true,colors.onSurface){dismissReaderReplyMenu();exportVisible.value=true}
+            ReaderAiMenu(readerAiReady && aiReplyPlain!=null && !pagerState.isScrollInProgress,readerAi.summaryRequested,
+                onSummary={dismissReaderReplyMenu();readerAi.summaryRequested=!readerAi.summaryRequested},
+                onReply={dismissReaderReplyMenu();readerAi.replyVisible.value=true})
            })},
           bottomBar={
            ReaderBottomBar(
@@ -1923,6 +1951,8 @@ class MainActivity: ComponentActivity(){
               }else note="复制失败，请长按正文手动选择"
              }
              if(note.isNotEmpty())T(note,14,c=muted,lines=3)
+             AiSummaryCard(vault,pageAcc,mail,active=googlePageActive && !pagerState.isScrollInProgress && !busy && readerReplySession==null,requested=readerAi.summaryRequested,
+                 onClose={readerAi.summaryRequested=false})
              // freshSuccess is true only for a real freshly completed run (never full cache hits).
              // Mode switches do not restart this 2s delay because the keys exclude the display mode.
              val freshTranslationSuccess=(aiActive && aiState.freshSuccess) || (googleActive && googleState.freshSuccess)
@@ -2088,6 +2118,22 @@ class MainActivity: ComponentActivity(){
            }
           }
          }
+         AiReplyAssistant(vault,acc,current.title,aiReplyPlain.orEmpty(),aiContentKey,
+             visible=readerAi.replyVisible,enabled=readerAiReady && aiReplyPlain!=null && !pagerState.isScrollInProgress,
+             onApply={text->
+              val live=latestMailList.value.getOrNull(pagerState.settledPage)
+              val liveAccount=latestAiAccounts.firstOrNull{it.owner==acc.owner && it.generation==acc.generation && it.oauth==acc.oauth}
+              if(liveAccount!=null && live?.identity==current.identity && live.messageId==current.messageId &&
+                  live.title==current.title && live.body==current.body && live.html==current.html &&
+                  stack.lastOrNull()=="reader" && !busy && readerReplySession==null){
+               val base=readerRespondDraft(live,false)
+               val draft=insertAiReply(base,base,text)
+               if(draft!=null){
+                readerReplyMenuOpen=false;readerReplySeq++
+                readerReplySession=ReaderReplyRequest(readerReplySeq,live.identity,ReaderReplyMode.REPLY,EditDraft(liveAccount,draft),aiSource=live)
+               }else toast.show("回复内容过长，未写入草稿")
+              }else toast.show("邮件或账户已变化，未写入草稿")
+             })
          MailExportSheet(exportVisible,current,acc,vault,translationLanguage,readerTranslationEngine ?: "google",exportMemory,stores=stores,contentVersion=exportLiveVersion)
          LaunchedEffect(current.identity,stack.lastOrNull()){
           if(readerReplyMenuOpen)readerReplyMenuOpen=false

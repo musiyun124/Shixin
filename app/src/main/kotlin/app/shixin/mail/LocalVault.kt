@@ -103,7 +103,7 @@ internal class LocalVault private constructor(ctx:Context) : SQLiteOpenHelper(ct
             database.setTransactionSuccessful()
         } finally { database.endTransaction() }
     }
-    fun removeAccount(owner:String) = writableDatabase.delete("local_data","owner=?",arrayOf(owner))
+    fun removeAccount(owner:String) = removeAiAccountData(this, owner)
     fun clearTranslations() = synchronized(GoogleCacheLock) {
         GoogleCacheLock.generation++
         writableDatabase.delete("local_data","kind=?",arrayOf(TRANSLATION))

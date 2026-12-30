@@ -133,7 +133,7 @@ private fun aiTranslationErrorText(e: Throwable): String = when (e) {
             val selection = withContext(Dispatchers.IO) { loadCurrentSelection(vault) }
             if (!generation.isCurrent(gen)) throw CancellationException("stale translation")
             if (selection == null) {
-                state.localError = "在「设置 → 邮件翻译」中添加自己的 AI 服务。"
+                state.localError = "在「设置 → AI 服务」中添加自己的 AI 服务。"
                 return@LaunchedEffect
             }
             val stylePrompt = withContext(Dispatchers.IO) { loadStylePrompt(vault) }

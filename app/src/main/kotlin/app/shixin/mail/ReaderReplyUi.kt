@@ -90,7 +90,8 @@ internal data class ReaderReplyRequest(
     val sessionId: Long,
     val mailIdentity: Long,
     val mode: ReaderReplyMode,
-    val start: EditDraft
+    val start: EditDraft,
+    val aiSource: Letter? = null
 )
 
 internal fun readerReplyReady(
@@ -582,6 +583,7 @@ internal fun ReaderReplySheetHost(
                                 book = contactBook,
                                 accounts = accounts,
                                 embedded = true,
+                                aiSource = request.aiSource,
                                 embeddedTitle = request.mode.title,
                                 onEmbeddedCloseHandle = { handle = it },
                                 exit = onEditorFinished
