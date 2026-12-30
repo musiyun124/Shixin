@@ -257,8 +257,10 @@ internal fun AppUpdateItem() {
                 throw e
             } catch (e: Exception) {
                 if (task.current(token)) {
-                    phase = UpdatePhase.Failed(null, checkFailureMessage(e), UpdateFailureStage.CHECK)
-                    dialogVisible = true
+                    val message = checkFailureMessage(e)
+                    phase = UpdatePhase.Failed(null, message, UpdateFailureStage.CHECK)
+                    dialogVisible = false
+                    toast.show(message)
                 }
             } finally {
                 task.finish(token)

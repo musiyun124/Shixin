@@ -575,12 +575,6 @@ private fun LicenseSheetMetadata(
                 lines = Int.MAX_VALUE,
             )
         }
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(1.dp)
-                .background(palette.outlineVariant.copy(alpha = 0.6f))
-        )
     }
 }
 
