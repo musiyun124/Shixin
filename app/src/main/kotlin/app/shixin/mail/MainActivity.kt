@@ -1797,16 +1797,6 @@ class MainActivity: ComponentActivity(){
         val acc=accounts.firstOrNull{it.slot==current.slot}
         if(acc==null){LaunchedEffect(stack.lastOrNull(),readerReplySession==null){if(stack.lastOrNull()=="reader" && readerReplySession==null)backFrom("reader")}}
         else {
-         val readerAi=remember(acc.owner,acc.generation,current.identity,current.messageId,current.title,current.body,current.html){ReaderAiState()}
-         val latestAiAccounts by rememberUpdatedState(accounts)
-         val aiContentKey=remember(acc.owner,acc.generation,current.identity,current.messageId,current.title,current.body,current.html){
-          fingerprint("reader-ai",acc.owner,acc.generation,current.identity.toString(),current.messageId,current.title,current.body.orEmpty(),current.html.orEmpty())
-         }
-         val readerAiReady=stack.lastOrNull()=="reader" && !busy && current.body!=null && readerReplySession==null
-         LaunchedEffect(readerAiReady){if(!readerAiReady)readerAi.replyVisible.value=false}
-         val aiReplyPlain by key(readerAi){produceState<String?>(null,readerAi){
-          value=withContext(Dispatchers.Default){aiMailPlainBody(current.body,current.html)}
-         }}
          val exportVisible=remember(current.identity){mutableStateOf(false)}
          var exportMemory by remember(current.identity){mutableStateOf<ExportTranslationMemory?>(null)}
          var exportLiveVersion by remember(current.identity){mutableStateOf("")}
@@ -1869,9 +1859,6 @@ class MainActivity: ComponentActivity(){
            navigationIcon={RoundBack{backFrom("reader")}},
            actions={
             TopIconAction(readerDownloadIcon,"导出邮件",true,colors.onSurface){dismissReaderReplyMenu();exportVisible.value=true}
-            ReaderAiMenu(readerAiReady && aiReplyPlain!=null && !pagerState.isScrollInProgress,readerAi.summaryRequested,
-                onSummary={dismissReaderReplyMenu();if(readerAi.summaryRequested)readerAi.closeSummary() else readerAi.requestSummary()},
-                onReply={dismissReaderReplyMenu();readerAi.replyVisible.value=true})
            })},
           bottomBar={
            ReaderBottomBar(
@@ -1909,7 +1896,7 @@ class MainActivity: ComponentActivity(){
              }
              return@HorizontalPager
             }
-            var details by remember(mail.identity){mutableStateOf(false)}
+            var details by remember(pageAcc.owner,pageAcc.generation,pageAcc.oauth,mail.identity,mail.messageId,mail.title,mail.body,mail.html){mutableStateOf(false)}
             val pageTranslating=mail.identity in translatingIds
             val googleActive=pageTranslating && readerTranslationEngine=="google"
             val aiActive=pageTranslating && readerTranslationEngine=="ai"
@@ -1941,8 +1928,14 @@ class MainActivity: ComponentActivity(){
               T(stamp(mail.time),12,c=muted)
               ReaderDetailsToggle(details) { details=!details }
              }
-             if(details) ReaderAddresses(mail.from,pageAcc.address,
-                 senderContact=shown.contact,accountContact=null,onContact={ contactOverlay=it })
+             // Conditional composition owns the entire details lifetime, including temporary AI results.
+             if(details) {
+              ReaderAddresses(mail.from,pageAcc.address,
+                  senderContact=shown.contact,accountContact=null,onContact={ contactOverlay=it })
+              AiDetailsSummary(vault,pageAcc,mail,
+                  active=pageRole==ReaderPageRole.FULL && googlePageActive && mail.identity==current.identity &&
+                      !pagerState.isScrollInProgress && !busy && readerReplySession==null && mail.body!=null)
+             }
              val code=remember(mail.identity,mail.title,mail.body){verificationCode(mail.title,mail.body)}
              if(code!=null)VerifyCodeCard(code,!busy){
               if(copyVerifyCode(this@MainActivity,code)){
@@ -1951,7 +1944,6 @@ class MainActivity: ComponentActivity(){
               }else note="复制失败，请长按正文手动选择"
              }
              if(note.isNotEmpty())T(note,14,c=muted,lines=3)
-             AiSummaryCard(vault,pageAcc,mail,active=googlePageActive && !pagerState.isScrollInProgress && !busy && readerReplySession==null,state=readerAi)
              // freshSuccess is true only for a real freshly completed run (never full cache hits).
              // Mode switches do not restart this 2s delay because the keys exclude the display mode.
              val freshTranslationSuccess=(aiActive && aiState.freshSuccess) || (googleActive && googleState.freshSuccess)
@@ -2117,22 +2109,6 @@ class MainActivity: ComponentActivity(){
            }
           }
          }
-         AiReplyAssistant(vault,acc,current.title,aiReplyPlain.orEmpty(),aiContentKey,
-             visible=readerAi.replyVisible,enabled=readerAiReady && aiReplyPlain!=null && !pagerState.isScrollInProgress,
-             onApply={text->
-              val live=latestMailList.value.getOrNull(pagerState.settledPage)
-              val liveAccount=latestAiAccounts.firstOrNull{it.owner==acc.owner && it.generation==acc.generation && it.oauth==acc.oauth}
-              if(liveAccount!=null && live?.identity==current.identity && live.messageId==current.messageId &&
-                  live.title==current.title && live.body==current.body && live.html==current.html &&
-                  stack.lastOrNull()=="reader" && !busy && readerReplySession==null){
-               val base=readerRespondDraft(live,false)
-               val draft=insertAiReply(base,base,text)
-               if(draft!=null){
-                readerReplyMenuOpen=false;readerReplySeq++
-                readerReplySession=ReaderReplyRequest(readerReplySeq,live.identity,ReaderReplyMode.REPLY,EditDraft(liveAccount,draft),aiSource=live)
-               }else toast.show("回复内容过长，未写入草稿")
-              }else toast.show("邮件或账户已变化，未写入草稿")
-             })
          MailExportSheet(exportVisible,current,acc,vault,translationLanguage,readerTranslationEngine ?: "google",exportMemory,stores=stores,contentVersion=exportLiveVersion)
          LaunchedEffect(current.identity,stack.lastOrNull()){
           if(readerReplyMenuOpen)readerReplyMenuOpen=false

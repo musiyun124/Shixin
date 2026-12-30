@@ -1,109 +1,52 @@
 package app.shixin.mail
 
-import androidx.compose.foundation.layout.Box
-import androidx.compose.runtime.*
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.PathParser
-import androidx.compose.ui.unit.dp
-import com.itos.coui.menu.CouiMenuItem
-import com.itos.coui.menu.Menu
-import com.itos.coui.menu.couiMenuAnchor
-import com.itos.coui.menu.rememberCouiMenuAnchor
+/** Composition-scoped only. No saved state, disk cache, pending click, or resume trigger. */
+internal data class AiSummaryOutput(val text: String, val service: String)
 
-/** A click is a one-shot command, not the persistent visibility of the summary card. */
-internal data class AiSummaryTrigger(
-    val issued: Long = 0,
-    val consumed: Long = 0,
-    val regenerate: Boolean = false,
+internal data class AiSummarySession(
+    val sequence: Int = 0,
+    val running: Boolean = false,
+    val requestService: String? = null,
+    val output: AiSummaryOutput? = null,
 ) {
-    fun issue(regenerate: Boolean = false): AiSummaryTrigger =
-        copy(issued = issued + 1, regenerate = regenerate)
+    /** Called only by the generate/retry button. A disabled click is discarded, never queued. */
+    fun begin(active: Boolean, ready: Boolean, service: String): AiSummarySession =
+        if (!active || !ready || running) this
+        else AiSummarySession(sequence + 1, true, service)
 
-    fun consume(): AiSummaryTrigger = copy(consumed = issued)
+    fun complete(token: Int, text: String): AiSummarySession =
+        if (token != sequence || !running || text.isBlank()) this
+        else copy(running = false, output = AiSummaryOutput(text.trim(), requireNotNull(requestService)))
+
+    fun finish(token: Int): AiSummarySession =
+        if (token == sequence) copy(running = false) else this
+
+    fun cancel(discard: Boolean = false): AiSummarySession =
+        copy(sequence = sequence + 1, running = false, requestService = null,
+            output = if (discard) null else output)
 }
 
-internal enum class AiSummaryDecision { NONE, WAIT, CONSUME, START }
-
-/** Pure gate: lifecycle/config/cache refreshes cannot create an upload command. */
-internal fun aiSummaryDecision(
-    trigger: AiSummaryTrigger,
-    active: Boolean,
-    loading: Boolean,
-    configured: Boolean,
-    hasCache: Boolean,
-): AiSummaryDecision = when {
-    trigger.issued <= trigger.consumed -> AiSummaryDecision.NONE
-    !active -> AiSummaryDecision.CONSUME
-    loading -> AiSummaryDecision.WAIT
-    !configured -> AiSummaryDecision.CONSUME
-    hasCache && !trigger.regenerate -> AiSummaryDecision.CONSUME
-    else -> AiSummaryDecision.START
+internal fun aiSummaryDisclosure(session: AiSummarySession, configuredService: String?): String {
+    val output = session.output
+    return if (output != null) "由${output.service}生成 · 请核对原文"
+    else "将主题与正文发送至${session.requestService ?: configuredService ?: "所选 AI 服务"}，不含附件。"
 }
 
-/** UI-only state belongs to the settled account/mail/content, never to a pager position.
- * Consumption lives here (outside the disposable pager card), including cancellation/disposal.
- */
-internal class ReaderAiState {
-    var summaryRequested by mutableStateOf(false)
-        private set
-    var summaryTrigger by mutableStateOf(AiSummaryTrigger())
-        private set
-    val replyVisible = mutableStateOf(false)
+/** The parent supplies the actual scope, including an existing reply draft when applicable. */
+internal fun aiReplyDisclosure(service: String?, contextDescription: String): String =
+    "$contextDescription\n生成时将上述内容、回复意图和选项发送至${service ?: "所选 AI 服务"}，不含附件；不会自动发送。"
 
-    fun requestSummary(regenerate: Boolean = false) {
-        summaryRequested = true
-        summaryTrigger = summaryTrigger.issue(regenerate)
-    }
+internal data class AiReplySnapshot(
+    val contextKey: String,
+    val subject: String,
+    val body: String,
+    val intent: String,
+    val options: AiTaskOptions,
+)
 
-    fun consumeSummary() { summaryTrigger = summaryTrigger.consume() }
-
-    fun closeSummary() {
-        consumeSummary()
-        summaryRequested = false
-    }
-}
-
-private val aiMoreIcon: ImageVector by lazy {
-    ImageVector.Builder("MailMore", 24.dp, 24.dp, 24f, 24f).addPath(
-        pathData = PathParser().parsePathString(
-            "M11 5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0 " +
-                "M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0 " +
-                "M11 19a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"
-        ).toNodes(), fill = SolidColor(Color.Black)
-    ).build()
-}
-
-@Composable internal fun ReaderAiMenu(
-    enabled: Boolean,
-    summaryRequested: Boolean,
-    onSummary: () -> Unit,
-    onReply: () -> Unit,
-) {
-    val anchor = rememberCouiMenuAnchor()
-    var expanded by remember { mutableStateOf(false) }
-    LaunchedEffect(enabled) { if (!enabled) expanded = false }
-    Box(Modifier.couiMenuAnchor(anchor)) {
-        TopIconAction(aiMoreIcon, "更多邮件操作", enabled) {
-            if (enabled) anchor.open { expanded = true }
-        }
-        Menu(
-            expanded = enabled && expanded,
-            anchor = anchor,
-            onDismissRequest = { expanded = false },
-            items = listOf(
-                CouiMenuItem(0, if (summaryRequested) "收起摘要" else "生成摘要"),
-                CouiMenuItem(1, "辅助回复"),
-            ),
-            onItemClick = { item ->
-                expanded = false
-                if (enabled) { if (item.value == 0) onSummary() else onReply() }
-            },
-        )
-    }
-}
+/** Used both after async configuration checks and immediately before applying a result. */
+internal fun aiReplySnapshotMatches(expected: AiReplySnapshot, current: AiReplySnapshot): Boolean =
+    expected == current
 
 /** No changes to recipients, attachment references, reply parent, or draft identity. */
 internal fun insertAiReply(current: Draft, expected: Draft, suggestion: String): Draft? {

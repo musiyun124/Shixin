@@ -95,6 +95,19 @@ import kotlinx.coroutines.sync.withLock
     } }
 }
 
+// The snapshot includes all editable fields/attachments plus the precise account incarnation.
+// Owner alone is insufficient after re-authorizing or replacing an account in the same slot.
+internal fun aiEditorSnapshotMatches(
+    expectedDraft: Draft?,
+    currentDraft: Draft,
+    expectedAccount: Account?,
+    currentAccount: Account?
+): Boolean = expectedDraft != null && expectedDraft == currentDraft && !currentDraft.uncertain &&
+    expectedAccount != null && currentAccount != null &&
+    expectedAccount.owner == currentAccount.owner &&
+    expectedAccount.generation == currentAccount.generation &&
+    expectedAccount.oauth == currentAccount.oauth
+
 private data class PendingAuthorization(val attemptId: Int, val account: Account, val draft: Draft)
 private data class StoredDraftBackup(val draft: Draft, val files: List<MailFile>)
 private class SenderChangedException : Exception()
@@ -332,7 +345,7 @@ internal class MailEditorCloseHandle(
     var translating by remember { mutableStateOf(false) }
     val aiReplyVisible = remember { mutableStateOf(false) }
     var aiDraftSnapshot by remember { mutableStateOf<Draft?>(null) }
-    var aiOwnerSnapshot by remember { mutableStateOf("") }
+    var aiAccountSnapshot by remember { mutableStateOf<Account?>(null) }
     var aiInsertPending by remember { mutableStateOf<String?>(null) }
     var askSaveDraft by remember { mutableStateOf(false) }
     val baseline = remember { readerDraftBaseline(start.draft) }
@@ -469,7 +482,7 @@ internal class MailEditorCloseHandle(
     }
 
     fun requestClose() {
-        if (aiReplyVisible.value) { aiReplyVisible.value = false; return }
+        if (aiReplyVisible.value) { aiReplyVisible.value = false; aiInsertPending = null; return }
         if (aiInsertPending != null) { aiInsertPending = null; return }
         if (sending || switching) return
         if (current == null) {
@@ -776,6 +789,59 @@ internal class MailEditorCloseHandle(
     val canSwitch = accounts.size > 1 && !sending && !translating && !switching && !aiBusy &&
         review == null && awaiting == null && current != null
 
+    val aiSnapshot = aiDraftSnapshot
+    val aiMatches = aiEditorSnapshotMatches(aiSnapshot, d, aiAccountSnapshot, current)
+    LaunchedEffect(aiMatches, aiCanUse) {
+        if (!aiMatches || !aiCanUse) { aiReplyVisible.value = false; aiInsertPending = null }
+    }
+    // This section is shared by embedded reply/forward and standalone compose. Expanding
+    // captures immutable input immediately, but does not upload or request generated text.
+    val aiSection: @Composable () -> Unit = {
+        val toolTitle = if (embeddedTitle == "转发") "辅助写作" else "辅助回复"
+        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)) {
+            Action(if (aiReplyVisible.value) "收起$toolTitle" else toolTitle,
+                // Never derive this from inputsEnabled: opening intentionally locks inputs,
+                // but must leave the collapse control available even during generation.
+                aiReplyVisible.value || (aiCanUse && aiInsertPending == null)) {
+                if (aiReplyVisible.value) {
+                    aiReplyVisible.value = false
+                    aiInsertPending = null
+                } else {
+                    aiDraftSnapshot = d
+                    aiAccountSnapshot = acc
+                    aiReplyVisible.value = true
+                }
+            }
+            if (aiReplyVisible.value && aiMatches && aiCanUse) {
+                // Parse HTML only while expanded, from the click-time snapshot. Typing in
+                // the draft outside this lifetime cannot repeatedly parse the source mail.
+                val aiReference by produceState<String?>(null, aiSource, aiSnapshot) {
+                    value = withContext(Dispatchers.Default) {
+                        if (aiSource == null) aiSnapshot?.body.orEmpty()
+                        else "原邮件正文：\n${aiMailPlainBody(aiSource.body, aiSource.html)}\n\n当前草稿：\n${aiSnapshot?.body.orEmpty()}"
+                    }
+                }
+                AiReplyInlineAssistant(vault, acc, aiSource?.title ?: aiSnapshot?.subject.orEmpty(), aiReference.orEmpty(),
+                    contextKey = "draft:${acc.owner}:${acc.generation}:${acc.oauth}:${aiSnapshot?.id}",
+                    visible = aiReplyVisible, enabled = aiCanUse && aiMatches && aiReference != null,
+                    preparing = aiCanUse && aiMatches && aiReference == null,
+                    contextDescription = if (aiSource == null) "仅使用当前草稿主题与正文，不包含未提供的原邮件。"
+                        else "使用本封原邮件与当前草稿，不包含附件或其他邮件。",
+                    onApply = { text ->
+                        val expected = aiDraftSnapshot
+                        val expectedAccount = aiAccountSnapshot
+                        if (!aiCanUse || !aiEditorSnapshotMatches(expected, d, expectedAccount, current) ||
+                            expectedAccount == null || !accountStillValid(expectedAccount)) {
+                            message = "草稿或账户已变化，未写入回复"
+                        } else if (d.body.isBlank()) {
+                            val next = insertAiReply(d, requireNotNull(expected), text)
+                            if (next != null) d = next else message = "草稿已变化或内容过长，未写入回复"
+                        } else aiInsertPending = text
+                    })
+            }
+        }
+    }
+
     val openReview: () -> Unit = {
         message = ""
         review = runCatching { d.checked() }.getOrElse {
@@ -848,13 +914,14 @@ internal class MailEditorCloseHandle(
                 ComposeFieldRow("主题", d.subject, inputsEnabled, compact = true, limit = 300) {
                     d = d.copy(subject = it)
                 }
+                aiSection()
                 ComposeFieldRow(
                     "正文", d.body, bodyEnabled, multiline = true, compact = true, limit = 140000
                 ) { d = d.copy(body = it) }
             }
         } else {
             Column(
-                Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)
+                Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)
             ) {
                 MailForm(footer = if (d.uncertain) "此前尝试过发送，请先核对邮箱，避免重复发送。" else null) {
                     RecipientEditor(
@@ -870,6 +937,7 @@ internal class MailEditorCloseHandle(
                 }
                 MailForm {
                     ComposeFieldRow("主题", d.subject, inputsEnabled, limit = 300) { d = d.copy(subject = it) }
+                    aiSection()
                     ComposeFieldRow(
                         "正文", d.body, bodyEnabled, multiline = true, limit = 140000
                     ) { d = d.copy(body = it) }
@@ -889,12 +957,6 @@ internal class MailEditorCloseHandle(
                             inputsEnabled
                         ) { translating = !translating }
                     }
-                    Action("辅助回复", aiCanUse && !aiBusy &&
-                        (d.subject.isNotBlank() || d.body.isNotBlank())) {
-                        aiDraftSnapshot = d
-                        aiOwnerSnapshot = acc.owner
-                        aiReplyVisible.value = true
-                    }
                     if (translating) TranslationPanel(vault, acc, d.body, null, 17, "英语", applyDraft = { value ->
                         if (value.length <= 140000) {
                             d = d.copy(body = value)
@@ -905,39 +967,14 @@ internal class MailEditorCloseHandle(
             }
         }
     }
-    val aiSnapshot = aiDraftSnapshot
-    val aiMatches = aiSnapshot != null && aiSnapshot == d && aiOwnerSnapshot == acc.owner
-    LaunchedEffect(aiMatches, aiCanUse) {
-        if (!aiMatches || !aiCanUse) { aiReplyVisible.value = false; aiInsertPending = null }
-    }
-    val aiReference by key(aiSource, aiSnapshot) { produceState<String?>(null, aiSource, aiSnapshot) {
-        value = withContext(Dispatchers.Default) {
-            if (aiSource == null) aiSnapshot?.body.orEmpty()
-            else "原邮件正文：\n${aiMailPlainBody(aiSource.body, aiSource.html)}\n\n当前回复草稿：\n${aiSnapshot?.body.orEmpty()}"
-        }
-    } }
-    // Kept in composition for the sheet's exit animation. Only explicit apply can touch the draft.
-    AiReplyAssistant(vault, acc, aiSource?.title ?: aiSnapshot?.subject.orEmpty(), aiReference.orEmpty(),
-        contextKey = "draft:${aiOwnerSnapshot}:${aiSnapshot?.id}",
-        visible = aiReplyVisible, enabled = aiCanUse && aiMatches && aiReference != null,
-        preparing = aiCanUse && aiMatches && aiReference == null,
-        contextDescription = if (aiSource == null) "仅使用当前草稿主题与正文，不包含未提供的原邮件。"
-            else "使用本封原邮件与当前回复草稿，不包含附件或其他邮件。",
-        onApply = { text ->
-            val expected = aiDraftSnapshot
-            if (expected == null || aiOwnerSnapshot != acc.owner || !aiCanUse) {
-                message = "草稿或账户已变化，未写入回复"
-            } else if (d.body.isBlank()) {
-                val next = insertAiReply(d, expected, text)
-                if (next != null) d = next else message = "草稿已变化或内容过长，未写入回复"
-            } else aiInsertPending = text
-        })
     aiInsertPending?.let { text ->
         Confirm("插入 AI 回复？", "将建议插入正文开头，原有正文与引用全部保留；不会修改收件人、主题或附件，也不会自动发送。", "插入", { aiInsertPending = null }) {
             aiInsertPending = null
             val expected = aiDraftSnapshot
-            val next = if (aiCanUse && aiOwnerSnapshot == acc.owner && expected != null)
-                insertAiReply(d, expected, text) else null
+            val expectedAccount = aiAccountSnapshot
+            val next = if (aiCanUse && aiEditorSnapshotMatches(expected, d, expectedAccount, current) &&
+                expectedAccount != null && accountStillValid(expectedAccount))
+                insertAiReply(d, requireNotNull(expected), text) else null
             if (next != null) d = next else message = "草稿或账户已变化，未写入回复"
         }
     }

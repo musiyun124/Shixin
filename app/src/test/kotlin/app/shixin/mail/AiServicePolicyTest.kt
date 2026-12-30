@@ -323,7 +323,8 @@ class AiServicePolicyTest {
                 it == AI_SETTINGS_MIGRATION_KEY
         })
         assertEquals("ai-summary", AI_SUMMARY_KIND)
-        assertEquals(100, AI_SUMMARY_MAX_ENTRIES)
-        assertEquals(2L * 1024 * 1024, AI_SUMMARY_MAX_BYTES)
+        assertTrue(AI_SUMMARY_PURGE_KEY !in selectionKeys + optionsKeys)
+        assertTrue(AI_SUMMARY_PURGE_KEY != AI_SETTINGS_MIGRATION_KEY)
+        assertEquals("1", AI_SUMMARY_PURGE_VERSION)
     }
 }

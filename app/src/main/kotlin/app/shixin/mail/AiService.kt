@@ -1,7 +1,5 @@
 package app.shixin.mail
 
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal enum class AiTask(val key: String) {
@@ -220,6 +218,7 @@ private fun writeAiSetting(vault: LocalVault, key: String, value: String) {
  * AI settings. Legacy translation keys are only read here and are never modified.
  */
 private fun ensureAiSettingsMigrated(vault: LocalVault) {
+    purgeLegacyAiSummaryCache(vault)
     if (readAiSetting(vault, AI_SETTINGS_MIGRATION_KEY) == AI_SETTINGS_MIGRATION_VERSION) return
     vault.atomic {
         if (readAiSetting(vault, AI_SETTINGS_MIGRATION_KEY) != AI_SETTINGS_MIGRATION_VERSION) {
@@ -347,8 +346,38 @@ internal fun saveAiTaskOptions(vault: LocalVault, task: AiTask, options: AiTaskO
 }
 
 internal const val AI_SUMMARY_KIND = "ai-summary"
-internal const val AI_SUMMARY_MAX_ENTRIES = 100
-internal const val AI_SUMMARY_MAX_BYTES = 2L * 1024 * 1024
+internal const val AI_SUMMARY_PURGE_KEY = "ai-summary-cache-purge"
+internal const val AI_SUMMARY_PURGE_VERSION = "1"
+
+/** One-time local upgrade policy, kept pure so rollback and re-entry can be tested. */
+internal fun migrateLegacyAiSummaryCache(
+    readMarker: () -> String?,
+    transaction: (() -> Unit) -> Unit,
+    deleteLegacyKind: () -> Unit,
+    writeMarker: (String) -> Unit,
+) {
+    if (readMarker() == AI_SUMMARY_PURGE_VERSION) return
+    transaction {
+        if (readMarker() != AI_SUMMARY_PURGE_VERSION) {
+            deleteLegacyKind()
+            writeMarker(AI_SUMMARY_PURGE_VERSION)
+        }
+    }
+}
+
+/** AI/translation local settings loads reach this before the existing migration early return.
+ * Only obsolete summaries are removed; the version marker commits in the same transaction.
+ * No network, content decryption, account removal, or other-kind deletion is performed.
+ */
+private fun purgeLegacyAiSummaryCache(vault: LocalVault) = migrateLegacyAiSummaryCache(
+    readMarker = { readAiSetting(vault, AI_SUMMARY_PURGE_KEY) },
+    transaction = { action -> vault.atomic(action) },
+    deleteLegacyKind = {
+        vault.writableDatabase.delete("local_data", "kind=?", arrayOf(AI_SUMMARY_KIND))
+        Unit
+    },
+    writeMarker = { version -> writeAiSetting(vault, AI_SUMMARY_PURGE_KEY, version) },
+)
 
 private val AiSummaryLock = Any()
 private var aiSummaryGenerationValue = 0L
@@ -365,35 +394,5 @@ internal fun clearAiSummaries(vault: LocalVault) {
         aiSummaryGenerationValue++
         // Dedicated kind only: never touch accounts, settings, drafts, translations or other kinds.
         vault.writableDatabase.delete("local_data", "kind=?", arrayOf(AI_SUMMARY_KIND))
-    }
-}
-
-internal suspend fun loadAiSummary(vault: LocalVault, owner: String, ref: String): String? =
-    withContext(Dispatchers.IO) {
-        runCatching { vault.read(owner, AI_SUMMARY_KIND, ref) }.getOrNull()
-    }
-
-internal suspend fun storeAiSummary(vault: LocalVault, owner: String, ref: String, text: String) {
-    storeAiSummary(vault, owner, ref, text, aiSummaryGeneration())
-}
-
-internal suspend fun storeAiSummary(
-    vault: LocalVault,
-    owner: String,
-    ref: String,
-    text: String,
-    generation: Long,
-) {
-    withContext(Dispatchers.IO) {
-        synchronized(AiSummaryLock) {
-            if (generation == aiSummaryGenerationValue) {
-                require(owner.isNotEmpty()) { "账户标识无效" }
-                require(ref.isNotBlank()) { "摘要缓存标识无效" }
-                require(text.isNotBlank()) { "摘要内容为空" }
-                require(text.length <= AI_MAIL_MAX_OUTPUT_CHARS) { "摘要内容过长" }
-                vault.write(owner, AI_SUMMARY_KIND, ref, text)
-                vault.trimKind(owner, AI_SUMMARY_KIND, AI_SUMMARY_MAX_ENTRIES, AI_SUMMARY_MAX_BYTES)
-            }
-        }
     }
 }

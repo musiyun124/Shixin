@@ -3,20 +3,14 @@ package app.shixin.mail
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -32,26 +26,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import com.itos.coui.dialog.CouiDialogDefaults
-import com.itos.coui.sheet.BottomSheet
 import com.itos.coui.text.CouiTextKind
 import com.itos.coui.text.Text
-import com.itos.coui.theme.CouiTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -95,9 +79,6 @@ private fun withCurrentChoice(
     if (choices.any { it.first == current }) choices
     else choices + (current to current.take(24).ifBlank { "默认" })
 
-private fun aiServiceHost(engine: Engine): String =
-    runCatching { engine.endpoint.host }.getOrNull()?.takeIf { it.isNotBlank() } ?: "未知主机"
-
 private fun aiEngineSignature(engine: Engine): String = fingerprint(
     "ai-engine-ui",
     engine.id,
@@ -127,27 +108,17 @@ private fun copyAiText(context: Context, text: String): Boolean = runCatching {
     true
 }.getOrDefault(false)
 
-private fun aiServiceDisclosure(engine: Engine?, reply: Boolean): String {
-    val service = engine?.let { "${it.name.take(80)}（${aiServiceHost(it)}）" } ?: "所选 AI 服务"
-    val scope = if (reply) "主题、正文（纯文本）、回复意图和选项" else "主题与正文（纯文本）"
-    return "生成时仅将本封邮件的${scope}发送给${service}；不含附件或其他邮件。AI 生成内容请核实" +
-        if (reply) "，不会自动发送。" else "并核对原文。"
-}
-
 private data class LoadedSummaryConfig(
     val engine: Engine?,
     val options: AiTaskOptions?,
-    val ref: String?,
     val plainBody: String?,
     val generation: Long,
-    val cached: String? = null,
 )
 
 private data class AiSummaryConfig(
     val engine: Engine,
     val options: AiTaskOptions,
     val generation: Long,
-    val ref: String,
     val plainBody: String,
     val key: String,
 )
@@ -177,26 +148,22 @@ private data class AiReplyResult(
 )
 
 @Composable
-internal fun AiSummaryCard(
+internal fun AiDetailsSummary(
     vault: LocalVault,
     account: Account,
     mail: Letter,
     active: Boolean,
-    state: ReaderAiState,
 ) {
-    if (!state.summaryRequested) return
-    key(state, account.owner, account.generation, mail.identity, mail.messageId, mail.title, mail.body, mail.html) {
-        AiSummaryCardContent(vault, account, mail, active, state)
+    key(account.owner, account.generation, mail.identity, mail.messageId, mail.title, mail.body, mail.html) {
+        AiDetailsSummaryContent(vault, mail, active)
     }
 }
 
 @Composable
-private fun AiSummaryCardContent(
+private fun AiDetailsSummaryContent(
     vault: LocalVault,
-    account: Account,
     mail: Letter,
     active: Boolean,
-    state: ReaderAiState,
 ) {
     val context = LocalContext.current
     val toast = LocalShixinToast.current
@@ -204,24 +171,21 @@ private fun AiSummaryCardContent(
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestActive by rememberUpdatedState(active)
-    val latestRequested by rememberUpdatedState(state.summaryRequested)
-
     var resumeEpoch by remember { mutableIntStateOf(0) }
     var reloadEpoch by remember { mutableIntStateOf(0) }
     var config by remember { mutableStateOf<AiSummaryConfig?>(null) }
     var loadingConfig by remember { mutableStateOf(true) }
-    var summary by remember { mutableStateOf<String?>(null) }
-    var running by remember { mutableStateOf(false) }
+    var session by remember { mutableStateOf(AiSummarySession()) }
     var error by remember { mutableStateOf("") }
     var requestJob by remember { mutableStateOf<Job?>(null) }
-    var requestToken by remember { mutableIntStateOf(0) }
 
-    fun cancelRequest() {
-        state.consumeSummary()
-        requestToken++
+    fun isActive(): Boolean = latestActive &&
+        lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
+
+    fun cancelRequest(discard: Boolean = false) {
+        session = session.cancel(discard)
         requestJob?.cancel()
         requestJob = null
-        running = false
     }
 
     DisposableEffect(lifecycleOwner) {
@@ -233,57 +197,41 @@ private fun AiSummaryCardContent(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
     DisposableEffect(Unit) {
-        onDispose {
-            state.consumeSummary()
-            requestToken++
-            requestJob?.cancel()
-        }
+        onDispose { cancelRequest(discard = true) }
     }
+    LaunchedEffect(active) { if (!active) cancelRequest() }
 
-    LaunchedEffect(active) {
-        if (!active) {
-            cancelRequest()
-        }
-    }
-
-    LaunchedEffect(active, reloadEpoch, resumeEpoch, account.owner, mail.title, mail.body, mail.html) {
+    // Local settings/body preparation only. Opening details never creates an upload command.
+    LaunchedEffect(active, reloadEpoch, resumeEpoch) {
         loadingConfig = true
         val loaded = try {
             withContext(Dispatchers.IO) {
                 currentCoroutineContext().ensureActive()
                 val selection = loadAiTaskSelection(vault, AiTask.SUMMARY)
-                if (selection == null) {
-                    LoadedSummaryConfig(null, null, null, null, 0L)
-                } else {
-                    val engine = selection.first.withModel(selection.second)
-                    val options = loadAiTaskOptions(vault, AiTask.SUMMARY)
-                    val plain = aiMailPlainBody(mail.body, mail.html)
-                    val ref = aiSummaryRef(engine, mail.title, plain, options)
-                    val generation = aiSummaryGeneration()
-                    val cached = loadAiSummary(vault, account.owner, ref)
-                    LoadedSummaryConfig(engine, options, ref, plain, generation, cached)
-                }
+                if (selection == null) LoadedSummaryConfig(null, null, null, 0L)
+                else LoadedSummaryConfig(
+                    selection.first.withModel(selection.second),
+                    loadAiTaskOptions(vault, AiTask.SUMMARY),
+                    aiMailPlainBody(mail.body, mail.html),
+                    aiSummaryGeneration(),
+                )
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            null
-        }
+        } catch (_: Exception) { null }
         loadingConfig = false
         if (loaded == null) {
-            cancelRequest()
+            cancelRequest(discard = true)
             config = null
             error = "无法读取 AI 服务配置，请稍后重试"
             return@LaunchedEffect
         }
         val engine = loaded.engine
         val options = loaded.options
-        val ref = loaded.ref
         val plain = loaded.plainBody
-        if (engine == null || options == null || ref == null || plain == null) {
-            cancelRequest()
+        if (engine == null || options == null || plain == null) {
+            cancelRequest(discard = true)
             config = null
-            summary = null
             error = ""
             return@LaunchedEffect
         }
@@ -291,266 +239,130 @@ private fun AiSummaryCardContent(
             reloadEpoch++
             return@LaunchedEffect
         }
-        val key = fingerprint(
-            "ai-summary-ui",
-            aiEngineSignature(engine),
-            options.length,
-            options.language,
-            options.tone,
-            loaded.generation.toString(),
-            ref,
+        val next = AiSummaryConfig(
+            engine, options, loaded.generation, plain,
+            fingerprint("ai-summary-ui", aiEngineSignature(engine), options.length,
+                options.language, options.tone, loaded.generation.toString()),
         )
-        val next = AiSummaryConfig(engine, options, loaded.generation, ref, plain, key)
-        val previous = config
-        val changed = previous != null && previous.key != next.key
-        if (changed) {
-            cancelRequest()
-            summary = null
-            error = ""
-        } else if (previous == null) {
+        if (config == null) error = ""
+        if (config != null && config?.key != next.key) {
+            cancelRequest(discard = true)
             error = ""
         }
         config = next
-        if (summary == null || changed) {
-            summary = loaded.cached?.takeIf { it.isNotBlank() }
-        }
     }
 
     fun startRequest() {
         val cfg = config ?: return
+        if (!isActive() || loadingConfig || session.running) return
         try { validateAiMailInput(mail.title, cfg.plainBody) }
-        catch (_: IllegalArgumentException) { error = "主题最多 2000 字、正文最多 60000 字；未发送内容"; return }
-        if (!latestActive || !latestRequested || loadingConfig || running) return
-        val owner = account.owner
-        val subject = mail.title
-        val plainBody = cfg.plainBody
-        requestToken++
-        val token = requestToken
+        catch (_: IllegalArgumentException) {
+            error = "主题最多 2000 字、正文最多 60000 字；未发送内容"
+            return
+        }
+        session = session.begin(isActive(), !loadingConfig, cfg.engine.name)
+        val token = session.sequence
         requestJob?.cancel()
-        running = true
         error = ""
         requestJob = scope.launch {
             val generation = cfg.generation
             try {
-                if (token != requestToken) return@launch
-                if (!latestActive || !latestRequested) return@launch
-                if (config?.key != cfg.key) return@launch
-                if (aiSummaryGeneration() != generation) return@launch
+                if (token != session.sequence || !isActive() || config?.key != cfg.key ||
+                    aiSummaryGeneration() != generation) return@launch
                 val verified = withContext(Dispatchers.IO) {
                     val selection = loadAiTaskSelection(vault, AiTask.SUMMARY)
                         ?: return@withContext false
                     val engine = selection.first.withModel(selection.second)
                     val opts = loadAiTaskOptions(vault, AiTask.SUMMARY)
-                    aiEngineSignature(engine) == aiEngineSignature(cfg.engine) &&
-                        opts.length == cfg.options.length &&
-                        opts.language == cfg.options.language &&
-                        opts.tone == cfg.options.tone
+                    aiEngineSignature(engine) == aiEngineSignature(cfg.engine) && opts == cfg.options
                 }
                 if (!verified) {
-                    if (token == requestToken) {
+                    if (token == session.sequence) {
                         error = "AI 服务配置已变化，请重试"
                         reloadEpoch++
                     }
                     return@launch
                 }
-                if (token != requestToken || !latestActive || !latestRequested ||
-                    config?.key != cfg.key || aiSummaryGeneration() != generation
-                ) return@launch
-                val result = withContext(Dispatchers.IO) {
-                    requestAiMail(cfg.engine, AiTask.SUMMARY, subject, plainBody, "", cfg.options)
+                // Check again after suspending; cancellation or a cache-clear cannot race an upload.
+                if (token != session.sequence || !isActive() || config?.key != cfg.key ||
+                    aiSummaryGeneration() != generation) return@launch
+                val text = withContext(Dispatchers.IO) {
+                    currentCoroutineContext().ensureActive()
+                    requestAiMail(cfg.engine, AiTask.SUMMARY, mail.title, cfg.plainBody, "", cfg.options)
                 }
-                if (token != requestToken) return@launch
-                if (!latestActive || !latestRequested) return@launch
-                if (config?.key != cfg.key) return@launch
-                if (aiSummaryGeneration() != generation) return@launch
-                val clean = result.trim()
-                if (clean.isEmpty()) {
-                    error = "服务未返回摘要内容，请重试"
-                    return@launch
-                }
-                try {
-                    withContext(Dispatchers.IO) {
-                        currentCoroutineContext().ensureActive()
-                        if (aiSummaryGeneration() == generation) {
-                            storeAiSummary(vault, owner, cfg.ref, clean, generation)
-                        }
-                    }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // A cache write failure must not hide a successful generation.
-                }
-                if (token != requestToken) return@launch
-                if (!latestActive || !latestRequested) return@launch
-                if (config?.key != cfg.key) return@launch
-                if (aiSummaryGeneration() != generation) return@launch
-                summary = clean
+                if (token != session.sequence || !isActive() || config?.key != cfg.key ||
+                    aiSummaryGeneration() != generation) return@launch
+                if (text.isBlank()) error = "服务未返回摘要内容，请重试"
+                else session = session.complete(token, text)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (token == requestToken && config?.key == cfg.key &&
-                    aiSummaryGeneration() == generation
-                ) {
+                if (token == session.sequence && isActive() && config?.key == cfg.key &&
+                    aiSummaryGeneration() == generation) {
                     error = aiUiErrorMessage(e, "生成摘要失败，请稍后重试")
                 }
             } finally {
-                if (token == requestToken) {
-                    running = false
-                    if (aiSummaryGeneration() != generation) reloadEpoch++
-                }
+                session = session.finish(token)
+                if (token == session.sequence && aiSummaryGeneration() != generation) reloadEpoch++
             }
         }
     }
 
-    // Only an explicit click can yield START. Consume before launching, even on failure.
-    // Keeping the token in ReaderAiState prevents disposal/re-entry from replaying it.
-    LaunchedEffect(state.summaryTrigger, active, loadingConfig, config?.key, summary) {
-        val decision = aiSummaryDecision(
-            state.summaryTrigger, active, loadingConfig, config != null, !summary.isNullOrBlank(),
-        )
-        if (decision == AiSummaryDecision.CONSUME || decision == AiSummaryDecision.START) {
-            state.consumeSummary()
-        }
-        if (decision == AiSummaryDecision.START) startRequest()
-    }
-
+    val currentSummary = session.output?.text
     val shape = RoundedCornerShape(16.dp)
     Column(
-        modifier = Modifier.fillMaxWidth()
-            .background(palette.card, shape)
+        modifier = Modifier.fillMaxWidth().background(palette.card, shape)
             .border(1.dp, palette.outlineVariant, shape)
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Text(
-                text = "AI 摘要",
-                kind = CouiTextKind.ItemTitle,
-                color = palette.onSurface,
-            )
-            Text(
-                text = "AI 生成 · 请核对原文",
-                kind = CouiTextKind.ItemSummary,
-                color = palette.onSurfaceVariant,
-                modifier = Modifier.weight(1f),
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(role = Role.Button) {
-                        cancelRequest()
-                        state.closeSummary()
-                    }
-                    .semantics { contentDescription = "收起摘要" }
-                    .padding(horizontal = 6.dp, vertical = 4.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                T("收起", 13, true, palette.accentOnSurface)
-            }
-        }
-
+        Text("AI 摘要", kind = CouiTextKind.ItemTitle, color = palette.onSurface)
         Text(
-            text = aiServiceDisclosure(config?.engine, reply = false),
+            text = when {
+                loadingConfig && session.output == null && !session.running -> "正在读取 AI 服务配置…"
+                config == null && !loadingConfig && error.isBlank() -> "尚未配置 AI 服务，请先在设置中添加服务。"
+                else -> aiSummaryDisclosure(session, config?.engine?.name)
+            },
             kind = CouiTextKind.ItemSummary,
             color = palette.onSurfaceVariant,
         )
-        val currentSummary = summary
         if (currentSummary != null) {
             SelectionContainer {
-                BasicText(
-                    text = currentSummary,
-                    modifier = Modifier.fillMaxWidth(),
-                    style = TextStyle(
-                        color = palette.onSurface,
-                        fontSize = 15.sp,
-                        lineHeight = 22.sp,
-                    ),
-                )
+                BasicText(currentSummary, Modifier.fillMaxWidth(),
+                    style = TextStyle(color = palette.onSurface, fontSize = 15.sp, lineHeight = 22.sp))
             }
         }
-        val cfg = config
-        when {
-            running -> T(
-                if (currentSummary != null) "正在重新生成摘要…" else "正在生成摘要…",
-                14,
-                c = palette.onSurfaceVariant,
-                lines = 2,
-            )
-            cfg == null && loadingConfig -> T(
-                "正在读取摘要…",
-                14,
-                c = palette.onSurfaceVariant,
-                lines = 2,
-            )
-            cfg == null -> if (error.isBlank()) T(
-                "尚未配置 AI 服务，请先在设置中添加服务。",
-                14,
-                c = palette.onSurfaceVariant,
-                lines = 4,
-            )
-            currentSummary == null && error.isBlank() -> T(
-                "可重试生成摘要。",
-                14,
-                c = palette.onSurfaceVariant,
-                lines = 4,
-            )
-        }
-        if (error.isNotBlank()) {
-            T(error, 13, c = palette.onSurfaceVariant, lines = 4)
-        }
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            when {
-                running -> {
-                    Action("取消", modifier = Modifier.weight(1f)) {
-                        cancelRequest()
-                        error = "已取消生成，可重试。"
-                    }
+        if (error.isNotBlank()) T(error, 13, c = palette.onSurfaceVariant, lines = 4)
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (session.running) {
+                Action("取消生成", modifier = Modifier.weight(1f)) {
+                    cancelRequest()
+                    error = "已取消生成，可重试。"
                 }
-                cfg == null && error.isNotBlank() -> {
-                    Action("重试", enabled = active && !loadingConfig, modifier = Modifier.weight(1f)) {
-                        loadingConfig = true
-                        state.requestSummary()
-                        reloadEpoch++
-                    }
-                }
-                cfg != null && currentSummary == null -> {
-                    Action(
-                        label = "重试",
-                        enabled = active && !loadingConfig,
-                        primary = true,
-                        modifier = Modifier.weight(1f),
-                    ) { state.requestSummary(regenerate = true) }
-                }
-                cfg != null && currentSummary != null -> {
+            } else {
+                if (currentSummary != null) {
                     Action("复制", modifier = Modifier.weight(1f)) {
-                        if (copyAiText(context, currentSummary)) {
-                            toast.show("已复制摘要")
-                        } else {
-                            toast.show("复制失败，请长按摘要手动复制")
-                        }
+                        toast.show(if (copyAiText(context, currentSummary)) "已复制摘要" else "复制失败，请长按摘要手动复制")
                     }
-                    Action("重新生成", enabled = active && !loadingConfig, modifier = Modifier.weight(1f)) {
-                        state.requestSummary(regenerate = true)
+                }
+                Action(
+                    label = if (currentSummary != null) "重新生成" else if (error.isNotBlank()) "重试" else "生成摘要",
+                    enabled = active && !loadingConfig && config != null,
+                    primary = currentSummary == null,
+                    modifier = Modifier.weight(1f),
+                ) { startRequest() }
+                if (config == null && error.isNotBlank()) {
+                    Action("重试读取配置", enabled = active && !loadingConfig, modifier = Modifier.weight(1f)) {
+                        reloadEpoch++
                     }
                 }
             }
         }
     }
-
 }
 
 @Composable
-internal fun AiReplyAssistant(
+internal fun AiReplyInlineAssistant(
     vault: LocalVault,
     account: Account,
     subject: String,
@@ -561,65 +373,20 @@ internal fun AiReplyAssistant(
     onApply: (String) -> Unit,
     preparing: Boolean = false,
     contextDescription: String = "仅使用当前邮件的主题与正文，不包含附件。",
+    modifier: Modifier = Modifier,
 ) {
-    val dark = CouiTheme.isDark
-    val palette = colors
-    val configuration = LocalConfiguration.current
-    val screenHeight = configuration.screenHeightDp.coerceAtLeast(1)
-    val landscape = configuration.screenWidthDp > configuration.screenHeightDp
-    val heightFraction = if (landscape) 0.92f else 0.88f
-    val sheetHeight = (screenHeight * heightFraction).coerceAtMost(1200f).dp
-    val sheetColors = CouiDialogDefaults.themeColors(dark).let { base ->
-        base.copy(surface = palette.surface)
-    }
-
-    // Back only closes the sheet while it is actually visible; the exit motion stays intact.
-    BackHandler(enabled = visible.value) { visible.value = false }
-
-    // enabled=false closes the sheet and forbids applying; the parent keeps composing it for exit.
-    LaunchedEffect(enabled, visible.value, preparing) {
-        if (!enabled && !preparing && visible.value) visible.value = false
-    }
-
-    BottomSheet(
-        visible = visible,
-        onDismissRequest = { visible.value = false },
-        dismissDescription = "关闭 AI 回复助手",
-        dark = dark,
-        sheetHeight = sheetHeight,
-        showDragHandle = true,
-        colors = sheetColors,
-        backdrop = null,
-        material = null,
-        nestedScrollEnabled = true,
-        scrollableContent = false,
-        leadingButton = null,
-        trailingButton = null,
-        titleContent = null,
-    ) {
-        val contentModifier = Modifier.fillMaxWidth().weight(1f, fill = true)
-        key(account.owner, account.generation, contextKey, subject, body) {
-            AiReplySheetContent(
-                vault = vault,
-                account = account,
-                subject = subject,
-                body = body,
-                contextKey = contextKey,
-                visible = visible,
-                enabled = enabled,
-                preparing = preparing,
-                contextDescription = contextDescription,
-                onApply = onApply,
-                modifier = contentModifier,
-            )
-        }
+    if (!visible.value) return
+    // The caller owns disclosure visibility and its single expand/collapse entry point.
+    // Normal wrap-content layout: all vertical scrolling belongs to the reply editor.
+    key(account.owner, account.generation, contextKey, subject, body) {
+        AiReplyInlineContent(vault, subject, body, contextKey, visible, enabled,
+            onApply, preparing, contextDescription, modifier)
     }
 }
 
 @Composable
-private fun AiReplySheetContent(
+private fun AiReplyInlineContent(
     vault: LocalVault,
-    account: Account,
     subject: String,
     body: String,
     contextKey: String,
@@ -634,9 +401,9 @@ private fun AiReplySheetContent(
     val toast = LocalShixinToast.current
     val palette = colors
     val scope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
     val lifecycleOwner = LocalLifecycleOwner.current
     val latestEnabled by rememberUpdatedState(enabled)
+    val latestPreparing by rememberUpdatedState(preparing)
     val latestOnApply by rememberUpdatedState(onApply)
     val latestContextKey by rememberUpdatedState(contextKey)
     val latestSubject by rememberUpdatedState(subject)
@@ -655,6 +422,9 @@ private fun AiReplySheetContent(
     var error by remember { mutableStateOf("") }
     var requestJob by remember { mutableStateOf<Job?>(null) }
     var requestToken by remember { mutableIntStateOf(0) }
+
+    fun isActive(): Boolean = latestEnabled && visible.value && !latestPreparing &&
+        lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
 
     fun cancelRequest() {
         requestToken++
@@ -686,6 +456,7 @@ private fun AiReplySheetContent(
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) resumeEpoch++
+            if (event == Lifecycle.Event.ON_STOP) cancelRequest()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -706,8 +477,8 @@ private fun AiReplySheetContent(
         }
     }
 
-    LaunchedEffect(enabled) {
-        if (!enabled) {
+    LaunchedEffect(enabled, preparing) {
+        if (!enabled || preparing) {
             cancelRequest()
             result = null
             error = ""
@@ -743,9 +514,13 @@ private fun AiReplySheetContent(
         }
         loadingConfig = false
         if (loaded == null) {
+            cancelRequest()
+            config = null
+            result = null
             error = "无法读取 AI 服务配置，请稍后重试"
             return@LaunchedEffect
         }
+        if (config == null) error = ""
         val engine = loaded.engine
         val opts = loaded.options
         val key = loaded.key
@@ -791,7 +566,7 @@ private fun AiReplySheetContent(
         val cfg = config ?: return
         try { validateAiMailInput(latestSubject, latestBody, intent) }
         catch (_: IllegalArgumentException) { error = "主题最多 2000 字、正文最多 60000 字；未发送内容"; return }
-        if (!latestEnabled || !visible.value || loadingConfig || running) return
+        if (!isActive() || loadingConfig || running) return
         val snapContext = latestContextKey
         val snapSubject = latestSubject
         val snapBody = latestBody
@@ -807,7 +582,7 @@ private fun AiReplySheetContent(
             val generation = cfg.generation
             try {
                 if (token != requestToken) return@launch
-                if (!latestEnabled || !visible.value) return@launch
+                if (!isActive()) return@launch
                 if (config?.key != cfg.key) return@launch
                 if (aiSummaryGeneration() != generation) return@launch
                 val verified = withContext(Dispatchers.IO) {
@@ -823,7 +598,7 @@ private fun AiReplySheetContent(
                     }
                     return@launch
                 }
-                if (token != requestToken || !latestEnabled || !visible.value ||
+                if (token != requestToken || !isActive() ||
                     config?.key != cfg.key || aiSummaryGeneration() != generation ||
                     latestContextKey != snapContext || latestSubject != snapSubject || latestBody != snapBody ||
                     intent != snapIntent || options != snapOptions
@@ -832,7 +607,7 @@ private fun AiReplySheetContent(
                     requestAiMail(cfg.engine, AiTask.REPLY, snapSubject, snapBody, snapIntent, snapOptions)
                 }
                 if (token != requestToken) return@launch
-                if (!latestEnabled || !visible.value) return@launch
+                if (!isActive()) return@launch
                 if (config?.key != cfg.key) return@launch
                 if (aiSummaryGeneration() != generation) return@launch
                 if (latestContextKey != snapContext || latestSubject != snapSubject || latestBody != snapBody) return@launch
@@ -857,7 +632,7 @@ private fun AiReplySheetContent(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (token == requestToken && visible.value && config?.key == cfg.key &&
+                if (token == requestToken && isActive() && config?.key == cfg.key &&
                     aiSummaryGeneration() == generation &&
                     latestContextKey == snapContext && latestSubject == snapSubject && latestBody == snapBody &&
                     intent == snapIntent && options.length == snapOptions.length &&
@@ -874,19 +649,17 @@ private fun AiReplySheetContent(
         }
     }
 
+    fun matches(current: AiReplyResult): Boolean = aiReplySnapshotMatches(
+        AiReplySnapshot(current.contextKey, current.subject, current.body, current.intent, current.options),
+        AiReplySnapshot(latestContextKey, latestSubject, latestBody, intent, options),
+    )
+
     fun applyResult() {
         val current = result ?: return
-        if (!latestEnabled || !visible.value) return
-        if (latestContextKey != current.contextKey || latestSubject != current.subject || latestBody != current.body) {
+        if (!isActive()) return
+        if (!matches(current)) {
             result = null
-            error = "邮件内容已变化，请重新生成回复"
-            return
-        }
-        if (intent != current.intent || options.length != current.options.length ||
-            options.language != current.options.language || options.tone != current.options.tone
-        ) {
-            result = null
-            error = "回复意图或选项已变化，请重新生成"
+            error = "邮件内容、回复意图或选项已变化，请重新生成"
             return
         }
         val cfg = config
@@ -906,8 +679,8 @@ private fun AiReplySheetContent(
                     val selected = loadAiTaskSelection(vault, AiTask.REPLY) ?: return@withContext false
                     aiEngineSignature(selected.first.withModel(selected.second)) == aiEngineSignature(cfg.engine)
                 }
-                if (token != requestToken || !latestEnabled || !visible.value || result != current ||
-                    latestContextKey != current.contextKey || latestSubject != current.subject || latestBody != current.body ||
+                if (token != requestToken || !isActive() || result != current ||
+                    !matches(current) || config?.key != current.configKey ||
                     aiSummaryGeneration() != current.generation
                 ) return@launch
                 if (!verified) {
@@ -916,9 +689,9 @@ private fun AiReplySheetContent(
                     reloadEpoch++
                     return@launch
                 }
+                latestOnApply(current.text)
                 visible.value = false
                 result = null
-                latestOnApply(current.text)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -938,285 +711,235 @@ private fun AiReplySheetContent(
     val currentResult = result
     val currentConfig = config
 
-    Column(modifier = modifier) {
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxWidth().weight(1f, fill = true),
-            contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 8.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+    Column(
+        modifier = modifier.fillMaxWidth().padding(vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text(
+            text = if (preparing) "正在准备邮件内容…"
+                else aiReplyDisclosure(currentConfig?.engine?.name, contextDescription),
+            kind = CouiTextKind.ItemSummary,
+            color = palette.onSurfaceVariant,
+        )
+
+        if (currentConfig == null) {
+            T(
+                s = when {
+                    loadingConfig -> "正在读取 AI 服务配置…"
+                    error.isNotBlank() -> error
+                    else -> "尚未配置 AI 服务，请先在设置中添加服务。"
+                },
+                n = 14,
+                c = palette.onSurfaceVariant,
+                m = Modifier.fillMaxWidth(),
+                lines = 4,
+            )
+        }
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            item(key = "header", contentType = "header") {
-                Column(
+            Field(
+                label = "回复意图（最多 $AI_REPLY_INTENT_LIMIT 字）",
+                value = intent,
+                enabled = enabled,
+                multiline = true,
+                limit = AI_REPLY_INTENT_LIMIT,
+                change = { updateIntent(it) },
+            )
+            T(
+                s = "${intent.length}/$AI_REPLY_INTENT_LIMIT",
+                n = 12,
+                c = palette.onSurfaceVariant,
+                m = Modifier.fillMaxWidth(),
+            )
+        }
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(6.dp),
+        ) {
+            Text(
+                text = "快捷意图（点击填入）",
+                kind = CouiTextKind.ItemSummary,
+                color = palette.onSurfaceVariant,
+            )
+            AI_REPLY_QUICK_INTENTS.chunked(2).forEach { pair ->
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "AI 回复助手",
-                            kind = CouiTextKind.ItemTitle,
-                            color = palette.onSurface,
-                            modifier = Modifier.weight(1f),
-                        )
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(role = Role.Button) {
-                                    cancelRequest()
-                                    visible.value = false
-                                }
-                                .padding(horizontal = 8.dp, vertical = 4.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            T("关闭", 13, true, palette.accentOnSurface)
-                        }
-                    }
-                    Text(
-                        text = if (preparing) "正在准备邮件内容…" else "$contextDescription\n${aiServiceDisclosure(currentConfig?.engine, reply = true)}",
-                        kind = CouiTextKind.ItemSummary,
-                        color = palette.onSurfaceVariant,
-                    )
-                }
-            }
-
-            if (currentConfig == null) {
-                item(key = "config", contentType = "status") {
-                    T(
-                        s = when {
-                            loadingConfig -> "正在读取 AI 服务配置…"
-                            error.isNotBlank() -> error
-                            else -> "尚未配置 AI 服务，请先在设置中添加服务。"
-                        },
-                        n = 14,
-                        c = palette.onSurfaceVariant,
-                        m = Modifier.fillMaxWidth(),
-                        lines = 4,
-                    )
-                }
-            }
-
-            item(key = "intent", contentType = "input") {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Field(
-                        label = "回复意图（最多 $AI_REPLY_INTENT_LIMIT 字）",
-                        value = intent,
-                        enabled = enabled,
-                        multiline = true,
-                        limit = AI_REPLY_INTENT_LIMIT,
-                        change = { updateIntent(it) },
-                    )
-                    T(
-                        s = "${intent.length}/$AI_REPLY_INTENT_LIMIT",
-                        n = 12,
-                        c = palette.onSurfaceVariant,
-                        m = Modifier.fillMaxWidth(),
-                    )
-                }
-            }
-
-            item(key = "quick-intents", contentType = "quick") {
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    Text(
-                        text = "快捷意图（点击填入）",
-                        kind = CouiTextKind.ItemSummary,
-                        color = palette.onSurfaceVariant,
-                    )
-                    AI_REPLY_QUICK_INTENTS.chunked(2).forEach { pair ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            pair.forEach { quick ->
-                                Action(
-                                    label = quick,
-                                    enabled = enabled,
-                                    modifier = Modifier.weight(1f),
-                                ) {
-                                    val next = when {
-                                        intent.isBlank() -> quick
-                                        intent.contains(quick) -> intent
-                                        else -> intent.trimEnd() + "\n" + quick
-                                    }.take(AI_REPLY_INTENT_LIMIT)
-                                    updateIntent(next)
-                                }
-                            }
-                            if (pair.size == 1) Spacer(Modifier.weight(1f))
-                        }
-                    }
-                }
-            }
-
-            if (running || currentResult == null) {
-                item(key = "generate", contentType = "actions") {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        if (running) {
-                            T("正在生成回复草稿…", 14, c = palette.onSurfaceVariant, lines = 2)
-                            Action("取消生成", modifier = Modifier.fillMaxWidth()) {
-                                cancelRequest()
-                                error = "已取消生成，可重试。"
-                            }
-                        } else {
-                            Action(
-                                label = if (error.isNotBlank()) "重试" else "生成回复",
-                                enabled = enabled && currentConfig != null && !loadingConfig,
-                                primary = true,
-                                modifier = Modifier.fillMaxWidth(),
-                            ) { startRequest() }
-                            if (currentConfig == null && error.isNotBlank()) {
-                                Action("重试读取配置", enabled = enabled && !loadingConfig, modifier = Modifier.fillMaxWidth()) {
-                                    reloadEpoch++
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (currentResult != null) {
-                item(key = "result", contentType = "result") {
-                    val resultShape = RoundedCornerShape(14.dp)
-                    Column(
-                        modifier = Modifier.fillMaxWidth()
-                            .background(palette.card, resultShape)
-                            .border(1.dp, palette.outlineVariant, resultShape)
-                            .padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "回复草稿 · AI 生成，需核实后使用",
-                            kind = CouiTextKind.ItemSummary,
-                            color = palette.onSurfaceVariant,
-                        )
-                        SelectionContainer {
-                            BasicText(
-                                text = currentResult.text,
-                                modifier = Modifier.fillMaxWidth(),
-                                style = TextStyle(
-                                    color = palette.onSurface,
-                                    fontSize = 15.sp,
-                                    lineHeight = 22.sp,
-                                ),
-                            )
-                        }
-                        Text(
-                            text = "不会自动发送；请核对内容后手动用于回复。",
-                            kind = CouiTextKind.ItemSummary,
-                            color = palette.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-
-            if (currentResult != null && !running) {
-                item(key = "result-actions", contentType = "actions") {
-                    Column(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Action(
-                                label = "复制",
-                                enabled = enabled,
-                                modifier = Modifier.weight(1f),
-                            ) {
-                                if (copyAiText(context, currentResult.text)) {
-                                    toast.show("已复制回复草稿")
-                                } else {
-                                    toast.show("复制失败，请长按草稿手动复制")
-                                }
-                            }
-                            Action(
-                                label = "重新生成",
-                                enabled = enabled && currentConfig != null && !loadingConfig,
-                                modifier = Modifier.weight(1f),
-                            ) { startRequest() }
-                        }
+                    pair.forEach { quick ->
                         Action(
-                            label = "用于回复",
-                            enabled = enabled && currentConfig != null && !loadingConfig,
-                            primary = true,
-                            modifier = Modifier.fillMaxWidth(),
-                        ) { applyResult() }
+                            label = quick,
+                            enabled = enabled,
+                            modifier = Modifier.weight(1f),
+                        ) {
+                            val next = when {
+                                intent.isBlank() -> quick
+                                intent.contains(quick) -> intent
+                                else -> intent.trimEnd() + "\n" + quick
+                            }.take(AI_REPLY_INTENT_LIMIT)
+                            updateIntent(next)
+                        }
                     }
+                    if (pair.size == 1) Spacer(Modifier.weight(1f))
                 }
             }
-            if (error.isNotBlank() && currentConfig != null) {
-                item(key = "error", contentType = "status") {
-                    T(error, 13, c = palette.onSurfaceVariant, m = Modifier.fillMaxWidth(), lines = 4)
-                }
-            }
+        }
 
-            item(key = "options", contentType = "options") {
-                Column(
+        if (running || currentResult == null) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                if (running) {
+                    T("正在生成回复草稿…", 14, c = palette.onSurfaceVariant, lines = 2)
+                    Action("取消生成", modifier = Modifier.fillMaxWidth()) {
+                        cancelRequest()
+                        error = "已取消生成，可重试。"
+                    }
+                } else {
+                    Action(
+                        label = if (error.isNotBlank()) "重试" else "生成回复",
+                        enabled = enabled && !preparing && currentConfig != null && !loadingConfig,
+                        primary = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    ) { startRequest() }
+                    if (currentConfig == null && error.isNotBlank()) {
+                        Action("重试读取配置", enabled = enabled && !loadingConfig, modifier = Modifier.fillMaxWidth()) {
+                            reloadEpoch++
+                        }
+                    }
+                }
+            }
+        }
+
+        if (currentResult != null) {
+            val resultShape = RoundedCornerShape(14.dp)
+            Column(
+                modifier = Modifier.fillMaxWidth()
+                    .background(palette.card, resultShape)
+                    .border(1.dp, palette.outlineVariant, resultShape)
+                    .padding(14.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Text(
+                    text = "回复草稿 · AI 生成，需核实后使用",
+                    kind = CouiTextKind.ItemSummary,
+                    color = palette.onSurfaceVariant,
+                )
+                SelectionContainer {
+                    BasicText(
+                        text = currentResult.text,
+                        modifier = Modifier.fillMaxWidth(),
+                        style = TextStyle(
+                            color = palette.onSurface,
+                            fontSize = 15.sp,
+                            lineHeight = 22.sp,
+                        ),
+                    )
+                }
+                Text(
+                    text = "不会自动发送；请核对内容后手动用于回复。",
+                    kind = CouiTextKind.ItemSummary,
+                    color = palette.onSurfaceVariant,
+                )
+            }
+        }
+
+        if (currentResult != null && !running) {
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(
                     modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    ChoiceRow(
-                        title = "回复长度",
-                        labels = lengthChoices.map { it.second },
-                        selected = lengthIndex,
+                    Action(
+                        label = "复制",
                         enabled = enabled,
-                    ) { idx ->
-                        if (idx in lengthChoices.indices) {
-                            val value = lengthChoices[idx].first
-                            updateOptions(
-                                AiTaskOptions(
-                                    length = value,
-                                    language = options.language,
-                                    tone = options.tone,
-                                )
-                            )
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        if (copyAiText(context, currentResult.text)) {
+                            toast.show("已复制回复草稿")
+                        } else {
+                            toast.show("复制失败，请长按草稿手动复制")
                         }
                     }
-                    ChoiceRow(
-                        title = "语气",
-                        labels = toneChoices.map { it.second },
-                        selected = toneIndex,
-                        enabled = enabled,
-                    ) { idx ->
-                        if (idx in toneChoices.indices) {
-                            val value = toneChoices[idx].first
-                            updateOptions(
-                                AiTaskOptions(
-                                    length = options.length,
-                                    language = options.language,
-                                    tone = value,
-                                )
-                            )
-                        }
-                    }
-                    ChoiceRow(
-                        title = "语言",
-                        labels = languageChoices.map { it.second },
-                        selected = languageIndex,
-                        enabled = enabled,
-                    ) { idx ->
-                        if (idx in languageChoices.indices) {
-                            val value = languageChoices[idx].first
-                            updateOptions(
-                                AiTaskOptions(
-                                    length = options.length,
-                                    language = value,
-                                    tone = options.tone,
-                                )
-                            )
-                        }
-                    }
+                    Action(
+                        label = "重新生成",
+                        enabled = enabled && !preparing && currentConfig != null && !loadingConfig,
+                        modifier = Modifier.weight(1f),
+                    ) { startRequest() }
+                }
+                Action(
+                    label = "写入正文",
+                    enabled = enabled && !preparing && currentConfig != null && !loadingConfig,
+                    primary = true,
+                    modifier = Modifier.fillMaxWidth(),
+                ) { applyResult() }
+            }
+        }
+        if (error.isNotBlank() && currentConfig != null) {
+            T(error, 13, c = palette.onSurfaceVariant, m = Modifier.fillMaxWidth(), lines = 4)
+        }
+
+        Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
+        ) {
+            ChoiceRow(
+                title = "回复长度",
+                labels = lengthChoices.map { it.second },
+                selected = lengthIndex,
+                enabled = enabled,
+            ) { idx ->
+                if (idx in lengthChoices.indices) {
+                    val value = lengthChoices[idx].first
+                    updateOptions(
+                        AiTaskOptions(
+                            length = value,
+                            language = options.language,
+                            tone = options.tone,
+                        )
+                    )
+                }
+            }
+            ChoiceRow(
+                title = "语气",
+                labels = toneChoices.map { it.second },
+                selected = toneIndex,
+                enabled = enabled,
+            ) { idx ->
+                if (idx in toneChoices.indices) {
+                    val value = toneChoices[idx].first
+                    updateOptions(
+                        AiTaskOptions(
+                            length = options.length,
+                            language = options.language,
+                            tone = value,
+                        )
+                    )
+                }
+            }
+            ChoiceRow(
+                title = "语言",
+                labels = languageChoices.map { it.second },
+                selected = languageIndex,
+                enabled = enabled,
+            ) { idx ->
+                if (idx in languageChoices.indices) {
+                    val value = languageChoices[idx].first
+                    updateOptions(
+                        AiTaskOptions(
+                            length = options.length,
+                            language = value,
+                            tone = options.tone,
+                        )
+                    )
                 }
             }
         }
