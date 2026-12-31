@@ -193,7 +193,10 @@ class InboxCatchupTest {
             statusPending = { staleStatus },
             readMeta = { gmailMeta(false) },
             sync = { _ -> statusSyncs += 1 },
-            writePending = { pending -> staleStatus = pending }
+            writePending = { pending ->
+                staleStatus = pending
+                writes += pending
+            }
         )
         assertFalse(expectSynced(cleared).pending)
         assertEquals(1, statusSyncs)
