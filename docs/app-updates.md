@@ -101,8 +101,14 @@ python3 tools/test_update_manifest.py -v
 
 ## 测试
 
+### 首次接入时的记录（历史，非 0.6.175 验收结果）
+
 - Kotlin 测试已编写但尚未运行：`UpdatePolicyTest.kt`（38 项）、`UpdateTransportPolicyTest.kt`（16 项）、`ThirdPartyLicensePolicyTest.kt`（20 项）与 `AppUpdateUiStateTest.kt`（6 项），共 4 组 80 项，覆盖 Release 解析、清单字段严格类型与边界、版本矛盾与不降级、重复/跨仓库/非信任 URL、资产唯一匹配与 `trustedDownloadUrl`、有限 HTTPS 与重定向/超时/取消、第三方许可索引与离线文档校验、更新界面状态等。
 - Python 工具回归：`tools/test_update_manifest.py`（17 项）与 `tools/test_verify_third_party.py`（15 项）共 32 项已在本地实际通过；前者使用伪 `aapt2` 校验成功路径、调试包/错误包名/ABI/minSdk/版本拒绝、标签绑定、大小上限、原子输出与失败不改动已有输出，并覆盖新版 `minSdkVersion` 与旧版 `sdkVersion` 字段兼容、两字段同时出现拒绝及新版字段错误值拒绝。工作流 YAML 已通过 `actionlint` 静态检查。
-- CI 轻量回归：`.github/workflows/apk.yml` 与 `.github/workflows/shrink-evaluation.yml` 使用独立 step（环境变量 `PYTHONDONTWRITEBYTECODE=1`）运行 `tools/test_update_manifest.py`（17 项）、`tools/test_verify_third_party.py`（15 项）与 `tools/verify-third-party.py --assets-root app/src/main/assets` 真实 assets 静态核查，日志写入 `evaluation/tool-tests.log`，不混入原有 `evaluation/checker-tests.log`（仍只运行 16 项 Shrink checker 测试）。CI 不含 `.tools/release159`，`test_verify_third_party.py` 中依赖证据用例按设计跳过；Release 精确依赖覆盖由独立 step 在 `evaluation/release-dependencies.txt` 生成后运行 `verify-third-party.py --dependencies evaluation/release-dependencies.txt` 强制核对当前依赖树。Debug 不生成依赖报告，仅检查真实 assets。
+
+### 当前 CI 核验规则
+
+- 轻量回归：`apk.yml` 和 `shrink-evaluation.yml` 均运行 `tools/test_update_manifest.py`（17 项）、`tools/test_verify_third_party.py`（15 个测试方法）及仓库 assets 静态检查。日志写入 `evaluation/tool-tests.log`，与 16 项 Shrink checker 的 `evaluation/checker-tests.log` 分开。第三方依赖覆盖用例使用合成依赖树，不因缺少旧报告而跳过；若已有当前报告则另行核对。
+- Release 实际依赖：合成样例只验证校验器，不能替代 Gradle 解析证据。两个工作流均须用当次生成的 `evaluation/release-dependencies.txt` 执行 `python3 tools/verify-third-party.py --dependencies evaluation/release-dependencies.txt`，逐项核对 `releaseRuntimeClasspath` 与[第三方索引](../app/src/main/assets/third_party/index.json)。Debug 不生成该报告，仍检查仓库与包内资产。
 - APK 包内核查：两个工作流在构建后以独立 inline Python step 校验实际 APK 中 `assets/third_party/index.json`、索引引用的全部文档以及 `assets/third_party/` 下文件的存在性和 SHA-256 与仓库一致；无实际 APK 时检查失败而不是跳过。该检查不修改 `tools/check-shrink-evaluation.py` 原有的 3 个 `licenses/coui-load-older/` 文件计数逻辑。
-- 按项目约定，本子任务不执行 Kotlin/JVM 编译或 Gradle 测试；Kotlin 测试需在云端 GitHub Actions 中运行。
+- Kotlin 测试结果以对应提交的 GitHub Actions 记录为准。

@@ -1,3 +1,28 @@
+# 拾信第三方组件与许可核查记录（0.6.175 / versionCode 195）
+
+本节按[依赖声明](../app/build.gradle.kts)、上游 POM 和 Gradle 模块元数据推算 Android 运行时依赖。以下是**静态预期**，不是本版 Gradle 解析结果、APK 验收记录或法律意见。
+
+- [离线索引](../app/src/main/assets/third_party/index.json)列出 45 个组件、119 个预期运行时坐标；121 处文档引用按路径去重后为 51 份文档，加索引共 52 个文件。坐标含变体重定向，不等于独立二进制文件数。
+- 相对 [0.6.174 的 Actions 运行 52887326305](https://github.com/musiyun124/Shixin/actions/runs/52887326305)，按 `group:artifact` 比较，预计 68 项升级、49 项不变，新增 `androidx.compose.material3:material3-ripple:1.5.0` 和 `androidx.compose.material3:material3-ripple-android:1.5.0`。
+- 4 个 BOM 只提供版本约束，不计入 119 项：`compose-bom:2026.12.00`、`jackson-bom:2.23.1`、`kotlinx-coroutines-bom:1.11.0`、`kotlinx-serialization-bom:1.13.0`。
+
+## 许可依据与发布前要求
+
+- [AndroidX 归属与变体](../app/src/main/assets/third_party/licenses/androidx/ATTRIBUTION.md)覆盖 33 个组件、97 个坐标。[Kotlin Stdlib 2.5.0](../app/src/main/assets/third_party/licenses/kotlin/ATTRIBUTION.md) 单列第三方来源；[kotlinx.coroutines 1.11.0](../app/src/main/assets/third_party/licenses/kotlinx/coroutines-NOTICE.txt) 和 [kotlinx.serialization 1.13.0](../app/src/main/assets/third_party/licenses/kotlinx/serialization-NOTICE.txt) 分别收录 NOTICE。
+- [Jackson Core 2.23.1](../app/src/main/assets/third_party/licenses/jackson-core/FastDoubleParser-BSL-ATTRIBUTION.md) 区分 JAR 内嵌声明与 FastDoubleParser、Schubfach 等代码来源。[Jakarta Mail 与 Activation 1.6.8](../app/src/main/assets/third_party/licenses/javamail/activation-ATTRIBUTION.md) 分别按 Mail 双许可和 Activation 的 EDL 1.0（BSD-3-Clause）列示。
+- [jsoup 1.24.1](../app/src/main/assets/third_party/licenses/jsoup-MIT.txt) 仍为 MIT。[NIO 脱糖独立声明](../app/src/main/assets/third_party/licenses/desugar/ATTRIBUTION.md)附在 jsoup 条目下仅为方便查阅。`desugar_jdk_libs_nio`（GPLv2 + Classpath Exception）与 `desugar_jdk_libs_configuration_nio`（BSD-3-Clause）均为 2.1.5，属于 `coreLibraryDesugaring`，不列入 `releaseRuntimeClasspath`。发布前须核对最终 APK 的 DEX，按实际分发内容履行许可、声明及对应源码提供义务；上游链接不等于已交付对应源码。
+- [COUI-Kit 17.0.3](../app/src/main/assets/third_party/licenses/coui/SOURCE-OFFER.txt) 的 ColorOS 资源授权仍**待核实**，不适用 MPL-2.0，公开发布前需取得授权或替换、移除相关资源。Google Play services 仍适用[专有 Android SDK License](../app/src/main/assets/third_party/licenses/google-play-services/Android-SDK-License.txt)，非开源。
+
+## 如何复核本版
+
+1. 在仓库根目录运行 `python3 tools/verify-third-party.py --assets-root app/src/main/assets` 检查索引与文档。[工具回归](../tools/test_verify_third_party.py)的 15 个测试方法中，正向覆盖用例使用合成依赖树，不是 Gradle 解析证据。
+2. [Release 工作流](../.github/workflows/apk.yml)必须用当次生成的 `releaseRuntimeClasspath` 报告运行 `python3 tools/verify-third-party.py --dependencies evaluation/release-dependencies.txt`。[校验器](../tools/verify-third-party.py)忽略仅约束行 `(c)` 和 BOM，按 `->` 取实际选中版本或替换坐标；解析失败、版本冲突、索引漏列或多列坐标均不通过。
+3. 同一工作流还须逐文件检查 APK 内许可资产与仓库文件的 SHA-256。依赖报告及 `third-party-check.log` 见同一提交的 `shixin-release-evidence-<提交 SHA>`，包内文件数见 `Verify third-party license index and packaged assets` 步骤日志。
+
+---
+
+> **以下完整保留 0.6.159 的历史原文。** 文中版本、哈希、测试结果和 APK 证据仅对应当时的核查。旧 `.tools` 目录已移除，原文中的路径、缓存和命令不是当前核验入口。
+
 # 拾信第三方组件与许可核查记录（0.6.159 / release159）
 
 本记录对应提交 `9ea5dcb56752390a2a0c2c78a6dc892b76543357`（版本 `0.6.159`，versionCode 179）的 Release 依赖核查，目标是给「设置 → 关于 → 第三方组件与许可」提供离线可读的许可文本与可追溯依据。**本记录是静态资料整理，不是法律意见，也不构成“已完全合规”或“不侵权”的保证。**

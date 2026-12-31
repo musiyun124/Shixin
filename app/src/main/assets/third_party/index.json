@@ -3,13 +3,13 @@
   "components": [
     {
       "name": "AndroidX Activity",
-      "version": "1.13.0",
+      "version": "1.13.1",
       "artifacts": [
-        "androidx.activity:activity-compose:1.13.0",
-        "androidx.activity:activity-ktx:1.13.0",
-        "androidx.activity:activity:1.13.0"
+        "androidx.activity:activity-compose:1.13.1",
+        "androidx.activity:activity-ktx:1.13.1",
+        "androidx.activity:activity:1.13.1"
       ],
-      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/activity#1.13.0",
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/activity#1.13.1",
       "license": "Apache License 2.0",
       "status": "已核实",
       "documents": [
@@ -129,14 +129,14 @@
     },
     {
       "name": "AndroidX Compose Animation",
-      "version": "1.13.0",
+      "version": "1.13.1",
       "artifacts": [
-        "androidx.compose.animation:animation-android:1.13.0",
-        "androidx.compose.animation:animation-core-android:1.13.0",
-        "androidx.compose.animation:animation-core:1.13.0",
-        "androidx.compose.animation:animation:1.13.0"
+        "androidx.compose.animation:animation-android:1.13.1",
+        "androidx.compose.animation:animation-core-android:1.13.1",
+        "androidx.compose.animation:animation-core:1.13.1",
+        "androidx.compose.animation:animation:1.13.1"
       ],
-      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/compose-animation#1.13.0",
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/compose-animation#1.13.1",
       "license": "Apache License 2.0",
       "status": "已核实",
       "documents": [
@@ -152,14 +152,14 @@
     },
     {
       "name": "AndroidX Compose Foundation",
-      "version": "1.13.0",
+      "version": "1.13.1",
       "artifacts": [
-        "androidx.compose.foundation:foundation-android:1.13.0",
-        "androidx.compose.foundation:foundation-layout-android:1.13.0",
-        "androidx.compose.foundation:foundation-layout:1.13.0",
-        "androidx.compose.foundation:foundation:1.13.0"
+        "androidx.compose.foundation:foundation-android:1.13.1",
+        "androidx.compose.foundation:foundation-layout-android:1.13.1",
+        "androidx.compose.foundation:foundation-layout:1.13.1",
+        "androidx.compose.foundation:foundation:1.13.1"
       ],
-      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.13.0",
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/compose-foundation#1.13.1",
       "license": "Apache License 2.0",
       "status": "已核实",
       "documents": [
@@ -175,12 +175,12 @@
     },
     {
       "name": "AndroidX Compose Material Ripple",
-      "version": "1.8.1",
+      "version": "1.13.1",
       "artifacts": [
-        "androidx.compose.material:material-ripple-android:1.8.1",
-        "androidx.compose.material:material-ripple:1.8.1"
+        "androidx.compose.material:material-ripple-android:1.13.1",
+        "androidx.compose.material:material-ripple:1.13.1"
       ],
-      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/compose-material#1.8.1",
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/compose-material#1.13.1",
       "license": "Apache License 2.0",
       "status": "已核实",
       "documents": [
@@ -196,12 +196,14 @@
     },
     {
       "name": "AndroidX Compose Material3",
-      "version": "1.4.0",
+      "version": "1.5.0",
       "artifacts": [
-        "androidx.compose.material3:material3-android:1.4.0",
-        "androidx.compose.material3:material3:1.4.0"
+        "androidx.compose.material3:material3-android:1.5.0",
+        "androidx.compose.material3:material3-ripple-android:1.5.0",
+        "androidx.compose.material3:material3-ripple:1.5.0",
+        "androidx.compose.material3:material3:1.5.0"
       ],
-      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/compose-material3#1.4.0",
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/compose-material3#1.5.0",
       "license": "Apache License 2.0",
       "status": "已核实",
       "documents": [
@@ -217,18 +219,18 @@
     },
     {
       "name": "AndroidX Compose Runtime",
-      "version": "1.13.0",
+      "version": "1.13.1",
       "artifacts": [
-        "androidx.compose.runtime:runtime-android:1.13.0",
-        "androidx.compose.runtime:runtime-annotation-android:1.13.0",
-        "androidx.compose.runtime:runtime-annotation:1.13.0",
-        "androidx.compose.runtime:runtime-retain-android:1.13.0",
-        "androidx.compose.runtime:runtime-retain:1.13.0",
-        "androidx.compose.runtime:runtime-saveable-android:1.13.0",
-        "androidx.compose.runtime:runtime-saveable:1.13.0",
-        "androidx.compose.runtime:runtime:1.13.0"
+        "androidx.compose.runtime:runtime-android:1.13.1",
+        "androidx.compose.runtime:runtime-annotation-android:1.13.1",
+        "androidx.compose.runtime:runtime-annotation:1.13.1",
+        "androidx.compose.runtime:runtime-retain-android:1.13.1",
+        "androidx.compose.runtime:runtime-retain:1.13.1",
+        "androidx.compose.runtime:runtime-saveable-android:1.13.1",
+        "androidx.compose.runtime:runtime-saveable:1.13.1",
+        "androidx.compose.runtime:runtime:1.13.1"
       ],
-      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.0",
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/compose-runtime#1.13.1",
       "license": "Apache License 2.0",
       "status": "已核实",
       "documents": [
@@ -244,22 +246,22 @@
     },
     {
       "name": "AndroidX Compose UI",
-      "version": "1.13.0",
+      "version": "1.13.1",
       "artifacts": [
-        "androidx.compose.ui:ui-android:1.13.0",
-        "androidx.compose.ui:ui-geometry-android:1.13.0",
-        "androidx.compose.ui:ui-geometry:1.13.0",
-        "androidx.compose.ui:ui-graphics-android:1.13.0",
-        "androidx.compose.ui:ui-graphics:1.13.0",
-        "androidx.compose.ui:ui-text-android:1.13.0",
-        "androidx.compose.ui:ui-text:1.13.0",
-        "androidx.compose.ui:ui-unit-android:1.13.0",
-        "androidx.compose.ui:ui-unit:1.13.0",
-        "androidx.compose.ui:ui-util-android:1.13.0",
-        "androidx.compose.ui:ui-util:1.13.0",
-        "androidx.compose.ui:ui:1.13.0"
+        "androidx.compose.ui:ui-android:1.13.1",
+        "androidx.compose.ui:ui-geometry-android:1.13.1",
+        "androidx.compose.ui:ui-geometry:1.13.1",
+        "androidx.compose.ui:ui-graphics-android:1.13.1",
+        "androidx.compose.ui:ui-graphics:1.13.1",
+        "androidx.compose.ui:ui-text-android:1.13.1",
+        "androidx.compose.ui:ui-text:1.13.1",
+        "androidx.compose.ui:ui-unit-android:1.13.1",
+        "androidx.compose.ui:ui-unit:1.13.1",
+        "androidx.compose.ui:ui-util-android:1.13.1",
+        "androidx.compose.ui:ui-util:1.13.1",
+        "androidx.compose.ui:ui:1.13.1"
       ],
-      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.0",
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/compose-ui#1.13.1",
       "license": "Apache License 2.0",
       "status": "已核实",
       "documents": [
@@ -295,12 +297,12 @@
     },
     {
       "name": "AndroidX Core",
-      "version": "1.19.1",
+      "version": "1.20.0",
       "artifacts": [
-        "androidx.core:core-ktx:1.19.1",
-        "androidx.core:core:1.19.1"
+        "androidx.core:core-ktx:1.20.0",
+        "androidx.core:core:1.20.0"
       ],
-      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/core#1.19.1",
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/core#1.20.0",
       "license": "Apache License 2.0",
       "status": "已核实",
       "documents": [
@@ -478,26 +480,26 @@
     },
     {
       "name": "AndroidX Lifecycle",
-      "version": "2.10.0",
+      "version": "2.11.1",
       "artifacts": [
-        "androidx.lifecycle:lifecycle-common-java8:2.10.0",
-        "androidx.lifecycle:lifecycle-common-jvm:2.10.0",
-        "androidx.lifecycle:lifecycle-common:2.10.0",
-        "androidx.lifecycle:lifecycle-livedata-core:2.10.0",
-        "androidx.lifecycle:lifecycle-process:2.10.0",
-        "androidx.lifecycle:lifecycle-runtime-android:2.10.0",
-        "androidx.lifecycle:lifecycle-runtime-compose-android:2.10.0",
-        "androidx.lifecycle:lifecycle-runtime-compose:2.10.0",
-        "androidx.lifecycle:lifecycle-runtime-ktx-android:2.10.0",
-        "androidx.lifecycle:lifecycle-runtime-ktx:2.10.0",
-        "androidx.lifecycle:lifecycle-runtime:2.10.0",
-        "androidx.lifecycle:lifecycle-viewmodel-android:2.10.0",
-        "androidx.lifecycle:lifecycle-viewmodel-ktx:2.10.0",
-        "androidx.lifecycle:lifecycle-viewmodel-savedstate-android:2.10.0",
-        "androidx.lifecycle:lifecycle-viewmodel-savedstate:2.10.0",
-        "androidx.lifecycle:lifecycle-viewmodel:2.10.0"
+        "androidx.lifecycle:lifecycle-common-java8:2.11.1",
+        "androidx.lifecycle:lifecycle-common-jvm:2.11.1",
+        "androidx.lifecycle:lifecycle-common:2.11.1",
+        "androidx.lifecycle:lifecycle-livedata-core:2.11.1",
+        "androidx.lifecycle:lifecycle-process:2.11.1",
+        "androidx.lifecycle:lifecycle-runtime-android:2.11.1",
+        "androidx.lifecycle:lifecycle-runtime-compose-android:2.11.1",
+        "androidx.lifecycle:lifecycle-runtime-compose:2.11.1",
+        "androidx.lifecycle:lifecycle-runtime-ktx-android:2.11.1",
+        "androidx.lifecycle:lifecycle-runtime-ktx:2.11.1",
+        "androidx.lifecycle:lifecycle-runtime:2.11.1",
+        "androidx.lifecycle:lifecycle-viewmodel-android:2.11.1",
+        "androidx.lifecycle:lifecycle-viewmodel-ktx:2.11.1",
+        "androidx.lifecycle:lifecycle-viewmodel-savedstate-android:2.11.1",
+        "androidx.lifecycle:lifecycle-viewmodel-savedstate:2.11.1",
+        "androidx.lifecycle:lifecycle-viewmodel:2.11.1"
       ],
-      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.10.0",
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/lifecycle#2.11.1",
       "license": "Apache License 2.0",
       "status": "已核实",
       "documents": [
@@ -533,14 +535,14 @@
     },
     {
       "name": "AndroidX Navigation3",
-      "version": "1.2.1",
+      "version": "1.2.2",
       "artifacts": [
-        "androidx.navigation3:navigation3-runtime-android:1.2.1",
-        "androidx.navigation3:navigation3-runtime:1.2.1",
-        "androidx.navigation3:navigation3-ui-android:1.2.1",
-        "androidx.navigation3:navigation3-ui:1.2.1"
+        "androidx.navigation3:navigation3-runtime-android:1.2.2",
+        "androidx.navigation3:navigation3-runtime:1.2.2",
+        "androidx.navigation3:navigation3-ui-android:1.2.2",
+        "androidx.navigation3:navigation3-ui:1.2.2"
       ],
-      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/navigation3#1.2.1",
+      "projectUrl": "https://developer.android.com/jetpack/androidx/releases/navigation3#1.2.2",
       "license": "Apache License 2.0",
       "status": "已核实",
       "documents": [
@@ -725,12 +727,12 @@
     },
     {
       "name": "Jackson Core",
-      "version": "2.20.1",
+      "version": "2.23.1",
       "artifacts": [
-        "com.fasterxml.jackson.core:jackson-core:2.20.1"
+        "com.fasterxml.jackson.core:jackson-core:2.23.1"
       ],
-      "projectUrl": "https://github.com/FasterXML/jackson-core",
-      "license": "Apache License 2.0（内含 FastDoubleParser MIT、fast_double_parser Boost Software License 1.0 及第三方声明）",
+      "projectUrl": "https://github.com/FasterXML/jackson-core/tree/jackson-core-2.23.1",
+      "license": "Apache License 2.0（内含 FastDoubleParser、fast_float、Schubfach、jsoniter-scala MIT，fast_double_parser Boost Software License 1.0，bigint BSD-2-Clause）",
       "status": "已核实",
       "documents": [
         {
@@ -738,27 +740,43 @@
           "assetPath": "third_party/licenses/Apache-2.0.txt"
         },
         {
-          "title": "Jackson Core NOTICE",
+          "title": "Jackson Core NOTICE（含 Schubfach）",
           "assetPath": "third_party/licenses/jackson-core/NOTICE.txt"
         },
         {
-          "title": "Jackson Core 第三方许可（fast_float MIT / bigint BSD）",
-          "assetPath": "third_party/licenses/jackson-core/thirdparty-LICENSE.txt"
-        },
-        {
-          "title": "FastDoubleParser NOTICE",
-          "assetPath": "third_party/licenses/jackson-core/FastDoubleParser-NOTICE.txt"
-        },
-        {
-          "title": "FastDoubleParser MIT License",
+          "title": "Jackson 随附 FastDoubleParser MIT 及第三方说明",
           "assetPath": "third_party/licenses/jackson-core/FastDoubleParser-LICENSE.txt"
         },
         {
-          "title": "FastDoubleParser fast_double_parser Boost Software License 1.0",
+          "title": "Jackson 随附 FastDoubleParser 第三方许可（Boost、MIT、BSD-2-Clause）",
+          "assetPath": "third_party/licenses/jackson-core/FastDoubleParser-ThirdParty-LICENSE.txt"
+        },
+        {
+          "title": "Schubfach MIT 许可",
+          "assetPath": "third_party/licenses/jackson-core/Schubfach-LICENSE.txt"
+        },
+        {
+          "title": "Schubfach 移植片段来源：jsoniter-scala MIT 许可",
+          "assetPath": "third_party/licenses/jackson-core/jsoniter-scala-LICENSE.txt"
+        },
+        {
+          "title": "FastDoubleParser 2.0.1 自身 NOTICE",
+          "assetPath": "third_party/licenses/jackson-core/FastDoubleParser-NOTICE.txt"
+        },
+        {
+          "title": "FastDoubleParser 2.0.1 自身第三方许可（fast_float MIT / bigint BSD-2-Clause）",
+          "assetPath": "third_party/licenses/jackson-core/thirdparty-LICENSE.txt"
+        },
+        {
+          "title": "FastDoubleParser 说明引用的 2023 年 MIT 许可（522be16e）",
+          "assetPath": "third_party/licenses/jackson-core/FastDoubleParser-Pinned-LICENSE.txt"
+        },
+        {
+          "title": "fast_double_parser Boost Software License 1.0",
           "assetPath": "third_party/licenses/jackson-core/FastDoubleParser-BSL-1.0.txt"
         },
         {
-          "title": "FastDoubleParser fast_double_parser 版权归属与来源说明",
+          "title": "Jackson Core 内嵌代码许可与来源说明",
           "assetPath": "third_party/licenses/jackson-core/FastDoubleParser-BSL-ATTRIBUTION.md"
         }
       ]
@@ -823,11 +841,11 @@
     },
     {
       "name": "Jakarta Mail for Android",
-      "version": "1.6.7",
+      "version": "1.6.8",
       "artifacts": [
-        "com.sun.mail:android-mail:1.6.7"
+        "com.sun.mail:android-mail:1.6.8"
       ],
-      "projectUrl": "https://projects.eclipse.org/projects/ee4j.mail",
+      "projectUrl": "https://github.com/jakartaee/mail-api/tree/1.6.8",
       "license": "Eclipse Public License 2.0 OR GNU GPL 2.0 with Classpath Exception",
       "status": "已核实",
       "documents": [
@@ -847,11 +865,11 @@
     },
     {
       "name": "Jakarta Activation for Android",
-      "version": "1.6.7",
+      "version": "1.6.8",
       "artifacts": [
-        "com.sun.mail:android-activation:1.6.7"
+        "com.sun.mail:android-activation:1.6.8"
       ],
-      "projectUrl": "https://github.com/jakartaee/mail-api/tree/1.6.7/android/activation",
+      "projectUrl": "https://github.com/jakartaee/mail-api/tree/1.6.8/android/activation",
       "license": "Eclipse Distribution License v1.0 (BSD-3-Clause)",
       "status": "已核实",
       "documents": [
@@ -931,11 +949,11 @@
     },
     {
       "name": "Kotlin Stdlib",
-      "version": "2.4.20",
+      "version": "2.5.0",
       "artifacts": [
-        "org.jetbrains.kotlin:kotlin-stdlib:2.4.20"
+        "org.jetbrains.kotlin:kotlin-stdlib:2.5.0"
       ],
-      "projectUrl": "https://github.com/JetBrains/kotlin/tree/v2.4.20",
+      "projectUrl": "https://github.com/JetBrains/kotlin/tree/v2.5.0",
       "license": "Apache License 2.0（含 GWT/Guava Apache 2.0、ThreeTenBP BSD-3-Clause、Boost Software License 1.0 第三方部分）",
       "status": "已核实",
       "documents": [
@@ -944,11 +962,11 @@
           "assetPath": "third_party/licenses/Apache-2.0.txt"
         },
         {
-          "title": "Kotlin v2.4.20 COPYRIGHT.txt",
+          "title": "Kotlin v2.5.0 COPYRIGHT.txt",
           "assetPath": "third_party/licenses/kotlin/COPYRIGHT.txt"
         },
         {
-          "title": "Kotlin v2.4.20 license/README.md",
+          "title": "Kotlin v2.5.0 license/README.md",
           "assetPath": "third_party/licenses/kotlin/README.md"
         },
         {
@@ -975,53 +993,93 @@
     },
     {
       "name": "kotlinx.coroutines",
-      "version": "1.9.0",
+      "version": "1.11.0",
       "artifacts": [
-        "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0",
-        "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.9.0",
-        "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.9.0",
-        "org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0"
+        "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.11.0",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.11.0"
       ],
-      "projectUrl": "https://github.com/Kotlin/kotlinx.coroutines",
+      "projectUrl": "https://github.com/Kotlin/kotlinx.coroutines/tree/1.11.0",
       "license": "Apache License 2.0",
       "status": "已核实",
       "documents": [
         {
-          "title": "Apache License 2.0",
-          "assetPath": "third_party/licenses/Apache-2.0.txt"
+          "title": "kotlinx.coroutines 1.11.0 Apache License 2.0（含版权归属）",
+          "assetPath": "third_party/licenses/kotlinx/coroutines-LICENSE.txt"
+        },
+        {
+          "title": "kotlinx.coroutines 1.11.0 NOTICE",
+          "assetPath": "third_party/licenses/kotlinx/coroutines-NOTICE.txt"
         }
       ]
     },
     {
       "name": "kotlinx.serialization",
-      "version": "1.7.3",
+      "version": "1.13.0",
       "artifacts": [
-        "org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.7.3",
-        "org.jetbrains.kotlinx:kotlinx-serialization-core:1.7.3"
+        "org.jetbrains.kotlinx:kotlinx-serialization-core-jvm:1.13.0",
+        "org.jetbrains.kotlinx:kotlinx-serialization-core:1.13.0"
       ],
-      "projectUrl": "https://github.com/Kotlin/kotlinx.serialization",
+      "projectUrl": "https://github.com/Kotlin/kotlinx.serialization/tree/v1.13.0",
       "license": "Apache License 2.0",
       "status": "已核实",
       "documents": [
         {
           "title": "Apache License 2.0",
           "assetPath": "third_party/licenses/Apache-2.0.txt"
+        },
+        {
+          "title": "kotlinx.serialization v1.13.0 版权声明（license/LICENSE.txt）",
+          "assetPath": "third_party/licenses/kotlinx/serialization-COPYRIGHT.txt"
+        },
+        {
+          "title": "kotlinx.serialization v1.13.0 NOTICE",
+          "assetPath": "third_party/licenses/kotlinx/serialization-NOTICE.txt"
         }
       ]
     },
     {
       "name": "jsoup",
-      "version": "1.18.3",
+      "version": "1.24.1",
       "artifacts": [
-        "org.jsoup:jsoup:1.18.3"
+        "org.jsoup:jsoup:1.24.1"
       ],
-      "projectUrl": "https://jsoup.org/",
+      "projectUrl": "https://github.com/jhy/jsoup/tree/jsoup-1.24.1",
       "license": "MIT License",
       "status": "已核实",
       "documents": [
         {
           "title": "jsoup MIT License",
           "assetPath": "third_party/licenses/jsoup-MIT.txt"
+        },
+        {
+          "title": "Android NIO 脱糖：独立许可与源码说明（不属于 jsoup）",
+          "assetPath": "third_party/licenses/desugar/ATTRIBUTION.md"
+        },
+        {
+          "title": "NIO 脱糖：OpenJDK GPL-2.0 with Classpath Exception",
+          "assetPath": "third_party/licenses/desugar/GPL-2.0-with-Classpath-Exception.txt"
+        },
+        {
+          "title": "NIO 脱糖：OpenJDK 附加许可信息",
+          "assetPath": "third_party/licenses/desugar/ADDITIONAL_LICENSE_INFO.txt"
+        },
+        {
+          "title": "NIO 脱糖：OpenJDK Assembly Exception",
+          "assetPath": "third_party/licenses/desugar/ASSEMBLY_EXCEPTION.txt"
+        },
+        {
+          "title": "NIO 脱糖：JDK 源码版权与附加声明（摘录）",
+          "assetPath": "third_party/licenses/desugar/JDK-NOTICES.txt"
+        },
+        {
+          "title": "NIO 脱糖：D8 配置与转换辅助类（R8 项目，BSD-3-Clause）",
+          "assetPath": "third_party/licenses/desugar/R8-BSD-3-Clause.txt"
+        },
+        {
+          "title": "NIO 脱糖：Android libcore 部分 Apache License 2.0",
+          "assetPath": "third_party/licenses/Apache-2.0.txt"
         }
       ]
     },

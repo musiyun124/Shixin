@@ -50,12 +50,14 @@
 | --- | --- |
 | `app/src/main/kotlin/app/shixin/mail/` | Kotlin、Jetpack Compose、COUI 界面，邮件协议、阅读器与本地存储 |
 | `app/src/check/` | 离线逻辑测试与 Android ART 冒烟测试源码 |
-| `gradlew`、`gradle/wrapper/` | Gradle 9.6.0 Wrapper |
+| `gradlew`、`gradle/wrapper/` | Gradle Wrapper 9.8.1（校验分发包 SHA-256） |
 | `app/build.gradle.kts`、`settings.gradle.kts`、`gradle.properties` | 构建配置 |
 
 ## 构建
 
-环境要求：JDK 21 或更新、Android SDK Platform 37（API 37.1）与 Build Tools 37.0.0。用 `ANDROID_HOME` 或 `local.properties` 里的 `sdk.dir` 指定 SDK 位置。
+GitHub Actions 使用 JDK 25、Android SDK Platform 37.1 与 Build Tools 37.0.0。自行构建时，用 `ANDROID_HOME` 或 `local.properties` 里的 `sdk.dir` 指定 SDK 位置。
+
+[应用构建配置](app/build.gradle.kts)使用 Android Gradle Plugin（AGP）9.4.1 和 Kotlin Compose 编译器插件 2.5.0。Compose BOM 2026.12.00 对齐 Foundation、Material 3 等库，kotlinx.serialization BOM 1.13.0 对齐序列化库。两者均用 `platform` 提供版本约束，不强制覆盖所有间接依赖的版本。
 
 ```bash
 # 构建 Release（未签名）
@@ -87,8 +89,11 @@
 
 ## 第三方组件与许可
 
-- 应用内提供「设置 → 关于 → 第三方组件与许可」离线入口，读取 `app/src/main/assets/third_party/index.json` 及对应许可/声明文档；索引覆盖 release159 实际解析的 runtime 依赖（同项目同许可归组，逐条列出 artifact 坐标与版本）。
-- 完整核查记录见 `docs/third-party-audit.md`，可用 `python3 tools/verify-third-party.py --dependencies .tools/release159/evidence/release-dependencies.txt` 做静态校验。
+「设置 → 关于 → 第三方组件与许可」支持离线查看[组件索引](app/src/main/assets/third_party/index.json)与许可文档。0.6.175 的索引列出 45 个组件、119 个预期运行时坐标，变更与来源见[核查记录](docs/third-party-audit.md)。
+
+- 在仓库根目录运行 `python3 tools/verify-third-party.py --assets-root app/src/main/assets` 即可静态检查索引和文档，无需构建。
+- 要核对实际依赖，从[同一提交的 GitHub Actions Release 构建](https://github.com/musiyun124/Shixin/actions/workflows/apk.yml)下载 `shixin-release-evidence-<提交 SHA>`，将其中的 `release-dependencies.txt` 保存为 `evaluation/release-dependencies.txt`，再运行 `python3 tools/verify-third-party.py --dependencies evaluation/release-dependencies.txt`。不要用旧版报告或模拟依赖树代替。
+- jsoup 仍使用 MIT 许可。[Android NIO 脱糖的独立声明](app/src/main/assets/third_party/licenses/desugar/ATTRIBUTION.md)附在 jsoup 条目下，发布前须核对最终 APK 中的库代码及对应源码提供义务。
 - 现有 `app/src/main/assets/licenses/coui-load-older/` 保留 COUI-Kit 的 MPL-2.0 许可、NOTICE 与拾信修改的衍生源码副本；COUI-Kit 内置的部分 ColorOS 系统图像/矢量授权未明，索引中标记为「待核实」，**公开发布前需处理相关资源授权或替换**。
 - Google Play services 使用专有的 Android Software Development Kit License（非开源，不是 Apache 2.0），索引中已明确标注并附官方许可文本与第三方声明。
 - 本仓库的组件许可整理仅为静态资料核查，不构成“已完全合规”或“保证防侵权”的声明。

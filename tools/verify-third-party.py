@@ -7,6 +7,7 @@ from a Gradle :app:dependencies report. It does not verify runtime behavior or
 grant any legal conclusion.
 """
 import argparse
+import hashlib
 import json
 import re
 import sys
@@ -24,10 +25,22 @@ REQUIRED_COMPONENT_KEYS = {
     "status",
     "documents",
 }
-COORDINATE_RE = re.compile(r"^[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+:[A-Za-z0-9_.+-]+$")
-TREE_LINE_RE = re.compile(r"[+\\]--- ([^\s]+)(.*)$")
-ARROW_RE = re.compile(r"-> ([^\s(]+)")
+MODULE_PATTERN = r"[A-Za-z0-9_.-]+:[A-Za-z0-9_.-]+"
+COORDINATE_RE = re.compile(rf"{MODULE_PATTERN}:[A-Za-z0-9_.+-]+")
+TREE_LINE_RE = re.compile(r"[| \t]*[+\\]---\s+(.+)")
+ARROW_RE = re.compile(rf"({MODULE_PATTERN})" r"(?::(?:[^:\s]+|\{[^}]+\}))?\s+->\s+(\S+)")
 CONSTRAINT_MARKER = "(c)"
+DESUGAR_MODULES = (
+    "com.android.tools:desugar_jdk_libs_nio",
+    "com.android.tools:desugar_jdk_libs_configuration_nio",
+)
+# These two upstream originals have path-specific whitespace rules in .gitattributes.
+UPSTREAM_SHA256 = {
+    "third_party/licenses/jackson-core/FastDoubleParser-LICENSE.txt":
+        "59067508e44346bf93dc9c5e4d673a67ecd77988c2020bb5e0f8667eb199f396",
+    "third_party/licenses/desugar/ADDITIONAL_LICENSE_INFO.txt":
+        "a69bce275ba7a3570af6579cb0f55682cd75fedfcd49e0e8e9022270c447c916",
+}
 
 
 class VerifyError(Exception):
@@ -44,37 +57,33 @@ def parse_gradle_dependencies(text):
 
     Constraint-only lines marked (c) are skipped. BOM/platform coordinates
     (artifactId ending in -bom) are also skipped because they are not runtime
-    artifacts. Resolution arrows (a:b:1 -> a:b:2) select the resolved version.
+    artifacts. Requests may omit the version when a BOM supplies it. Arrows
+    select either a version or an entire replacement coordinate.
     """
     resolved = {}
     for line in text.splitlines():
-        match = TREE_LINE_RE.search(line)
+        match = TREE_LINE_RE.fullmatch(line)
         if not match:
             continue
-        coordinate = match.group(1)
-        rest = match.group(2)
-        parts = coordinate.split(":")
-        if len(parts) < 3:
+        entry = match.group(1).strip()
+        _require(not re.search(r"\bFAILED\b|\(n\)", entry), f"unresolved Gradle dependency: {entry}")
+        if CONSTRAINT_MARKER in entry.split():
             continue
-        if CONSTRAINT_MARKER in rest:
-            continue
-        group, artifact, version = parts[:3]
-        arrow = ARROW_RE.search(rest)
+        coordinate = entry.removesuffix("(*)").rstrip()
+        arrow = ARROW_RE.fullmatch(coordinate)
         if arrow:
-            target = arrow.group(1)
-            target_parts = target.split(":")
-            if len(target_parts) >= 3:
-                coordinate = ":".join(target_parts[:3])
-            else:
-                coordinate = f"{group}:{artifact}:{target}"
-        else:
-            coordinate = f"{group}:{artifact}:{version}"
-        resolved[(group, artifact)] = coordinate
-    return {
-        coordinate
-        for coordinate in resolved.values()
-        if not coordinate.split(":")[1].endswith("-bom")
-    }
+            requested, target = arrow.groups()
+            coordinate = target if ":" in target else f"{requested}:{target}"
+        _require(COORDINATE_RE.fullmatch(coordinate), f"invalid or unresolved Gradle dependency: {entry}")
+
+        # Deduplicate by selected module, not the request: substitutions can
+        # resolve to distinct modules, and two selected versions must not hide one another.
+        module = coordinate.rsplit(":", 1)[0]
+        if module.endswith("-bom"):
+            continue
+        previous = resolved.setdefault(module, coordinate)
+        _require(previous == coordinate, f"conflicting resolved dependencies: {previous} and {coordinate}")
+    return set(resolved.values())
 
 
 def _safe_document_path(assets_root, asset_path):
@@ -114,6 +123,22 @@ def load_index(assets_root):
     return data, len(raw)
 
 
+def _pinned_component(by_name, name, version, *modules):
+    component = by_name.get(name)
+    _require(component is not None, f"missing {name} component")
+    _require(component["version"] == version, f"{name} version must be {version}")
+    expected = {f"{module}:{version}" for module in modules}
+    _require(set(component["artifacts"]) == expected, f"{name} must contain only {', '.join(sorted(expected))}")
+    return component
+
+
+def _require_license_documents(component, *relative_paths):
+    paths = {document["assetPath"] for document in component["documents"]}
+    for relative_path in relative_paths:
+        required = f"third_party/licenses/{relative_path}"
+        _require(required in paths, f"{component['name']} must reference {required}")
+
+
 def verify_index(assets_root, dependencies=None):
     assets_root = Path(assets_root)
     data, index_bytes = load_index(assets_root)
@@ -134,9 +159,11 @@ def verify_index(assets_root, dependencies=None):
         artifacts = component["artifacts"]
         _require(isinstance(artifacts, list) and artifacts, f"{label}: artifacts must be a non-empty list")
         for coordinate in artifacts:
-            _require(isinstance(coordinate, str) and COORDINATE_RE.match(coordinate), f"{label}: invalid artifact coordinate {coordinate!r}")
+            _require(isinstance(coordinate, str) and COORDINATE_RE.fullmatch(coordinate), f"{label}: invalid artifact coordinate {coordinate!r}")
             _require(coordinate not in seen_artifacts, f"duplicate artifact {coordinate} in {label} and {seen_artifacts.get(coordinate)}")
-            _require(not coordinate.split(":")[1].endswith("-bom"), f"{label}: BOM/platform coordinate must not be listed as runtime artifact: {coordinate}")
+            module = coordinate.rsplit(":", 1)[0]
+            _require(not module.endswith("-bom"), f"{label}: BOM/platform coordinate must not be listed as runtime artifact: {coordinate}")
+            _require(module not in DESUGAR_MODULES, f"{label}: coreLibraryDesugaring is not a runtime artifact: {coordinate}")
             seen_artifacts[coordinate] = label
         documents = component["documents"]
         _require(isinstance(documents, list) and documents, f"{label}: documents must be a non-empty list")
@@ -145,14 +172,26 @@ def verify_index(assets_root, dependencies=None):
             _require(isinstance(document, dict), f"{dlabel} must be an object")
             _require(set(document.keys()) == {"title", "assetPath"}, f"{dlabel} must contain exactly title and assetPath")
             _require(isinstance(document["title"], str) and document["title"].strip(), f"{dlabel}.title must be a non-empty string")
-            target = _safe_document_path(assets_root, document["assetPath"])
-            _require(target.is_file(), f"{dlabel}: missing asset {document['assetPath']}")
+            asset_path = document["assetPath"]
+            target = _safe_document_path(assets_root, asset_path)
+            _require(target.is_file(), f"{dlabel}: missing asset {asset_path}")
             size = target.stat().st_size
-            _require(0 < size <= MAX_DOCUMENT_BYTES, f"{dlabel}: asset size out of range ({size} bytes): {document['assetPath']}")
+            _require(0 < size <= MAX_DOCUMENT_BYTES, f"{dlabel}: asset size out of range ({size} bytes): {asset_path}")
+            raw = target.read_bytes()
             try:
-                target.read_text(encoding="utf-8")
+                text = raw.decode("utf-8")
             except UnicodeDecodeError as exc:
-                raise VerifyError(f"{dlabel}: asset is not valid UTF-8: {document['assetPath']} ({exc})")
+                raise VerifyError(f"{dlabel}: asset is not valid UTF-8: {asset_path} ({exc})")
+            if asset_path in UPSTREAM_SHA256:
+                _require(
+                    hashlib.sha256(raw).hexdigest() == UPSTREAM_SHA256[asset_path],
+                    f"{dlabel}: upstream SHA-256 mismatch: {asset_path}",
+                )
+            if asset_path == "third_party/licenses/desugar/ATTRIBUTION.md":
+                documented = text.replace("`", " ").split()
+                for module in DESUGAR_MODULES:
+                    required = f"{module}:2.1.5"
+                    _require(required in documented, f"{asset_path} must document {required}")
             document_count += 1
             max_document_bytes = max(max_document_bytes, size)
 
@@ -190,62 +229,86 @@ def verify_index(assets_root, dependencies=None):
         "COUI-Kit projectUrl must pin the versioned v17.0.3 source tree",
     )
 
-    mail = by_name.get("Jakarta Mail for Android")
-    _require(mail is not None, "missing Jakarta Mail for Android component")
-    _require(
-        mail["artifacts"] == ["com.sun.mail:android-mail:1.6.7"],
-        "Jakarta Mail for Android must contain only com.sun.mail:android-mail:1.6.7",
-    )
+    mail = _pinned_component(by_name, "Jakarta Mail for Android", "1.6.8", "com.sun.mail:android-mail")
     _require(
         "Eclipse Public License" in mail["license"] and "Classpath" in mail["license"],
         "Jakarta Mail for Android must retain EPL/GPL Classpath license",
     )
-    activation = by_name.get("Jakarta Activation for Android")
-    _require(activation is not None, "missing Jakarta Activation for Android component")
-    _require(
-        activation["artifacts"] == ["com.sun.mail:android-activation:1.6.7"],
-        "Jakarta Activation for Android must contain only com.sun.mail:android-activation:1.6.7",
+    activation = _pinned_component(
+        by_name, "Jakarta Activation for Android", mail["version"], "com.sun.mail:android-activation",
     )
     _require(
         "Eclipse Distribution License" in activation["license"] and "BSD-3-Clause" in activation["license"],
         "Jakarta Activation must declare Eclipse Distribution License v1.0 (BSD-3-Clause)",
     )
-    activation_paths = {document["assetPath"] for document in activation["documents"]}
-    for required in (
-        "third_party/licenses/javamail/EDL-1.0.txt",
-        "third_party/licenses/javamail/activation-ATTRIBUTION.md",
-    ):
-        _require(required in activation_paths, f"Jakarta Activation must reference {required}")
+    _require_license_documents(activation, "javamail/EDL-1.0.txt", "javamail/activation-ATTRIBUTION.md")
 
-    kotlin = by_name.get("Kotlin Stdlib")
-    _require(kotlin is not None, "missing Kotlin Stdlib component")
+    kotlin = _pinned_component(by_name, "Kotlin Stdlib", "2.5.0", "org.jetbrains.kotlin:kotlin-stdlib")
     _require(
-        "/tree/v2.4.20" in kotlin["projectUrl"],
-        "Kotlin Stdlib projectUrl must pin the v2.4.20 tag",
+        kotlin["projectUrl"] == f"https://github.com/JetBrains/kotlin/tree/v{kotlin['version']}",
+        f"Kotlin Stdlib projectUrl must pin the v{kotlin['version']} tag",
     )
-    kotlin_paths = {document["assetPath"] for document in kotlin["documents"]}
-    for required in (
-        "third_party/licenses/kotlin/COPYRIGHT.txt",
-        "third_party/licenses/kotlin/README.md",
-        "third_party/licenses/kotlin/gwt_license.txt",
-        "third_party/licenses/kotlin/guava_license.txt",
-        "third_party/licenses/kotlin/threetenbp_license.txt",
-        "third_party/licenses/kotlin/boost_LICENSE.txt",
-        "third_party/licenses/kotlin/ATTRIBUTION.md",
-    ):
-        _require(required in kotlin_paths, f"Kotlin Stdlib must reference {required}")
+    _require_license_documents(
+        kotlin,
+        "kotlin/COPYRIGHT.txt",
+        "kotlin/README.md",
+        "kotlin/gwt_license.txt",
+        "kotlin/guava_license.txt",
+        "kotlin/threetenbp_license.txt",
+        "kotlin/boost_LICENSE.txt",
+        "kotlin/ATTRIBUTION.md",
+    )
 
-    jackson = by_name.get("Jackson Core")
-    _require(jackson is not None, "missing Jackson Core component")
-    jackson_paths = {document["assetPath"] for document in jackson["documents"]}
-    for required in (
-        "third_party/licenses/jackson-core/FastDoubleParser-BSL-1.0.txt",
-        "third_party/licenses/jackson-core/FastDoubleParser-BSL-ATTRIBUTION.md",
-    ):
-        _require(required in jackson_paths, f"Jackson Core must reference {required}")
+    coroutines = _pinned_component(
+        by_name, "kotlinx.coroutines", "1.11.0",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-android",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-core",
+        "org.jetbrains.kotlinx:kotlinx-coroutines-play-services",
+    )
+    _require_license_documents(coroutines, "kotlinx/coroutines-LICENSE.txt", "kotlinx/coroutines-NOTICE.txt")
+    serialization = _pinned_component(
+        by_name, "kotlinx.serialization", "1.13.0",
+        "org.jetbrains.kotlinx:kotlinx-serialization-core-jvm",
+        "org.jetbrains.kotlinx:kotlinx-serialization-core",
+    )
+    _require_license_documents(
+        serialization, "Apache-2.0.txt", "kotlinx/serialization-COPYRIGHT.txt", "kotlinx/serialization-NOTICE.txt",
+    )
+
+    jackson = _pinned_component(by_name, "Jackson Core", "2.23.1", "com.fasterxml.jackson.core:jackson-core")
+    _require_license_documents(
+        jackson,
+        "Apache-2.0.txt",
+        "jackson-core/NOTICE.txt",
+        "jackson-core/thirdparty-LICENSE.txt",
+        "jackson-core/FastDoubleParser-NOTICE.txt",
+        "jackson-core/FastDoubleParser-LICENSE.txt",
+        "jackson-core/FastDoubleParser-BSL-1.0.txt",
+        "jackson-core/FastDoubleParser-BSL-ATTRIBUTION.md",
+        "jackson-core/FastDoubleParser-Pinned-LICENSE.txt",
+        "jackson-core/FastDoubleParser-ThirdParty-LICENSE.txt",
+        "jackson-core/Schubfach-LICENSE.txt",
+        "jackson-core/jsoniter-scala-LICENSE.txt",
+    )
     _require(
         "Boost Software License 1.0" in jackson["license"],
         "Jackson Core license must include FastDoubleParser BSL-1.0",
+    )
+
+    # NIO desugaring has separate terms. Its notices are linked here for discovery only.
+    jsoup = _pinned_component(by_name, "jsoup", "1.24.1", "org.jsoup:jsoup")
+    _require(jsoup["license"] == "MIT License", "jsoup must retain its MIT License")
+    _require_license_documents(
+        jsoup,
+        "jsoup-MIT.txt",
+        "desugar/ATTRIBUTION.md",
+        "desugar/GPL-2.0-with-Classpath-Exception.txt",
+        "desugar/ADDITIONAL_LICENSE_INFO.txt",
+        "desugar/ASSEMBLY_EXCEPTION.txt",
+        "desugar/JDK-NOTICES.txt",
+        "desugar/R8-BSD-3-Clause.txt",
+        "Apache-2.0.txt",
     )
 
     androidx_components = [c for c in components if c["name"].startswith("AndroidX ")]

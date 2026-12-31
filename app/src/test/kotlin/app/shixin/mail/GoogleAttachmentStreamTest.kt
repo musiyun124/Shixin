@@ -6,6 +6,7 @@ import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.io.InputStream
@@ -35,6 +36,27 @@ class GoogleAttachmentStreamTest {
             assertEquals(bytes.size.toLong(), total)
             assertArrayEquals(bytes, out.toByteArray())
         }
+    }
+
+    @Test
+    fun streamsUnpaddedUrlSafeDataAcrossSplitQuartetsAtExactCap() {
+        val bytes = ByteArray(64 * 1024 + 1) { it.toByte() }
+        val file = smallFile.copy(size = bytes.size.toLong())
+        val encoded = gEncode(bytes, padded = false)
+        val json = """{"data":"$encoded","size":${file.size},"attachmentId":"${file.partId}"}"""
+        val chunkSize = 257 // Successive reads split Base64 quartets at different offsets.
+        val input = object : ByteArrayInputStream(json.toByteArray(Charsets.UTF_8)) {
+            override fun read(b: ByteArray, off: Int, len: Int): Int =
+                super.read(b, off, minOf(len, chunkSize))
+        }
+        val out = ByteArrayOutputStream(bytes.size)
+        var streamed = false
+        val total = streamGoogleAttachment(input, file, bytes.size, out) {
+            if (out.size() in 1 until bytes.size && input.available() > chunkSize) streamed = true
+        }
+        assertTrue("Expected partial output before consuming the entire data field", streamed)
+        assertEquals(file.size, total)
+        assertArrayEquals(bytes, out.toByteArray())
     }
 
     @Test

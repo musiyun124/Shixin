@@ -1,0 +1,135 @@
+desugar_jdk_libs_nio 2.1.5 | 源码附带声明摘录
+
+https://github.com/google/desugar_jdk_libs/tree/73170c345e6a762fc6a1f0301bb15218850023ef/jdk11/src/
+
+下列路径相对此目录。中文说明与路径为编者所加；英文版权行和注释块按源文件原字节摘录，相同内容只列一次。这不是完整源码或所有文件头的清单。
+
+一、OpenJDK 与脱糖适配代码（版权行举例，许可及例外见同目录 GPL-2.0-with-Classpath-Exception.txt）
+
+java.base/share/classes/java/nio/file/Paths.java
+ * Copyright (c) 2007, 2018, Oracle and/or its affiliates. All rights reserved.
+
+java.base/share/classes/java/time/LocalDate.java
+ * Copyright (c) 2012, 2018, Oracle and/or its affiliates. All rights reserved.
+
+addon/java/desugar/sun/nio/fs/DesugarFileChannel.java
+ * Copyright (c) 2021 Google LLC
+
+二、java.base/share/classes/java/time/ 下的 JSR-310 声明
+
+以下各行分别取自所列源文件。版权行后的条件和免责声明相同，见下方 LocalDate.java 原注释。
+
+Period.java
+ * Copyright (c) 2008-2012, Stephen Colebourne & Michael Nascimento Santos
+
+zone/ZoneRules.java
+ * Copyright (c) 2009-2012, Stephen Colebourne & Michael Nascimento Santos
+
+Ser.java
+ * Copyright (c) 2011-2012, Stephen Colebourne & Michael Nascimento Santos
+
+chrono/Era.java
+ * Copyright (c) 2012, Stephen Colebourne & Michael Nascimento Santos
+
+chrono/ChronoPeriod.java
+ * Copyright (c) 2013, Stephen Colebourne & Michael Nascimento Santos
+
+format/Parsed.java
+ * Copyright (c) 2008-2013, Stephen Colebourne & Michael Nascimento Santos
+
+temporal/TemporalAdjusters.java
+ * Copyright (c) 2012-2013, Stephen Colebourne & Michael Nascimento Santos
+
+temporal/TemporalAmount.java
+ * Copyright (c) 2012, 2013 Stephen Colebourne & Michael Nascimento Santos
+
+LocalDate.java
+/*
+ * This file is available under and governed by the GNU General Public
+ * License version 2 only, as published by the Free Software Foundation.
+ * However, the following notice accompanied the original version of this
+ * file:
+ *
+ * Copyright (c) 2007-2012, Stephen Colebourne & Michael Nascimento Santos
+ *
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions are met:
+ *
+ *  * Redistributions of source code must retain the above copyright notice,
+ *    this list of conditions and the following disclaimer.
+ *
+ *  * Redistributions in binary form must reproduce the above copyright notice,
+ *    this list of conditions and the following disclaimer in the documentation
+ *    and/or other materials provided with the distribution.
+ *
+ *  * Neither the name of JSR-310 nor the names of its contributors
+ *    may be used to endorse or promote products derived from this software
+ *    without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ * "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+ * A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR
+ * CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL,
+ * EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO,
+ * PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR
+ * PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF
+ * LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING
+ * NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+ * SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
+
+三、java.base/share/classes/java/util/ 下的附加声明
+
+Calendar.java、GregorianCalendar.java
+/*
+ * (C) Copyright Taligent, Inc. 1996-1998 - All Rights Reserved
+ * (C) Copyright IBM Corp. 1996-1998 - All Rights Reserved
+ *
+ *   The original version of this source code and documentation is copyrighted
+ * and owned by Taligent, Inc., a wholly-owned subsidiary of IBM. These
+ * materials are provided under terms of a License Agreement between Taligent
+ * and Sun. This technology is protected by multiple US and International
+ * patents. This notice and attribution to Taligent may not be removed.
+ *   Taligent is a registered trademark of Taligent, Inc.
+ *
+ */
+
+DesugarTimeZone.java
+/*
+ * (C) Copyright Taligent, Inc. 1996 - All Rights Reserved
+ * (C) Copyright IBM Corp. 1996 - All Rights Reserved
+ *
+ *   The original version of this source code and documentation is copyrighted
+ * and owned by Taligent, Inc., a wholly-owned subsidiary of IBM. These
+ * materials are provided under terms of a License Agreement between Taligent
+ * and Sun. This technology is protected by multiple US and International
+ * patents. This notice and attribution to Taligent may not be removed.
+ *   Taligent is a registered trademark of Taligent, Inc.
+ *
+ */
+
+concurrent/ConcurrentHashMap.java
+/*
+ * This file is available under and governed by the GNU General Public
+ * License version 2 only, as published by the Free Software Foundation.
+ * However, the following notice accompanied the original version of this
+ * file:
+ *
+ * Written by Doug Lea with assistance from members of JCP JSR-166
+ * Expert Group and released to the public domain, as explained at
+ * http://creativecommons.org/publicdomain/zero/1.0/
+ */
+
+四、libcore/luni/src/main/java/libcore/ 下的 Android 代码（Apache License 2.0，全文见 third_party/licenses/Apache-2.0.txt）
+
+util/NonNull.java、util/Nullable.java
+ * Copyright (C) 2017 The Android Open Source Project
+
+api/CorePlatformApi.java、api/Hide.java、api/IntraCoreApi.java
+ * Copyright (C) 2018 The Android Open Source Project
+
+content/type/MimeMap.java
+ * Copyright (C) 2019 The Android Open Source Project

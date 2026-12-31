@@ -76,7 +76,7 @@ internal fun IMAPFolder.prepareMove(target: MoveTarget): (Long) -> Unit {
     val path = doCommand { it.destinations().resolve(target) } as String
     return { uid ->
         doCommand { protocol ->
-            // JavaMail 1.6.7 moveUIDMessages sends a sequence-number MOVE. Address the source by UID here.
+            // JavaMail's moveUIDMessages returns UID mappings but sends MOVE by sequence number, not UID MOVE.
             protocol.moveUid(uid, path, "邮件仍在收件箱中，未能确认移动成功，请刷新后检查")
             Unit
         }

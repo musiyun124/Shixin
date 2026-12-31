@@ -36,6 +36,7 @@ internal object ThirdPartyLicensePresentation {
     private const val URL_EPL_2_0 = "https://spdx.org/licenses/EPL-2.0.html"
     private const val URL_GPL_2_0_CLASSPATH =
         "https://spdx.org/licenses/GPL-2.0-with-classpath-exception.html"
+    private const val URL_BSD_2_CLAUSE = "https://spdx.org/licenses/BSD-2-Clause.html"
     private const val URL_BSD_3_CLAUSE = "https://spdx.org/licenses/BSD-3-Clause.html"
     private const val URL_BSL_1_0 = "https://spdx.org/licenses/BSL-1.0.html"
     private const val URL_ANDROID_SDK_TERMS =
@@ -50,7 +51,8 @@ internal object ThirdPartyLicensePresentation {
         "eclipse distribution license v1.0 (bsd-3-clause)"
     private const val LICENSE_ANDROID_SDK_PREFIX = "android software development kit license"
     private const val LICENSE_JACKSON_CORE =
-        "apache license 2.0（内含 fastdoubleparser mit、fast_double_parser boost software license 1.0 及第三方声明）"
+        "apache license 2.0（内含 fastdoubleparser、fast_float、schubfach、jsoniter-scala mit，" +
+            "fast_double_parser boost software license 1.0，bigint bsd-2-clause）"
     private const val LICENSE_KOTLIN_STDLIB =
         "apache license 2.0（含 gwt/guava apache 2.0、threetenbp bsd-3-clause、boost software license 1.0 第三方部分）"
 
@@ -185,8 +187,9 @@ internal object ThirdPartyLicensePresentation {
             )
             normalized == LICENSE_JACKSON_CORE -> listOf(
                 "Apache-2.0" to URL_APACHE_2_0,
-                "MIT（FastDoubleParser）" to URL_MIT,
+                "MIT（FastDoubleParser、fast_float、Schubfach、jsoniter-scala）" to URL_MIT,
                 "BSL-1.0（fast_double_parser）" to URL_BSL_1_0,
+                "BSD-2-Clause（bigint）" to URL_BSD_2_CLAUSE,
             )
             normalized == LICENSE_KOTLIN_STDLIB -> listOf(
                 "Apache-2.0" to URL_APACHE_2_0,

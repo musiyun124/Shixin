@@ -1,18 +1,30 @@
-# org.jetbrains.kotlin:kotlin-stdlib:2.4.20 许可与第三方归属说明
+# Kotlin Stdlib 2.5.0 许可与第三方归属
 
-- 组件：`org.jetbrains.kotlin:kotlin-stdlib:2.4.20`。
-- JetBrains 自有代码适用 **Apache License 2.0**（`license/COPYRIGHT.txt` 声明 `Copyright 2010-2024 JetBrains s.r.o. and Kotlin Programming Language contributors`，并指向 Apache License 2.0；完整 Apache 2.0 原文见 `third_party/licenses/Apache-2.0.txt`）。
-- 上游标签：`v2.4.20`，精确来源前缀 `https://github.com/JetBrains/kotlin/tree/v2.4.20/`。
+`org.jetbrains.kotlin:kotlin-stdlib:2.5.0` 的 POM 声明 **Apache License 2.0**。上游 `license/COPYRIGHT.txt` 载明 `Copyright 2010-2024 JetBrains s.r.o. and Kotlin Programming Language contributors.`，各源文件的年份以其文件头为准。`license/LICENSE.txt` 与随包的 `third_party/licenses/Apache-2.0.txt` 字节相同。
 
-## 随包保存的上游原文（均按 v2.4.20 原字节复制，未修改）
+- 上游标签：`https://github.com/JetBrains/kotlin/tree/v2.5.0/license`，提交 `9e595e8c8769c928d75875e38cf9daa27f10105e`。
+- Maven Central：`https://repo.maven.apache.org/maven2/org/jetbrains/kotlin/kotlin-stdlib/2.5.0/`。`kotlin-stdlib-2.5.0.pom`、`kotlin-stdlib-2.5.0.jar`、`kotlin-stdlib-2.5.0-sources.jar` 的 SHA-256 前 16 位依次为 `973b92508b62cc15`、`6163cdd7e635d01b`、`8e6c2a82c7f25718`。
 
-| 本地文档 | 上游路径 | 许可 / 归属说明 |
-| --- | --- | --- |
-| `kotlin/COPYRIGHT.txt` | `license/COPYRIGHT.txt` | JetBrains 与 Kotlin 贡献者版权声明（Apache-2.0） |
-| `kotlin/README.md` | `license/README.md` | 上游第三方代码路径、许可与来源总说明 |
-| `kotlin/gwt_license.txt` | `license/third_party/gwt_license.txt` | Apache License 2.0；`libraries/stdlib/src/kotlin/collections` 等派生自 GWT，`(C) 2007-08 Google Inc.` |
-| `kotlin/guava_license.txt` | `license/third_party/guava_license.txt` | Apache License 2.0；`libraries/stdlib/jvm/src/kotlin/util/UnsignedJVM.kt` 等派生自 Guava `UnsignedLongs`，`(C) 2011 The Guava Authors` |
-| `kotlin/threetenbp_license.txt` | `license/third_party/threetenbp_license.txt` | 3-clause BSD；`libraries/stdlib/src/kotlin/time` 派生自 ThreeTenBP，`Copyright (c) 2007-present, Stephen Colebourne & Michael Nascimento Santos` |
-| `kotlin/boost_LICENSE.txt` | `license/third_party/boost_LICENSE.txt` | Boost Software License 1.0；`libraries/stdlib/jvm/src/kotlin/util/MathJVM.kt` 等派生自 boost special math functions，`Copyright Eric Ford & Hubert Holin 2001` |
+## JVM 标准库中的第三方代码
 
-上述 stdlib 相关第三方归属同时记录在上游 `license/README.md` 的 `libraries/stdlib` 条目中；该 README 覆盖整个 Kotlin 仓库，本组件仅随包收录与 `kotlin-stdlib` 相关的上述四份第三方许可全文。
+以下来源同时参照标签下的 `license/README.md` 与该版本源码包。`commonMain/kotlin/` 对应的示例位于仓库 `libraries/stdlib/src/kotlin/`；`jvmMain/kotlin/` 对应的示例位于 `libraries/stdlib/jvm/src/kotlin/`。
+
+- **GWT，Apache 2.0**：`collections/AbstractList.kt`、`collections/AbstractMap.kt`。上游归属 `(C) 2007-08 Google Inc.`，两个源码文件均标有 `Copyright 2007 Google Inc.`。
+- **Guava，Apache 2.0**：`util/UnsignedJVM.kt` 的除法和取余参考 `UnsignedLongs`（`Copyright 2011 The Guava Authors`）；`collections/MapsJVM.kt` 还标明容量计算参考 Guava 的 `Maps.capacity`（`Copyright (C) 2007 The Guava Authors`，`https://github.com/google/guava/blob/v28.2/guava/src/com/google/common/collect/Maps.java#L325`）。
+- **ThreeTenBP，BSD-3-Clause**：`time/Instant.kt`，`Copyright (c) 2007-present, Stephen Colebourne & Michael Nascimento Santos`。
+- **Boost，Boost Software License 1.0**：`util/MathJVM.kt` 中的反双曲函数，`Copyright Eric Ford & Hubert Holin 2001.`
+
+## 随包原文
+
+同目录下列文件均按标签 `v2.5.0` 原字节收录，路径相对于上游 `license/` 目录。
+
+| 上游路径 | 字节 | SHA-256 前 16 位 |
+| --- | ---: | --- |
+| `COPYRIGHT.txt` | 647 | `8f1a1700adb54906` |
+| `README.md` | 22037 | `8151a1cb9279430c` |
+| `third_party/gwt_license.txt` | 11358 | `cfc7749b96f63bd3` |
+| `third_party/guava_license.txt` | 11358 | `cfc7749b96f63bd3` |
+| `third_party/threetenbp_license.txt` | 1520 | `d1bc53b493a3ab38` |
+| `third_party/boost_LICENSE.txt` | 1337 | `8d8291caf1cee26d` |
+
+`README.md` 涵盖整个 Kotlin 仓库，并非这份 JVM 库的依赖清单。此版本源码包的源码目录为 `commonMain/` 和 `jvmMain/`，不含 README 中仅列于 JS、Wasm、Native/Wasm 或测试目录的实现。上游 `license/NOTICE.txt` 明确针对 Kotlin Compiler 发行包，不是标准库的 NOTICE。

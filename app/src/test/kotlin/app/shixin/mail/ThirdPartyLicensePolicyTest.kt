@@ -10,7 +10,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class ThirdPartyLicensePolicyTest {
@@ -402,38 +401,133 @@ class ThirdPartyLicensePolicyTest {
         )
     }
 
+    private fun assertRuntimeVersions(byName: Map<String, ThirdPartyComponent>) {
+        // Pin a coordinate in each upgraded family; CI compares the full graph with Gradle.
+        val required = mapOf(
+            "AndroidX Activity" to "androidx.activity:activity-compose:1.13.1",
+            "AndroidX Compose Animation" to "androidx.compose.animation:animation:1.13.1",
+            "AndroidX Compose Foundation" to "androidx.compose.foundation:foundation:1.13.1",
+            "AndroidX Compose Material Ripple" to "androidx.compose.material:material-ripple:1.13.1",
+            "AndroidX Compose Material3" to "androidx.compose.material3:material3-ripple:1.5.0",
+            "AndroidX Compose Runtime" to "androidx.compose.runtime:runtime:1.13.1",
+            "AndroidX Compose UI" to "androidx.compose.ui:ui:1.13.1",
+            "AndroidX Core" to "androidx.core:core-ktx:1.20.0",
+            "AndroidX Lifecycle" to "androidx.lifecycle:lifecycle-runtime-compose:2.11.1",
+            "AndroidX Navigation3" to "androidx.navigation3:navigation3-ui:1.2.2",
+            "Jackson Core" to "com.fasterxml.jackson.core:jackson-core:2.23.1",
+            "Kotlin Stdlib" to "org.jetbrains.kotlin:kotlin-stdlib:2.5.0",
+            "kotlinx.coroutines" to "org.jetbrains.kotlinx:kotlinx-coroutines-android:1.11.0",
+            "kotlinx.serialization" to "org.jetbrains.kotlinx:kotlinx-serialization-core:1.13.0",
+            "jsoup" to "org.jsoup:jsoup:1.24.1",
+        )
+        for ((name, coordinate) in required) {
+            val component = byName.getValue(name)
+            assertTrue("missing $coordinate in $name", coordinate in component.artifacts)
+            assertEquals(name, coordinate.substringAfterLast(':'), component.version)
+        }
+    }
+
+    private fun assertLicenseDocuments(component: ThirdPartyComponent, vararg paths: String) {
+        assertEquals(
+            component.name,
+            paths.map { "third_party/licenses/$it" }.sorted(),
+            component.documents.map { it.assetPath }.sorted(),
+        )
+    }
+
+    private fun assertSupplementalDocuments(byName: Map<String, ThirdPartyComponent>) {
+        assertLicenseDocuments(
+            byName.getValue("Jackson Core"),
+            "Apache-2.0.txt",
+            "jackson-core/NOTICE.txt",
+            "jackson-core/FastDoubleParser-LICENSE.txt",
+            "jackson-core/FastDoubleParser-ThirdParty-LICENSE.txt",
+            "jackson-core/Schubfach-LICENSE.txt",
+            "jackson-core/jsoniter-scala-LICENSE.txt",
+            "jackson-core/FastDoubleParser-NOTICE.txt",
+            "jackson-core/thirdparty-LICENSE.txt",
+            "jackson-core/FastDoubleParser-Pinned-LICENSE.txt",
+            "jackson-core/FastDoubleParser-BSL-1.0.txt",
+            "jackson-core/FastDoubleParser-BSL-ATTRIBUTION.md",
+        )
+        val coroutines = byName.getValue("kotlinx.coroutines")
+        assertEquals("Apache License 2.0", coroutines.license)
+        assertLicenseDocuments(coroutines, "kotlinx/coroutines-LICENSE.txt", "kotlinx/coroutines-NOTICE.txt")
+        val serialization = byName.getValue("kotlinx.serialization")
+        assertEquals("Apache License 2.0", serialization.license)
+        assertLicenseDocuments(
+            serialization,
+            "Apache-2.0.txt",
+            "kotlinx/serialization-COPYRIGHT.txt",
+            "kotlinx/serialization-NOTICE.txt",
+        )
+        val jsoup = byName.getValue("jsoup")
+        assertEquals("MIT License", jsoup.license)
+        assertEquals(listOf("org.jsoup:jsoup:1.24.1"), jsoup.artifacts)
+        assertLicenseDocuments(
+            jsoup,
+            "jsoup-MIT.txt",
+            "desugar/ATTRIBUTION.md",
+            "desugar/GPL-2.0-with-Classpath-Exception.txt",
+            "desugar/ADDITIONAL_LICENSE_INFO.txt",
+            "desugar/ASSEMBLY_EXCEPTION.txt",
+            "desugar/JDK-NOTICES.txt",
+            "desugar/R8-BSD-3-Clause.txt",
+            "Apache-2.0.txt",
+        )
+    }
+
     @Test
     fun realAssetIndexPassesValidationAndKeepsRiskInvariants() {
-        val root = listOf(
+        val assetsRoot = listOf(
             File("src/main/assets"),
             File("app/src/main/assets"),
         ).firstOrNull { File(it, ThirdPartyLicensePolicy.INDEX_ASSET_PATH).isFile }
-        assumeTrue("real assets directory not found from ${File(".").absolutePath}", root != null)
-        val assetsRoot = root!!
+            ?: error("real assets directory not found from ${File(".").absolutePath}")
         val indexFile = File(assetsRoot, ThirdPartyLicensePolicy.INDEX_ASSET_PATH)
         val index = FileInputStream(indexFile).use { ThirdPartyLicensePolicy.loadIndex(it) }
         assertEquals(45, index.components.size)
-        assertEquals(117, index.components.sumOf { it.artifacts.size })
+        val coordinates = index.components.flatMap { it.artifacts }
+        assertEquals(119, coordinates.size)
+        assertEquals(119, coordinates.map { it.substringBeforeLast(':') }.toSet().size)
+        assertFalse(coordinates.any { it.startsWith("com.android.tools:desugar_jdk_libs") })
 
         val byName = index.components.associateBy { it.name }
         assertEquals(index.components.size, byName.size)
+        assertRuntimeVersions(byName)
+        assertEquals(
+            mapOf("已核实" to 43, "待核实" to 1, "已核实（非开源）" to 1),
+            ThirdPartyLicensePolicy.statusCounts(index.components).toMap(),
+        )
         val coui = requireNotNull(byName["COUI-Kit"])
         assertEquals("待核实", coui.status)
         assertTrue(coui.license.contains("ColorOS"))
         assertTrue(coui.license.contains("MPL"))
+        assertFalse(ThirdPartyLicensePolicy.isNonOpenSource(coui))
         val gms = requireNotNull(byName["Google Play services"])
-        assertTrue(gms.status.contains("非开源"))
+        assertEquals("已核实（非开源）", gms.status)
         assertTrue(gms.license.contains("Android Software Development Kit License"))
+        assertTrue(ThirdPartyLicensePolicy.isNonOpenSource(gms))
+        val mail = byName.getValue("Jakarta Mail for Android")
+        assertEquals("1.6.8", mail.version)
+        assertEquals(listOf("com.sun.mail:android-mail:1.6.8"), mail.artifacts)
+        assertEquals("Eclipse Public License 2.0 OR GNU GPL 2.0 with Classpath Exception", mail.license)
         val activation = requireNotNull(byName["Jakarta Activation for Android"])
-        assertEquals("1.6.7", activation.version)
-        assertEquals(
-            listOf("com.sun.mail:android-activation:1.6.7"),
-            activation.artifacts,
-        )
+        assertEquals("1.6.8", activation.version)
+        assertEquals(listOf("com.sun.mail:android-activation:1.6.8"), activation.artifacts)
+        assertEquals("Eclipse Distribution License v1.0 (BSD-3-Clause)", activation.license)
+        assertSupplementalDocuments(byName)
 
         var documentRefs = 0
+        val documentPaths = mutableSetOf<String>()
         for (component in index.components) {
+            if (component != gms) {
+                for (coordinate in component.artifacts) {
+                    assertEquals(coordinate, component.version, coordinate.substringAfterLast(':'))
+                }
+            }
             for (document in component.documents) {
+                documentPaths.add(document.assetPath)
                 ThirdPartyLicensePolicy.validateDocumentAssetPath(document.assetPath)
                 val file = File(assetsRoot, document.assetPath)
                 assertTrue("missing document ${document.assetPath}", file.isFile)
@@ -446,6 +540,7 @@ class ThirdPartyLicensePolicyTest {
                 documentRefs++
             }
         }
-        assertEquals(107, documentRefs)
+        assertEquals(121, documentRefs)
+        assertEquals(51, documentPaths.size)
     }
 }

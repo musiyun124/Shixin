@@ -8,7 +8,6 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
-import org.junit.Assume.assumeTrue
 import org.junit.Test
 
 class ThirdPartyLicensePresentationTest {
@@ -18,7 +17,8 @@ class ThirdPartyLicensePresentationTest {
     private val eplUrl = "https://spdx.org/licenses/EPL-2.0.html"
     private val gplClasspathUrl =
         "https://spdx.org/licenses/GPL-2.0-with-classpath-exception.html"
-    private val bsdUrl = "https://spdx.org/licenses/BSD-3-Clause.html"
+    private val bsd2Url = "https://spdx.org/licenses/BSD-2-Clause.html"
+    private val bsd3Url = "https://spdx.org/licenses/BSD-3-Clause.html"
     private val bslUrl = "https://spdx.org/licenses/BSL-1.0.html"
     private val googleTermsUrl = "https://developer.android.com/studio/terms.html"
 
@@ -28,9 +28,20 @@ class ThirdPartyLicensePresentationTest {
         mplUrl,
         eplUrl,
         gplClasspathUrl,
-        bsdUrl,
+        bsd2Url,
+        bsd3Url,
         bslUrl,
         googleTermsUrl,
+    )
+
+    private val jacksonLicense =
+        "Apache License 2.0（内含 FastDoubleParser、fast_float、Schubfach、jsoniter-scala MIT，" +
+            "fast_double_parser Boost Software License 1.0，bigint BSD-2-Clause）"
+    private val expectedJacksonLinks = listOf(
+        "Apache-2.0" to apacheUrl,
+        "MIT（FastDoubleParser、fast_float、Schubfach、jsoniter-scala）" to mitUrl,
+        "BSL-1.0（fast_double_parser）" to bslUrl,
+        "BSD-2-Clause（bigint）" to bsd2Url,
     )
 
     private val couiLicense =
@@ -285,8 +296,6 @@ class ThirdPartyLicensePresentationTest {
 
     @Test
     fun longLicenseSummariesStayConciseAndKeepFullComponentDetails() {
-        val jacksonLicense =
-            "Apache License 2.0（内含 FastDoubleParser MIT、fast_double_parser Boost Software License 1.0 及第三方声明）"
         val kotlinLicense =
             "Apache License 2.0（含 GWT/Guava Apache 2.0、ThreeTenBP BSD-3-Clause、Boost Software License 1.0 第三方部分）"
         val mailLicense =
@@ -300,8 +309,8 @@ class ThirdPartyLicensePresentationTest {
             index(
                 component(
                     name = "Jackson Core",
-                    version = "2.20.1",
-                    artifacts = listOf("com.fasterxml.jackson.core:jackson-core:2.20.1"),
+                    version = "2.23.1",
+                    artifacts = listOf("com.fasterxml.jackson.core:jackson-core:2.23.1"),
                     license = jacksonLicense,
                     documents = documents,
                 ),
@@ -324,19 +333,17 @@ class ThirdPartyLicensePresentationTest {
             )
         ).associateBy { it.id }
 
-        val jackson = items.getValue("com.fasterxml.jackson.core:jackson-core:2.20.1")
+        val jackson = items.getValue("com.fasterxml.jackson.core:jackson-core:2.23.1")
         assertEquals("Apache License 2.0 · 含第三方许可", jackson.licenseSummary)
         assertFalse(jackson.licenseSummary.contains("FastDoubleParser"))
         assertEquals(jacksonLicense, jackson.component.license)
         assertEquals(documents, jackson.component.documents)
-        assertEquals(
-            listOf(
-                "Apache-2.0" to apacheUrl,
-                "MIT（FastDoubleParser）" to mitUrl,
-                "BSL-1.0（fast_double_parser）" to bslUrl,
-            ),
-            ThirdPartyLicensePresentation.licenseLinks(jackson.component),
-        )
+        assertEquals(expectedJacksonLinks, ThirdPartyLicensePresentation.licenseLinks(jackson.component))
+
+        val unknown = jackson.component.copy(license = "$jacksonLicense OR Custom Terms")
+        val unknownItem = ThirdPartyLicensePresentation.libraries(index(unknown)).single()
+        assertEquals(unknown.license, unknownItem.licenseSummary)
+        assertTrue(ThirdPartyLicensePresentation.licenseLinks(unknown).isEmpty())
 
         val kotlin = items.getValue("org.jetbrains.kotlin:kotlin-stdlib:2.4.20")
         assertEquals("Apache License 2.0 · 含第三方许可", kotlin.licenseSummary)
@@ -482,23 +489,14 @@ class ThirdPartyLicensePresentationTest {
             linksFor("Eclipse Public License 2.0 OR GNU GPL 2.0 with Classpath Exception"),
         )
         assertEquals(
-            listOf("BSD-3-Clause（EDL-1.0）" to bsdUrl),
+            listOf("BSD-3-Clause（EDL-1.0）" to bsd3Url),
             linksFor("Eclipse Distribution License v1.0 (BSD-3-Clause)"),
         )
+        assertEquals(expectedJacksonLinks, linksFor(jacksonLicense))
         assertEquals(
             listOf(
                 "Apache-2.0" to apacheUrl,
-                "MIT（FastDoubleParser）" to mitUrl,
-                "BSL-1.0（fast_double_parser）" to bslUrl,
-            ),
-            linksFor(
-                "Apache License 2.0（内含 FastDoubleParser MIT、fast_double_parser Boost Software License 1.0 及第三方声明）"
-            ),
-        )
-        assertEquals(
-            listOf(
-                "Apache-2.0" to apacheUrl,
-                "BSD-3-Clause（ThreeTenBP）" to bsdUrl,
+                "BSD-3-Clause（ThreeTenBP）" to bsd3Url,
                 "BSL-1.0（Boost）" to bslUrl,
             ),
             linksFor(
@@ -595,23 +593,26 @@ class ThirdPartyLicensePresentationTest {
 
     @Test
     fun realIndexAssetContractCoversEveryArtifactAndDocument() {
-        val assetsRoot = listOf(
+        val root = listOf(
             File("src/main/assets"),
             File("app/src/main/assets"),
         ).firstOrNull { File(it, ThirdPartyLicensePolicy.INDEX_ASSET_PATH).isFile }
-        assumeTrue("real assets directory not found from ${File(".").absolutePath}", assetsRoot != null)
-        val root = assetsRoot!!
+            ?: error("real assets directory not found from ${File(".").absolutePath}")
         val licenseIndex = FileInputStream(File(root, ThirdPartyLicensePolicy.INDEX_ASSET_PATH)).use {
             ThirdPartyLicensePolicy.loadIndex(it)
         }
         assertEquals(45, licenseIndex.components.size)
+        val documentPaths = licenseIndex.components.flatMap { it.documents }.map { it.assetPath }
+        assertEquals(121, documentPaths.size)
+        assertEquals(51, documentPaths.toSet().size)
         val expectedCoordinates = licenseIndex.components.flatMap { it.artifacts }
-        assertEquals(117, expectedCoordinates.size)
-        assertEquals(117, expectedCoordinates.toSet().size)
+        assertEquals(119, expectedCoordinates.size)
+        assertEquals(119, expectedCoordinates.toSet().size)
 
         val items = ThirdPartyLicensePresentation.libraries(licenseIndex)
-        assertEquals(117, items.size)
-        assertEquals(117, items.map { it.id }.toSet().size)
+        assertEquals(119, items.size)
+        assertEquals(119, items.map { it.id }.toSet().size)
+        assertEquals(119, items.map { it.name.lowercase(Locale.ROOT) }.toSet().size)
         assertEquals(expectedCoordinates.toSet(), items.map { it.id }.toSet())
 
         val componentByCoordinate = HashMap<String, ThirdPartyComponent>()
@@ -650,36 +651,48 @@ class ThirdPartyLicensePresentationTest {
         assertEquals(12, composeUiItems.size)
         assertEquals(
             "Compose UI",
-            composeUiItems.single { it.id == "androidx.compose.ui:ui:1.13.0" }.name,
+            composeUiItems.single { it.id == "androidx.compose.ui:ui:1.13.1" }.name,
         )
         assertEquals(
             "Compose UI Android",
-            composeUiItems.single { it.id == "androidx.compose.ui:ui-android:1.13.0" }.name,
+            composeUiItems.single { it.id == "androidx.compose.ui:ui-android:1.13.1" }.name,
         )
         assertEquals(
             "Compose Animation Core",
             items.single {
-                it.id == "androidx.compose.animation:animation-core:1.13.0"
+                it.id == "androidx.compose.animation:animation-core:1.13.1"
             }.name,
         )
-        assertEquals(117, items.map { it.name }.toSet().size)
+        assertEquals(
+            mapOf(
+                "androidx.compose.material3:material3:1.5.0" to "Compose Material3",
+                "androidx.compose.material3:material3-android:1.5.0" to "Compose Material3 Android",
+                "androidx.compose.material3:material3-ripple:1.5.0" to "Compose Material3 Ripple",
+                "androidx.compose.material3:material3-ripple-android:1.5.0" to "Compose Material3 Ripple Android",
+            ),
+            items.filter { it.component.name == "AndroidX Compose Material3" }.associate { it.id to it.name },
+        )
+        assertEquals(
+            mapOf(
+                "androidx.compose.material:material-ripple:1.13.1" to "Compose Material Ripple",
+                "androidx.compose.material:material-ripple-android:1.13.1" to "Compose Material Ripple Android",
+            ),
+            items.filter { it.component.name == "AndroidX Compose Material Ripple" }.associate { it.id to it.name },
+        )
+
         val jackson = items.single {
-            it.id == "com.fasterxml.jackson.core:jackson-core:2.20.1"
+            it.id == "com.fasterxml.jackson.core:jackson-core:2.23.1"
         }
         assertEquals("Apache License 2.0 · 含第三方许可", jackson.licenseSummary)
-        assertTrue(jackson.component.license.contains("FastDoubleParser"))
-        val jacksonLinks = ThirdPartyLicensePresentation.licenseLinks(jackson.component)
-        assertTrue(jacksonLinks.isNotEmpty())
-        assertEquals(
-            listOf(
-                "Apache-2.0" to apacheUrl,
-                "MIT（FastDoubleParser）" to mitUrl,
-                "BSL-1.0（fast_double_parser）" to bslUrl,
-            ),
-            jacksonLinks,
-        )
+        assertEquals(jacksonLicense, jackson.component.license)
+        assertEquals(expectedJacksonLinks, ThirdPartyLicensePresentation.licenseLinks(jackson.component))
+
+        val jsoup = items.single { it.id == "org.jsoup:jsoup:1.24.1" }
+        assertEquals("MIT", jsoup.licenseSummary)
+        assertEquals(listOf("MIT" to mitUrl), ThirdPartyLicensePresentation.licenseLinks(jsoup.component))
+
         val kotlinStdlib = items.single {
-            it.id == "org.jetbrains.kotlin:kotlin-stdlib:2.4.20"
+            it.id == "org.jetbrains.kotlin:kotlin-stdlib:2.5.0"
         }
         assertEquals("Apache License 2.0 · 含第三方许可", kotlinStdlib.licenseSummary)
         assertTrue(kotlinStdlib.component.license.contains("ThreeTenBP"))
@@ -688,7 +701,7 @@ class ThirdPartyLicensePresentationTest {
         assertEquals(
             listOf(
                 "Apache-2.0" to apacheUrl,
-                "BSD-3-Clause（ThreeTenBP）" to bsdUrl,
+                "BSD-3-Clause（ThreeTenBP）" to bsd3Url,
                 "BSL-1.0（Boost）" to bslUrl,
             ),
             kotlinLinks,
@@ -697,6 +710,7 @@ class ThirdPartyLicensePresentationTest {
         val coui = items.single { it.id == "io.github.itoseo:coui:17.0.3" }
         assertEquals("COUI-Kit", coui.name)
         assertEquals("17.0.3", coui.version)
+        assertEquals(couiLicense, coui.component.license)
         assertEquals("MPL-2.0 · 资源授权待核实", coui.licenseSummary)
         assertEquals(
             listOf("MPL-2.0（仅 COUI 自有源码）" to mplUrl),
@@ -706,10 +720,19 @@ class ThirdPartyLicensePresentationTest {
         val googleItems = items.filter { it.component.name == "Google Play services" }
         assertEquals(7, googleItems.size)
         assertEquals(
-            setOf("18.0.2", "18.0.10", "22.0.0", "18.5.0", "18.9.0", "20.0.1", "18.2.0"),
-            googleItems.map { it.version }.toSet(),
+            setOf(
+                "com.google.android.gms:play-services-auth:22.0.0",
+                "com.google.android.gms:play-services-auth-api-phone:18.0.2",
+                "com.google.android.gms:play-services-auth-base:18.0.10",
+                "com.google.android.gms:play-services-base:18.5.0",
+                "com.google.android.gms:play-services-basement:18.9.0",
+                "com.google.android.gms:play-services-fido:20.0.1",
+                "com.google.android.gms:play-services-tasks:18.2.0",
+            ),
+            googleItems.map { it.id }.toSet(),
         )
         googleItems.forEach { item ->
+            assertEquals(googleLicense, item.component.license)
             assertEquals("专有许可 · 非开源", item.licenseSummary)
             assertEquals("多版本（见 artifacts）", item.component.version)
             assertEquals(
@@ -720,6 +743,7 @@ class ThirdPartyLicensePresentationTest {
 
         for (component in licenseIndex.components) {
             val links = ThirdPartyLicensePresentation.licenseLinks(component)
+            assertTrue("missing license link for ${component.name}", links.isNotEmpty())
             links.forEach { (label, url) ->
                 assertTrue(label.isNotBlank())
                 assertTrue("unexpected URL $url", url in authoritativeUrls)

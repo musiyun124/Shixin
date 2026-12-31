@@ -7,3 +7,7 @@
 *.properties text eol=lf
 *.md text eol=lf
 gradlew text eol=lf
+
+# Preserve upstream whitespace verbatim; tools/verify-third-party.py pins both SHA-256 digests.
+app/src/main/assets/third_party/licenses/jackson-core/FastDoubleParser-LICENSE.txt eol=lf whitespace=-blank-at-eof
+app/src/main/assets/third_party/licenses/desugar/ADDITIONAL_LICENSE_INFO.txt eol=lf whitespace=-blank-at-eol
