@@ -4,7 +4,8 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 import org.json.JSONObject
 
-internal data class EditDraft(val account:Account, val draft:Draft)
+// Only entries loaded from the vault (or a successful commit) have a stored source.
+internal data class EditDraft(val account: Account, val draft: Draft, val persisted: Boolean = false)
 internal fun Draft.serialize():String = JSONObject().put("to",to).put("cc",cc).put("bcc",bcc)
     .put("subject",subject).put("body",body).put("parent",parent).put("pending",uncertain)
     .put("files", org.json.JSONArray().apply {
@@ -23,7 +24,7 @@ internal fun parseDraft(id:String,data:String):Draft {
 }
 internal fun LocalVault.drafts(account:Account) = refs(account.owner, LocalVault.DRAFT).mapNotNull { id ->
     val data=read(account.owner,LocalVault.DRAFT,id) ?: return@mapNotNull null
-    EditDraft(account,parseDraft(id,data))
+    EditDraft(account, parseDraft(id, data), persisted = true)
 }
 internal fun LocalVault.storeDraft(account:Account,d:Draft) {
     write(account.owner, LocalVault.DRAFT,d.id,d.serialize())

@@ -28,94 +28,122 @@ internal val Draft.fileKind get() = "draft-files-$id"
 private fun FileSpec.ref(i: Int) = "$id.$i"
 private val FileSpec.blocks get() = (size + BLOCK - 1) / BLOCK
 
-internal fun LocalVault.changeDraftFiles(acc: Account, before: Draft, after: Draft, added: List<MailFile>) {
-    require(after.id == before.id)
-    validateFiles(after.files)
-    val old = before.files.associateBy { it.id }
-    val keep = after.files.map { it.id }.toSet()
-    require(after.files.filterNot { old[it.id] == it } == added.map { it.spec })
-    atomic {
-        for (file in added) {
-            val spec = file.spec
-            for (i in 0 until spec.blocks) {
-                val data = file.bytes.copyOfRange(i * BLOCK, minOf((i+1)*BLOCK,spec.size))
-                write(acc.owner,after.fileKind,spec.ref(i),Base64.getEncoder().encodeToString(data))
-            }
-        }
-        for (spec in before.files) if (spec.id !in keep) {
-            for (i in 0 until spec.blocks) delete(acc.owner,after.fileKind,spec.ref(i))
-        }
-        if (after.blank) delete(acc.owner,LocalVault.DRAFT,after.id) else storeDraft(acc,after)
-    }
+// Only row IO is platform-specific. The editor and offline tests share the transaction,
+// source comparison, file selection, chunk validation and cleanup below.
+internal interface DraftRows {
+    fun <T> atomic(action: () -> T): T
+    fun read(owner: String, kind: String, ref: String): String?
+    fun write(owner: String, kind: String, ref: String, value: String)
+    fun delete(owner: String, kind: String, ref: String)
+    fun removeKind(owner: String, kind: String)
+    fun hasRows(owner: String, kind: String): Boolean
 }
 
-internal fun LocalVault.commitDraft(acc:Account, storedFiles:List<FileSpec>, after:Draft, added:List<MailFile>) {
-    validateFiles(after.files)
-    val keep=after.files.map{it.id}.toSet()
-    atomic {
-        for(file in added) if(file.spec.id in keep) {
-            val spec=file.spec
-            for(i in 0 until spec.blocks) {
-                val data=file.bytes.copyOfRange(i*BLOCK,minOf((i+1)*BLOCK,spec.size))
-                write(acc.owner,after.fileKind,spec.ref(i),Base64.getEncoder().encodeToString(data))
-            }
-        }
-        for(spec in storedFiles) if(spec.id !in keep) {
-            for(i in 0 until spec.blocks) delete(acc.owner,after.fileKind,spec.ref(i))
-        }
-        if(after.blank) delete(acc.owner,LocalVault.DRAFT,after.id) else storeDraft(acc,after)
-    }
+internal class VaultDraftRows(private val vault: LocalVault) : DraftRows {
+    override fun <T> atomic(action: () -> T) = vault.atomic(action)
+    override fun read(owner: String, kind: String, ref: String) = vault.read(owner, kind, ref)
+    override fun write(owner: String, kind: String, ref: String, value: String) = vault.write(owner, kind, ref, value)
+    override fun delete(owner: String, kind: String, ref: String) { val _ = vault.delete(owner, kind, ref) }
+    override fun removeKind(owner: String, kind: String) { val _ = vault.removeKind(owner, kind) }
+    override fun hasRows(owner: String, kind: String) = vault.refs(owner, kind).isNotEmpty()
 }
 
-internal fun LocalVault.loadDraftFiles(acc: Account, draft: Draft): List<MailFile> {
+private fun FileSpec.decodeBlock(encoded: String, index: Int): ByteArray {
+    val part = Base64.getDecoder().decode(encoded)
+    if (part.size != minOf(BLOCK, size - index * BLOCK)) throw FileUnavailable()
+    return part
+}
+
+internal fun DraftRows.loadDraftFiles(acc: Account, draft: Draft): List<MailFile> {
     if (draft.files.isEmpty()) return emptyList()
     validateFiles(draft.files)
     return draft.files.map { spec ->
         val bytes = ByteArray(spec.size)
         for (i in 0 until spec.blocks) {
-            val encoded = read(acc.owner,draft.fileKind,spec.ref(i)) ?: throw FileUnavailable()
-            val part = Base64.getDecoder().decode(encoded)
-            if (part.size != minOf(BLOCK, spec.size - i*BLOCK)) throw FileUnavailable()
-            part.copyInto(bytes,i*BLOCK)
+            val encoded = read(acc.owner, draft.fileKind, spec.ref(i)) ?: throw FileUnavailable()
+            val _ = spec.decodeBlock(encoded, i).copyInto(bytes, i * BLOCK)
         }
-        MailFile(spec,bytes)
+        MailFile(spec, bytes)
     }
 }
 
-// Move a stored draft and every attachment block to another account owner in a
-// single transaction. Pending in-memory files are written directly to the target
-// while stored blocks are copied from the source owner. Any failure rolls back
-// the whole transaction, leaving the original draft intact and the target clean.
-internal fun LocalVault.moveDraft(
-    from: Account,
-    to: Account,
-    draft: Draft,
-    pending: List<MailFile> = emptyList()
+internal fun LocalVault.loadDraftFiles(acc: Account, draft: Draft) = VaultDraftRows(this).loadDraftFiles(acc, draft)
+
+// Caller owns one transaction. Never copy removed files or replace a retained block
+// with a pending one. A cross-owner copy re-encrypts one verified block at a time.
+private fun DraftRows.writeDraft(
+    source: String, target: String, storedFiles: List<FileSpec>, after: Draft, added: List<MailFile>
 ) {
-    if (from.owner == to.owner) return
-    validateFiles(draft.files)
-    val pendingById = pending.associateBy { it.spec.id }
-    atomic {
-        removeKind(to.owner, draft.fileKind)
-        delete(to.owner, LocalVault.DRAFT, draft.id)
-        for (spec in draft.files) {
-            val pendingFile = pendingById[spec.id]?.takeIf { it.spec == spec }
-            if (pendingFile != null) {
-                for (i in 0 until spec.blocks) {
-                    val data = pendingFile.bytes.copyOfRange(i * BLOCK, minOf((i + 1) * BLOCK, spec.size))
-                    write(to.owner, draft.fileKind, spec.ref(i), Base64.getEncoder().encodeToString(data))
-                }
-            } else {
-                for (i in 0 until spec.blocks) {
-                    val encoded = read(from.owner, draft.fileKind, spec.ref(i)) ?: throw FileUnavailable()
-                    val part = Base64.getDecoder().decode(encoded)
-                    if (part.size != minOf(BLOCK, spec.size - i * BLOCK)) throw FileUnavailable()
-                    write(to.owner, draft.fileKind, spec.ref(i), encoded)
-                }
+    validateFiles(storedFiles)
+    validateFiles(after.files)
+    val old = storedFiles.associateBy { it.id }
+    val pending = added.associateBy { it.spec.id }
+    for (spec in after.files) {
+        val retained = old[spec.id]
+        if (retained != null) {
+            require(retained == spec)
+            if (source == target) continue
+            for (i in 0 until spec.blocks) {
+                val encoded = read(source, after.fileKind, spec.ref(i)) ?: throw FileUnavailable()
+                val _ = spec.decodeBlock(encoded, i)
+                write(target, after.fileKind, spec.ref(i), encoded)
+            }
+        } else {
+            val file = pending[spec.id]?.takeIf { it.spec == spec } ?: throw FileUnavailable()
+            for (i in 0 until spec.blocks) {
+                val data = file.bytes.copyOfRange(i * BLOCK, minOf((i + 1) * BLOCK, spec.size))
+                write(target, after.fileKind, spec.ref(i), Base64.getEncoder().encodeToString(data))
             }
         }
-        if (!draft.blank) storeDraft(to, draft)
-        removeKind(from.owner, draft.fileKind)
-        delete(from.owner, LocalVault.DRAFT, draft.id)
     }
+    if (after.blank) delete(target, LocalVault.DRAFT, after.id)
+    else write(target, LocalVault.DRAFT, after.id, after.serialize())
+    if (source != target) {
+        removeKind(source, after.fileKind)
+        delete(source, LocalVault.DRAFT, after.id)
+    } else {
+        val keep = after.files.map { it.id }.toSet()
+        for (spec in storedFiles) if (spec.id !in keep) {
+            for (i in 0 until spec.blocks) delete(source, after.fileKind, spec.ref(i))
+        }
+    }
+}
+
+// A missing/stale source is not a new draft. Check both namespaces before changing
+// either; even an orphaned target block must not be overwritten by a migration.
+internal fun DraftRows.commitDraft(
+    from: Account?, expected: Draft?, to: Account, after: Draft, added: List<MailFile>,
+    checkCurrent: () -> Unit
+) {
+    val source = from?.owner
+    val target = to.owner
+    atomic {
+        checkCurrent()
+        val before = source?.let {
+            parseDraft(after.id, checkNotNull(read(it, LocalVault.DRAFT, after.id)))
+        }
+        if (expected != null) check(before == expected)
+        if (source != target) {
+            check(read(target, LocalVault.DRAFT, after.id) == null && !hasRows(target, after.fileKind))
+        }
+        writeDraft(source ?: target, target, before?.files.orEmpty(), after, added)
+        checkCurrent()
+    }
+}
+
+internal fun LocalVault.changeDraftFiles(acc: Account, before: Draft, after: Draft, added: List<MailFile>) {
+    require(after.id == before.id)
+    val old = before.files.associateBy { it.id }
+    require(after.files.filterNot { old[it.id] == it } == added.map { it.spec })
+    commitDraft(acc, before.files, after, added)
+}
+
+internal fun LocalVault.commitDraft(acc: Account, storedFiles: List<FileSpec>, after: Draft, added: List<MailFile>) {
+    val rows = VaultDraftRows(this)
+    rows.atomic { rows.writeDraft(acc.owner, acc.owner, storedFiles, after, added) }
+}
+
+internal fun LocalVault.moveDraft(from: Account, to: Account, draft: Draft, pending: List<MailFile> = emptyList()) {
+    if (from.owner == to.owner) return
+    VaultDraftRows(this).commitDraft(from, null, to, draft, pending) {}
 }

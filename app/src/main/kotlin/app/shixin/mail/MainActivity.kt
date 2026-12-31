@@ -891,21 +891,30 @@ class MainActivity: ComponentActivity(){
        if(pendingRefresh>0 && ready && !busy && entryState==AppEntryState.MAIN) sync()
    }
    var editor by remember { mutableStateOf<EditDraft?>(null) }
-   var folderConfirm by remember { mutableStateOf<Pair<FolderAction,List<FolderMessage>>?>(null) }
-   var folderBusy by remember { mutableStateOf(false) }
-   var folderProgress by remember { mutableStateOf("") }
-   var localDrafts by remember { mutableStateOf(emptyList<EditDraft>()) }
-   var draftConfirm by remember { mutableStateOf<Pair<List<EditDraft>,List<FolderMessage>>?>(null) }
-   LaunchedEffect(filter,editor,page,accounts){
-       if(page==0 && filter==MailTab.DRAFTS){
-           localDrafts=withContext(Dispatchers.IO){runCatching{accounts.flatMap{vault.drafts(it)}}.getOrDefault(emptyList())}
-       }else if(filter!=MailTab.DRAFTS) localDrafts=emptyList()
-   }
-   val feed=rememberFolderFeed(stores,vault,visible,filter,count,page==0 && !busy && entryState==AppEntryState.MAIN)
+   val folderTab=filter
+   val folderSearch=search
+   val folderLimit=count
+   val folderMailbox=if(folderTab.remote) remember(scopeSlot,visible){draftScope(scopeSlot,visible)} else null
+   val draftMailbox=if(folderTab==MailTab.DRAFTS) folderMailbox else null
+   val folderHome=entryState==AppEntryState.MAIN && page==0 && open==0L && editor==null && stack.lastOrNull()=="home"
+   val activeDrafts=if(folderHome) draftMailbox else null
+   var draftRefresh by remember(activeDrafts){mutableIntStateOf(0)}
+   val draftRevision=draftRefresh
+   val draftSource=rememberDraftSource(activeDrafts,visible,vault,draftRevision)
+   val loadedDrafts=draftSource.value
+   val feed=key(draftMailbox){rememberFolderFeed(stores,vault,visible,folderTab,folderLimit,page==0 && !busy && entryState==AppEntryState.MAIN)}
+   val latestFeed by rememberUpdatedState(feed)
    val folderItem=feed.current
-   val query=search.trim()
-   val mailResults = rememberMailResults(scopeLetters, feed.pages, filter, query, groupBySubject, contactBook, stores)
-   val folderResults = if (filter.remote) mailResults?.folder.orEmpty() else emptyList()
+   val folderPages=feed.pages
+   val query=folderSearch.trim()
+   val mailResults = rememberMailResults(if(draftMailbox==null) scopeLetters else emptyList(), folderPages, folderTab, query, groupBySubject, contactBook, stores)
+   val draftRows=rememberDraftSelection(activeDrafts,loadedDrafts?.rows,query,mailResults)
+   val localDrafts=draftRows?.locals.orEmpty()
+   val folderResults = when {
+       draftMailbox!=null -> draftRows?.remotes.orEmpty()
+       folderTab.remote -> mailResults?.folder.orEmpty()
+       else -> emptyList()
+   }
    val groups = when {
        filter.remote -> mailResults?.groups.orEmpty()
        query.isEmpty() -> localPageData?.groups.orEmpty()
@@ -963,18 +972,41 @@ class MainActivity: ComponentActivity(){
    }
    var tray by remember(inbox,scopeSlot,filter,search,busy,selecting){mutableStateOf<RevealedMail?>(null)}
    var toTrash by remember(inbox,scopeSlot,filter,search){mutableStateOf<List<Letter>>(emptyList())}
-   var remoteSelection by remember(inbox,scopeSlot,filter,search){mutableStateOf<Set<String>?>(null)}
-   val remoteSelecting=filter.remote && remoteSelection!=null
+   // A fresh token even on A -> B -> A: retired dialogs and delayed row callbacks
+   // cannot target the new visit, nor publish a failure into its selection.
+   val folderVisit=remember(folderHome,folderMailbox,feed,folderSearch,draftSource){Any()}
+   val latestVisit by rememberUpdatedState(folderVisit)
+   var folderConfirm by remember(folderVisit){mutableStateOf<Pair<FolderAction,List<FolderMessage>>?>(null)}
+   var folderBusy by remember(entryState){mutableStateOf(false)}
+   var folderProgress by remember(folderVisit){mutableStateOf("")}
+   var remoteSelection by remember(folderVisit){mutableStateOf<Set<String>?>(null)}
+   val picked=remoteSelection
+   val chosenDrafts=remember(draftRows,picked){draftRows?.confirm(picked.orEmpty())}
+   // Keep failed keys while the same search is recomputed, but never act on them until validated.
+   val draftPending=draftMailbox!=null && draftRows==null
+   val stalePick=draftRows!=null && !picked.isNullOrEmpty() && chosenDrafts==null
+   if(stalePick) SideEffect{if(remoteSelection==picked)remoteSelection=null}
+   val remoteSelecting=folderTab.remote && picked!=null && !stalePick
    val remoteSel=selecting || remoteSelecting
-   val chosenRemote=remember(folderResults,remoteSelection){folderResults.filter{it.key in remoteSelection.orEmpty()}}
-   val chosenLocal=remember(localDrafts,remoteSelection){localDrafts.filter{localDraftKey(it) in remoteSelection.orEmpty()}}
-   val remoteAllKeys=remember(folderResults,localDrafts,filter){
-       linkedSetOf<String>().apply{
-           addAll(folderResults.map{it.key})
-           if(filter==MailTab.DRAFTS) addAll(localDrafts.map{localDraftKey(it)})
-       }
+   val chosenRemote=if(draftMailbox!=null) chosenDrafts?.remotes.orEmpty() else remember(folderResults,picked){folderResults.filter{it.key in picked.orEmpty()}}
+   val chosenLocal=chosenDrafts?.locals.orEmpty()
+   val remoteAllKeys=draftRows?.allKeys ?: remember(folderResults){folderResults.mapTo(linkedSetOf()){it.key}}
+   val confirmation=remember(folderVisit,draftRows?.version,picked){mutableStateOf<DraftDeletion?>(null)}
+   var draftConfirm by confirmation
+   val latestConfirmation by rememberUpdatedState(confirmation)
+   var folderTray by remember(folderVisit,busy,remoteSelecting){mutableStateOf<RevealedMail?>(null)}
+   // The feed outlives searches. Only completed server mutations may cross visits.
+   fun currentFeed():Boolean {
+       if(latestFeed!==feed || filter!=folderTab || count!=folderLimit || !ready)return false
+       val now=snapshot.accounts
+       return now.isNotEmpty() && validMailboxScope(now,selected)==scopeSlot &&
+           folderMailbox==draftScope(scopeSlot,now)
    }
-   var folderTray by remember(inbox,scopeSlot,filter,search,busy,remoteSelecting){mutableStateOf<RevealedMail?>(null)}
+   fun currentVisit():Boolean = latestVisit===folderVisit && search==folderSearch && draftRefresh==draftRevision &&
+       page==0 && open==0L && editor==null && stack.lastOrNull()=="home" && currentFeed()
+   fun currentRows():Boolean = currentVisit() && (draftMailbox==null ||
+       (draftRows!=null && !stalePick && latestConfirmation===confirmation && remoteSelection==picked &&
+           draftSource.value===loadedDrafts && feed.pages===folderPages))
    var processed by remember{mutableIntStateOf(0)}
    LaunchedEffect(list){snapshotFlow{list.isScrollInProgress}.collect{if(it)tray=null}}
    BackHandler(enabled = entryState==AppEntryState.MAIN && inbox && (selecting || tray!=null)){
@@ -1020,7 +1052,7 @@ class MainActivity: ComponentActivity(){
            processed = 0
            folderBusy = false
            folderProgress = ""
-           localDrafts = emptyList()
+           draftSource.value = null
            pendingRefresh = 0
            pendingOpen.value = null
            feed.current = null
@@ -1116,8 +1148,11 @@ class MainActivity: ComponentActivity(){
        open=x.identity
        push("reader")
    }
-   fun runFolderActionNow(items:List<FolderMessage>, action:FolderAction){
-       if(folderBusy || items.isEmpty())return
+   fun runFolderActionNow(items:List<FolderMessage>, action:FolderAction, request:DraftDeletion?=null){
+       if(folderBusy || !currentRows())return
+       if(folderTab==MailTab.DRAFTS){
+           if(request==null || action!=FolderAction.DELETE || !request.matches(draftRows,remoteSelection))return
+       }else if(items.isEmpty() || request!=null)return
        val server=when(action){
            FolderAction.READ->FolderServerAction.READ
            FolderAction.UNREAD->FolderServerAction.UNREAD
@@ -1128,57 +1163,95 @@ class MainActivity: ComponentActivity(){
            FolderAction.RESTORE->FolderServerAction.RESTORE
            FolderAction.UNSPAM->FolderServerAction.UNSPAM
        }
-       folderBusy=true;folderProgress="正在处理 ${items.size} 封邮件…"
+       val targets=request?.remotes ?: items
+       folderBusy=true;folderProgress=if(request!=null) "正在删除草稿…" else "正在处理 ${targets.size} 封邮件…"
        scope.launch {
            try{
-               val result=withContext(Dispatchers.IO){runFolderServerAction(applicationContext,stores,accounts,filter,items,server){}}
-               val okKeys=items.map{it.key}.toSet()-result.failed
-               feed.applyAction(okKeys,action)
-               if(okKeys.isNotEmpty()) withContext(Dispatchers.IO){
-                   visible.forEach{ acc-> feed.pages[acc.slot]?.let{ page-> saveFolderCache(vault,acc,filter,count,page) } }
+               val result=withContext(Dispatchers.IO){
+                   fun send(rows:List<FolderMessage>)=runFolderServerAction(applicationContext,stores,visible,folderTab,rows,server){}
+                   if(request==null){
+                       ensureActive()
+                       check(currentVisit())
+                       send(targets)
+                   }else request.execute(
+                       current={
+                           val owners=draftScope(scopeSlot,stores.headers())
+                           ensureActive()
+                           owners==request.version.scope && currentRows() && request.matches(draftRows,remoteSelection)
+                       },
+                       commitLocal={stores.deleteConfirmedDrafts(vault,request){ensureActive();currentRows()}},
+                       deleteServer={rows->send(rows)}
+                   )
                }
-               if(result.failed.isNotEmpty()){
-                   note=result.reason.ifBlank{"部分邮件操作失败，请刷新后重试"}
-                   remoteSelection=result.failed
-               }else{
-                   note=when(action){
-                       FolderAction.RESTORE->"已还原到收件箱"
-                       FolderAction.UNSPAM->"已移回收件箱"
-                       else->""
-                   };remoteSelection=null
+               if(request!=null && request.locals.isNotEmpty() && loadedDrafts!=null && draftSource.value===loadedDrafts){
+                   // The source can be shared by successive queries, never by another mailbox/editor visit.
+                   val gone=request.locals.associate{localDraftKey(it) to it.draft}
+                   draftSource.value=DraftLoad(loadedDrafts.rows.filterNot{gone[localDraftKey(it)]==it.draft})
+               }
+               if(!currentFeed())return@launch
+               val okKeys=targets.map{it.key}.toSet()-result.failed
+               feed.applyAction(okKeys,action)
+               if(currentVisit()){
+                   if(result.failed.isNotEmpty()){
+                       note=result.reason.ifBlank{"部分邮件操作失败，请刷新后重试"}
+                       remoteSelection=result.failed
+                   }else{
+                       note=when(action){
+                           FolderAction.RESTORE->"已还原到收件箱"
+                           FolderAction.UNSPAM->"已移回收件箱"
+                           else->""
+                       };remoteSelection=null
+                   }
+               }
+               if(okKeys.isNotEmpty()){
+                   val updated=feed.pages
+                   val changed=targets.filter{it.key in okKeys}.mapTo(hashSetOf()){it.mail.slot}
+                   withContext(Dispatchers.IO){
+                       for(acc in visible){
+                           if(!currentFeed())break
+                           if(acc.slot !in changed)continue
+                           val page=updated[acc.slot] ?: continue
+                           // The vault owner alone does not distinguish a re-added account.
+                           val cache=stores.db(acc.slot)
+                           cache.withLock {
+                               val info=runCatching{cache.info()}.getOrNull() ?: return@withLock
+                               if(isPublishedAccount(info) && accountIdentity(info)==folderMailbox?.owners?.get(acc.slot) &&
+                                  currentFeed() && feed.pages[acc.slot]===page){
+                                   saveFolderCache(vault,acc,folderTab,folderLimit,page)
+                               }
+                           }
+                       }
+                   }
                }
            }catch(e:CancellationException){throw e}
-           catch(e:Exception){note=e.folderHint()}
-           finally{folderBusy=false;folderProgress=""}
+           catch(e:Exception){
+               if(currentVisit()){
+                   if(request==null)note=e.folderHint()
+                   else{note="草稿已变化或删除失败，请重新选择";draftRefresh++}
+               }
+           }finally{folderBusy=false;folderProgress=""}
        }
    }
-   fun deleteLocalDrafts(entries:List<EditDraft>, remotes:List<FolderMessage> = emptyList()){
-       if(entries.isEmpty()){
-           if(remotes.isNotEmpty()) runFolderActionNow(remotes,FolderAction.DELETE)
-           return
-       }
-       folderBusy=true;folderProgress="正在删除草稿…"
-       scope.launch {
-           try{
-               withContext(Dispatchers.IO){ entries.forEach{ vault.dropDraft(it.account,it.draft) } }
-               val gone=entries.map{localDraftKey(it)}.toSet()
-               localDrafts=localDrafts.filterNot{localDraftKey(it) in gone}
-               remoteSelection=remoteSelection?.minus(gone)?.takeIf{it.isNotEmpty()}
-               note=""
-           }catch(e:CancellationException){throw e}
-           catch(e:Exception){note="删除草稿失败，请重试"}
-           finally{folderBusy=false;folderProgress=""}
-           if(remotes.isNotEmpty()) runFolderActionNow(remotes,FolderAction.DELETE)
+   fun requestDraftDelete(request:DraftDeletion?){
+       if(!folderBusy && currentRows() && request!=null && request.matches(draftRows,remoteSelection)){
+           folderTray=null;draftConfirm=request
        }
    }
    fun requestFolderAction(items:List<FolderMessage>, action:FolderAction){
-       if(folderBusy || (items.isEmpty() && !(filter==MailTab.DRAFTS && chosenLocal.isNotEmpty())))return
-       if(filter==MailTab.DRAFTS && action==FolderAction.DELETE){
-           draftConfirm=chosenLocal to items;return
+       if(folderBusy || !currentRows())return
+       if(folderTab==MailTab.DRAFTS){
+           if(action==FolderAction.DELETE)requestDraftDelete(draftRows?.confirm(picked.orEmpty()))
+           return
        }
        if(items.isEmpty())return
        if(action==FolderAction.TRASH || action==FolderAction.DELETE) folderConfirm=action to items
        else runFolderActionNow(items,action)
+   }
+   fun toggleFolderItem(key:String){
+       if(folderBusy || !currentRows() || key !in remoteAllKeys)return
+       folderTray=null;note=""
+       val cur=remoteSelection.orEmpty()
+       remoteSelection=if(key in cur)cur-key else cur+key
    }
    val render: @Composable (String)->Unit = { route ->
      when(route){
@@ -1204,13 +1277,13 @@ class MainActivity: ComponentActivity(){
        }.then(Modifier.nestedScroll(barScroll)),
         topBar={if(inbox && remoteSel){
          SelectionBar(
-            if(remoteSelecting) remoteSelection.orEmpty().size else chosen.size,
-            if(remoteSelecting) remoteAllKeys.isNotEmpty() && remoteSelection.orEmpty().containsAll(remoteAllKeys)
+            if(remoteSelecting) chosenRemote.size+chosenLocal.size else chosen.size,
+            if(remoteSelecting) remoteAllKeys.isNotEmpty() && picked.orEmpty().containsAll(remoteAllKeys)
             else allIds.isNotEmpty() && chosen.size==allIds.size,
-            if(remoteSelecting) folderBusy else busy && !mailReady,
-            close={if(remoteSelecting){remoteSelection=null;folderTray=null}else{selection=null};note=""},
+            if(remoteSelecting) folderBusy || draftPending else busy && !mailReady,
+            close={if(remoteSelecting){if(!folderBusy && currentVisit()){remoteSelection=null;folderTray=null;note=""}}else{selection=null;note=""}},
             toggleAll={if(remoteSelecting){
-                remoteSelection=if(remoteSelection.orEmpty().containsAll(remoteAllKeys)) emptySet() else remoteAllKeys
+                if(!folderBusy && currentRows())remoteSelection=if(picked.orEmpty().containsAll(remoteAllKeys)) emptySet() else remoteAllKeys
             }else selection=if(chosen.size==allIds.size)emptySet() else allIds})
         }else if(inbox){
          com.itos.coui.topappbar.CollapsingTopAppBar(state=header,searchState=state,title="收件箱"){
@@ -1240,7 +1313,7 @@ class MainActivity: ComponentActivity(){
            if(act==BatchAction.TRASH)toTrash=chosen else batch(chosen,act)
           }
          }else if(inbox && remoteSelecting){
-          FolderBatchBar(filter,chosenRemote,folderBusy,folderProgress,true,modifier=barModifier,
+          FolderBatchBar(folderTab,chosenRemote,folderBusy || draftPending,folderProgress.ifBlank{note},true,modifier=barModifier,
              hasItems=chosenRemote.isNotEmpty() || chosenLocal.isNotEmpty()){act->requestFolderAction(chosenRemote,act)}
          }else if(bottomSpace.includeBar){
           val writeIcon=remember{ composeIcon() }
@@ -1496,6 +1569,11 @@ class MainActivity: ComponentActivity(){
                     InboxRefresh(pullState, pulling, canPull)
                     }
                 }
+                if (ready && draftMailbox!=null && loadedDrafts?.failed==true) {
+                    item(key="draft-load-error",contentType="status") {
+                        Action("本地草稿读取失败，点击重试",!folderBusy){if(!folderBusy && currentVisit())draftRefresh++}
+                    }
+                }
                 if (!ready) {
                     item(key = "inbox-startup", contentType = "status") {
                         if (busy) {
@@ -1504,26 +1582,24 @@ class MainActivity: ComponentActivity(){
                             if (!ready && !busy) { busy=true; initialAttempt++ }
                         }
                     }
-                } else if (query.isNotEmpty() && mailResults == null) {
+                } else if ((query.isNotEmpty() && mailResults == null) || draftPending) {
                     item(key = "inbox-search", contentType = "status") {
-                        T("正在搜索…", 15, c=muted, m=Modifier.padding(18.dp))
+                        T(if(query.isEmpty()) "正在读取草稿…" else "正在搜索…", 15, c=muted, m=Modifier.padding(18.dp))
                     }
-                } else if(filter.remote){
-                    folderItems(feed,folderResults,filter,search,visible,vault,!busy && !folderBusy,
-                        remoteSelection,preview,folderTray,localDrafts,footerVisible,
-                        reveal={folderTray=it},
-                        onToggle={item-> if(!folderBusy){folderTray=null;note="";
-                            val cur=remoteSelection
-                            remoteSelection=if(cur==null) setOf(item.key) else if(item.key in cur) cur-item.key else cur+item.key
-                        }},
-                        onLocalToggle={entry-> if(!folderBusy){folderTray=null;note="";
-                            val key=localDraftKey(entry);val cur=remoteSelection
-                            remoteSelection=if(cur==null) setOf(key) else if(key in cur) cur-key else cur+key
-                        }},
-                        onLocalDelete={entry->folderTray=null;draftConfirm=listOf(entry) to emptyList()},
-                        onAction={item,act->folderTray=null;requestFolderAction(listOf(item),act)},
-                        openItem={item->feed.current=item;push("folder")},
-                        book=contactBook,own=ownAddresses){editor=it;push("editor")}
+                } else if(folderTab.remote){
+                    folderItems(feed,folderResults,folderTab,folderSearch,visible,vault,!busy && !folderBusy,
+                        if(remoteSelecting)picked else null,preview,folderTray,localDrafts,footerVisible,
+                        reveal={if(currentRows())folderTray=it},
+                        onToggle={item->toggleFolderItem(item.key)},
+                        onLocalToggle={entry->toggleFolderItem(localDraftKey(entry))},
+                        onLocalDelete={entry->requestDraftDelete(draftRows?.confirm(setOf(localDraftKey(entry)),swipe=true))},
+                        onAction={item,act->
+                            folderTray=null
+                            if(folderTab==MailTab.DRAFTS)requestDraftDelete(draftRows?.confirm(setOf(item.key),swipe=true))
+                            else requestFolderAction(listOf(item),act)
+                        },
+                        openItem={item->if(!folderBusy && currentRows()){feed.current=item;push("folder")}},
+                        book=contactBook,own=ownAddresses){if(!folderBusy && currentRows()){editor=it;push("editor")}}
                 }else{
                 if (localListPreparing) {
                     item(key = "inbox-local-loading", contentType = "status") {
@@ -2563,16 +2639,18 @@ class MainActivity: ComponentActivity(){
              {folderConfirm=null}
          ){folderConfirm=null;runFolderActionNow(items,action)}
      }
-     draftConfirm?.let{(locals,remotes)->
-         val total=locals.size+remotes.size
+     draftConfirm?.let{request->
+         val total=request.locals.size+request.remotes.size
          Confirm(
              if(total>1) "删除 ${total} 份草稿？" else "删除草稿？",
-             "本地草稿会同时删除附件；服务器草稿将彻底删除且无法恢复。",
+             "本地 ${request.locals.size} 份，服务器 ${request.remotes.size} 份。\n本地草稿会同时删除附件；服务器草稿将彻底删除且无法恢复。",
              "删除",
-             {draftConfirm=null}
+             {if(draftConfirm===request)draftConfirm=null}
          ){
-             draftConfirm=null
-             deleteLocalDrafts(locals,remotes)
+             if(draftConfirm===request){
+                 draftConfirm=null
+                 runFolderActionNow(request.remotes,FolderAction.DELETE,request)
+             }
          }
      }
      contactOverlay?.let{ target->

@@ -207,7 +207,32 @@ private val folderInboxIcon by lazy { folderIcon("FolderInbox","M3 5H21V19H3Z M3
     }
 }
 
-internal fun localDraftKey(edit:EditDraft):String = "local:${edit.account.owner}:${edit.draft.id}"
+// Give each mailbox/editor visit its own state. The query is deliberately NOT a
+// loader key: typing only filters the decrypted snapshot, never reopens SQLite.
+@Composable internal fun rememberDraftSource(
+    scope: DraftScope?, visible: List<Account>, vault: LocalVault, refresh: Int
+): MutableState<DraftLoad?> {
+    val source = remember(scope, refresh) { mutableStateOf<DraftLoad?>(null) }
+    if (scope != null) LaunchedEffect(source) {
+        source.value = withContext(Dispatchers.IO) { loadDraftRows(visible) { vault.drafts(it) } }
+    }
+    return source
+}
+
+@Composable internal fun rememberDraftSelection(
+    scope: DraftScope?, loaded: List<EditDraft>?, query: String, server: MailResults?
+): DraftSelection? {
+    if (scope == null || loaded == null || server == null) return null
+    if (query.isEmpty()) return remember(scope, loaded, server) {
+        DraftSelection(scope, query, loaded, server.folder)
+    }
+    // Only scan bodies after the existing server search debounce has elapsed.
+    val result = remember(scope, loaded, query, server) { mutableStateOf<DraftSelection?>(null) }
+    LaunchedEffect(result) {
+        result.value = withContext(Dispatchers.Default) { DraftSelection(scope, query, loaded, server.folder) }
+    }
+    return result.value
+}
 
 internal fun LazyListScope.folderItems(feed:FolderFeed, results:List<FolderMessage>, tab:MailTab, query:String,
                                       accounts:List<Account>, vault:LocalVault, enabled:Boolean,
