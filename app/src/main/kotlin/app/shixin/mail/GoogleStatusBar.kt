@@ -112,13 +112,17 @@ internal fun aiStatusModel(
             action = "",
             actionEnabled = false
         )
-        localError.isNotEmpty() -> GoogleStatusModel(
-            phase = GoogleStatusPhase.FAILED,
-            label = "翻译失败",
-            progress = if (completed > 0 && total > 0) progress else "",
-            action = "重试",
-            actionEnabled = true
-        )
+        localError.isNotEmpty() -> {
+            // Partial results keep translated nodes and leave the rest as original text.
+            val partial = completed in 1 until total
+            GoogleStatusModel(
+                phase = GoogleStatusPhase.FAILED,
+                label = if (partial) "部分失败，保留原文" else "翻译失败",
+                progress = if (completed > 0 && total > 0) progress else "",
+                action = if (partial) "补译" else "重试",
+                actionEnabled = true
+            )
+        }
         requested -> GoogleStatusModel(
             phase = GoogleStatusPhase.TRANSLATING,
             label = "正在翻译…",

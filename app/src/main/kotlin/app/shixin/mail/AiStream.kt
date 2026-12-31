@@ -334,11 +334,14 @@ internal class AiStreamDecoder(val protocol: String, val expectedSize: Int) {
     private val scanner = AiJsonArrayScanner()
     private var anyDelta = false
     private var error: String? = null
+    private var serviceError = false
     private var done = false
 
     val items: List<String> get() = scanner.items
     val finished: Boolean get() = done
     val failed: Boolean get() = error != null || scanner.invalid
+    /** True only when the service emitted an error chunk; scanner and count errors stay false. */
+    val serviceFailed: Boolean get() = serviceError
 
     fun feedLine(line: String): List<Pair<Int, String>> = process(sse.feedLine(line))
 
@@ -358,6 +361,7 @@ internal class AiStreamDecoder(val protocol: String, val expectedSize: Int) {
             val chunk = aiStreamDelta(protocol, event.event, event.data)
             if (chunk.error != null) {
                 error = chunk.error
+                serviceError = true
                 continue
             }
             val text = when {
@@ -394,6 +398,33 @@ internal fun parseAiOutputArray(output: String, expected: Int? = null): List<Str
     return out
 }
 
+internal fun numberAiTexts(texts: List<String>): List<String> =
+    texts.mapIndexed { index, text -> "${index + 1}:$text" }
+
+/**
+ * Decodes numbered model replies back into zero-based positions of the sent subset.
+ * Prefixes must be canonical ASCII `<1-based>:`, unknown/duplicate replies are ignored,
+ * the first accepted reply per index wins, and whitespace after the colon is preserved.
+ */
+internal class AiNumberedReplies(size: Int) {
+    private val count = size.coerceAtLeast(0)
+    private val seen = BooleanArray(count)
+
+    fun accept(raw: String): Pair<Int, String>? {
+        val colon = raw.indexOf(':')
+        if (colon <= 0) return null
+        val prefix = raw.substring(0, colon)
+        if (prefix.any { it !in '0'..'9' }) return null
+        if (prefix.length > 1 && prefix[0] == '0') return null
+        val number = prefix.toIntOrNull() ?: return null
+        if (number !in 1..count) return null
+        val index = number - 1
+        if (seen[index]) return null
+        seen[index] = true
+        return index to raw.substring(colon + 1)
+    }
+}
+
 internal data class TranslationProgress(
     val plan: TextPlan,
     val values: List<String>,
@@ -403,10 +434,13 @@ internal data class TranslationProgress(
     val totalBatches: Int,
     val signature: String,
     val done: Boolean = false,
-    val failure: String? = null
+    val failure: String? = null,
+    val completedNodes: Set<Int> = emptySet()
 )
 
-/** Thrown when a translation fails after at least one node completed, carrying partial values. */
+internal class AiMissingTranslations : Exception("模型未返回完整译文，请重试")
+
+/** Thrown when translation fails with partial progress or incomplete replies, carrying the latest progress. */
 internal class AiTranslationFailure(
     val progress: TranslationProgress,
     cause: Throwable
@@ -415,8 +449,13 @@ internal class AiTranslationFailure(
 /**
  * Runs the batched translation with progress callbacks. Cached results emit one complete
  * progress event; misses emit an initial original-values event, one event per completed node
- * and batch, then a final done event after [writeCache]. Failures keep completed values in
- * the progress snapshot (and rethrow the original exception when nothing completed).
+ * and batch, then a final done event after [writeCache]. Valid [resume] progress skips its
+ * completed nodes (even when a translation equals the original). Each batch validates
+ * placeholders, blank replies and reply length, retaining the original for bad items, then
+ * asks [repairBatch] once for whatever is still missing. Incomplete batches do not abort later
+ * batches; when anything remains missing at the end, [AiTranslationFailure] carries the partial
+ * progress with an [AiMissingTranslations] cause. Network, HTTP, cancellation, configuration
+ * and callback failures keep propagating.
  */
 internal suspend fun runAiTranslation(
     plan: TextPlan,
@@ -425,14 +464,18 @@ internal suspend fun runAiTranslation(
     cacheOnly: Boolean,
     onProgress: suspend (TranslationProgress) -> Unit,
     requestBatch: suspend (List<String>, suspend (Int, String) -> Unit) -> List<String>,
-    writeCache: suspend (List<String>) -> Unit = {}
+    writeCache: suspend (List<String>) -> Unit = {},
+    repairBatch: (suspend (List<String>, suspend (Int, String) -> Unit) -> List<String>)? = null,
+    resume: TranslationProgress? = null
 ): List<String>? {
     val batches = runCatching { plan.batches() }.getOrDefault(emptyList())
     val total = batches.sumOf { it.size }
+    val batchNodes = batches.flatten().toSet()
     if (cached != null) {
         require(cached.size == plan.originals.size)
         val progress = TranslationProgress(
-            plan, cached, total, total, batches.size, batches.size, signature, done = true
+            plan, cached, total, total, batches.size, batches.size, signature,
+            done = true, completedNodes = batchNodes
         )
         onProgress(progress)
         return cached
@@ -441,31 +484,81 @@ internal suspend fun runAiTranslation(
     require(batches.size in 1..48)
     val values = plan.originals.toMutableList()
     val completedNodes = HashSet<Int>()
-    var completedBatches = 0
+    val resumed = resume?.takeIf { r ->
+        !r.done &&
+            r.signature == signature &&
+            r.plan.originals == plan.originals &&
+            r.plan.masked == plan.masked &&
+            r.values.size == plan.originals.size &&
+            r.total == total &&
+            r.totalBatches == batches.size &&
+            r.completedNodes.size == r.completed &&
+            r.completedNodes.all { it in batchNodes && r.values[it].isNotBlank() } &&
+            runCatching { r.plan.batches() }.getOrNull() == batches
+    }
+    if (resumed != null) {
+        for (i in resumed.completedNodes) {
+            values[i] = resumed.values[i]
+            completedNodes.add(i)
+        }
+    }
+    var completedBatches = batches.count { batch -> batch.all { it in completedNodes } }
     fun progress(done: Boolean = false, failure: String? = null) = TranslationProgress(
         plan, values.toList(), completedNodes.size, total, completedBatches, batches.size,
-        signature, done, failure
+        signature, done, failure, completedNodes.toSet()
     )
     onProgress(progress())
     try {
         for (batch in batches) {
             currentCoroutineContext().ensureActive()
-            val masked = batch.map { plan.masked[it] }
-            val response = requestBatch(masked) { n, reply ->
-                require(n in batch.indices) { "译文序号越界" }
-                val i = batch[n]
-                val restored = plan.restore(i, reply)
+            val pending = batch.filter { it !in completedNodes }
+            if (pending.isEmpty()) continue
+            suspend fun applyReply(subset: List<Int>, n: Int, reply: String) {
+                require(n in subset.indices) { "译文序号越界" }
+                val i = subset[n]
+                if (i in completedNodes) return
+                val restored = try {
+                    plan.restore(i, reply)
+                } catch (_: IllegalArgumentException) {
+                    return
+                }
                 currentCoroutineContext().ensureActive()
                 values[i] = restored
                 completedNodes.add(i)
                 onProgress(progress())
             }
-            require(response.size == batch.size) { "译文数量不匹配" }
-            for (i in batch) require(i in completedNodes) { "译文数量不匹配" }
-            currentCoroutineContext().ensureActive()
-            completedBatches++
-            onProgress(progress())
+            val _ = requestBatch(pending.map { plan.masked[it] }) { n, reply ->
+                applyReply(pending, n, reply)
+            }
+            val missing = pending.filter { it !in completedNodes }
+            if (missing.isNotEmpty() && repairBatch != null) {
+                currentCoroutineContext().ensureActive()
+                val _ = repairBatch(missing.map { plan.masked[it] }) { n, reply ->
+                    applyReply(missing, n, reply)
+                }
+            }
+            if (batch.all { it in completedNodes }) {
+                currentCoroutineContext().ensureActive()
+                completedBatches++
+                onProgress(progress())
+            }
         }
+    } catch (e: CancellationException) {
+        throw e
+    } catch (e: Exception) {
+        if (completedNodes.isEmpty()) throw e
+        val failed = progress(failure = e.message?.takeIf { it.isNotBlank() } ?: "翻译失败")
+        onProgress(failed)
+        throw AiTranslationFailure(failed, e)
+    }
+    if (completedNodes.size != total) {
+        currentCoroutineContext().ensureActive()
+        val cause = AiMissingTranslations()
+        val failed = progress(failure = cause.message)
+        onProgress(failed)
+        throw AiTranslationFailure(failed, cause)
+    }
+    try {
         val finalValues = values.toList()
         writeCache(finalValues)
         onProgress(progress(done = true))
