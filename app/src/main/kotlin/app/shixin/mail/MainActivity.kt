@@ -1941,28 +1941,22 @@ class MainActivity: ComponentActivity(){
        }
       }
       "reader" -> {
+       // Capture the requested scope, not validMailboxScope's all-mailbox fallback.
+       // A removed/replaced account must not widen an already open reader visit.
+       val readerScope = remember { captureReaderMailboxScope(accounts, selected) }
        // Freeze the VIP scope when the reader opens: un-starring a VIP in the contact
        // overlay must not shrink the pager and auto-close the mail being read.
-       val readerVipKeys = remember(filter, scopeSlot) {
+       val readerVipKeys = remember(filter, readerScope) {
            if (filter == MailTab.VIP) {
                val book = contactBook
-               snapshot.lettersFor(scopeSlot).mapNotNull { mail ->
+               readerScopeLetters(snapshot, readerScope).mapNotNull { mail ->
                    val key = contactFrom(mail.from)?.key.orEmpty()
                    key.takeIf { it.isNotEmpty() && book.byEmail[it]?.vip == true }
                }.toSet()
            } else null
        }
-       val readerList=remember(snapshot,scopeSlot,readerVipKeys){
-           val all=snapshot.lettersFor(-1)
-           val scoped=if(readerVipKeys==null) all else snapshot.lettersFor(scopeSlot).filter { mail ->
-               val key=contactFrom(mail.from)?.key.orEmpty()
-               key.isNotEmpty() && key in readerVipKeys
-           }
-           val mails=scoped
-           val list=if(open!=0L && mails.none{it.identity==open}){
-               val keep=all.firstOrNull{it.identity==open}
-               if(keep!=null) mails+keep else mails
-           }else mails
+       val readerList=remember(snapshot,readerScope,readerVipKeys,open){
+           val list=readerMailboxLetters(snapshot,readerScope,readerVipKeys,open)
            list to list.joinToString(","){it.identity.toString()}
        }
        val mailList=readerList.first

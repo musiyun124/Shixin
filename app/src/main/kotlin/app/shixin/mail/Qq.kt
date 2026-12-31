@@ -91,13 +91,26 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
  val ident=accountIdentity(initial) ?: throw AccountChanged()
  if(ident.user!=user || ident.oauth) throw AccountChanged()
  if(expected!=null && ident!=expected) throw AccountChanged()
+ require(one in 0L..0xffffffffL)
+ val cfg=AccountSettings.from(initial,user,false)
+ val sourceTag=imapCoverageSource(initial) ?: throw AccountChanged()
+ fun requireOwner(current:JSONObject){
+  val latest=AccountSettings.from(current,user,false)
+  if(accountIdentity(current)!=ident || current.optString("key")!=key ||
+   latest.imapHost!=cfg.imapHost || latest.imapPort!=cfg.imapPort ||
+   latest.imapSecurity!=cfg.imapSecurity || latest.imapPrefix!=cfg.imapPrefix)throw AccountChanged()
+ }
+ requireOwner(initial)
  if(cancelled())throw java.util.concurrent.CancellationException()
- return withInbox(user,key,if(one>0&&mark) Folder.READ_WRITE else Folder.READ_ONLY) { f ->
+ return withInbox(user,key,if(one>0&&mark) Folder.READ_WRITE else Folder.READ_ONLY,cfg) { f ->
    if(cancelled())throw java.util.concurrent.CancellationException()
-   val meta=db.info();val validity=f.uidValidity;require(validity>0)
-   val reset=meta.optLong("v")!=validity
+   val meta=db.info();val validity=f.uidValidity;require(validity in 1L..0xffffffffL)
+   requireOwner(meta)
+   if(f.getUIDNotSticky())throw AccountChanged()
+   val storedCoverage=ImapInboxCoverage.fromJson(meta.optJSONObject(IMAP_COVERAGE_KEY),meta.optLong("v"))
+   val validityReset=meta.optLong("v")!=validity || (storedCoverage!=null && storedCoverage.source!=sourceTag)
    if(one>0){
-    if(reset || accountIdentity(meta)!=ident)throw AccountChanged()
+    if(validityReset || accountIdentity(meta)!=ident)throw AccountChanged()
     // One-message body downloads need only that row; avoid decrypting the whole mailbox.
     val row=db.find(one)?:throw AccountChanged()
     if(source!=null && !row.sameSource(source))throw AccountChanged()
@@ -111,33 +124,59 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
     if(mark)msg.setFlag(Flags.Flag.SEEN,true)
     db.saveBody(ident,base,content,mark);return@withInbox 0
    }
-   val oldest=if(reset)null else db.oldestUid()
-   val anchor=if(older)oldest else null
-   val (messages,start)=f.envelopePage(anchor,limit)
-   val old=if(reset)emptyMap() else db.findAll(messages.map { f.getUID(it) })
-   var skipped=0
-   val rows=messages.map{m->
+   val coverage=if(validityReset)null else storedCoverage?.takeIf{it.source==sourceTag}
+   // Only migration needs the SQL minimum; ordinary pages never decrypt/scan the full cache.
+   val oldest=if(validityReset||coverage!=null)null else db.oldestUid()
+   var expectedV=meta.optLong("v")
+   var expectedCheckpoint=meta.opt(IMAP_COVERAGE_KEY)?.toString()
+   fun active(){
     if(cancelled())throw java.util.concurrent.CancellationException()
-    val id=f.getUID(m);require(id>0);val prior=old[id]
-    val envelope=Letter(id,m.from?.firstOrNull()?.let{(it as? javax.mail.internet.InternetAddress)?.toUnicodeString()?:it.toString()}?:"未知发件人",m.subject?:"无主题",m.sentDate?.time?:0,!m.isSet(Flags.Flag.SEEN),m.isSet(Flags.Flag.FLAGGED),slot=db.slot,replyTo=runCatching{(m.replyTo?.singleOrNull() as? javax.mail.internet.InternetAddress)?.address}.getOrNull().orEmpty(),messageId=(m as? com.sun.mail.imap.IMAPMessage)?.messageID.orEmpty(),rawSize=m.size.takeIf{it>0}?.toLong(),rawSizeApprox=false)
-    val reuse=prior!=null && prior.sameSource(envelope) && db.hasBody(prior)
-    val body=if(reuse)null else if(eager){
-     val fetched=(try{text(m)}catch(e:java.util.concurrent.CancellationException){throw e}catch(e:Exception){null})?.takeIf{it.plain.isNotBlank()||hasRenderableMailHtml(it.html)}
-     if(cancelled())throw java.util.concurrent.CancellationException()
-     if(fetched==null)skipped++
-     fetched
-    }else null
-    if(body==null)envelope else envelope.copy(body=body.plain,html=body.html)
+    if(f.uidValidity!=validity)throw AccountChanged()
    }
-   if(cancelled())throw java.util.concurrent.CancellationException()
-   val synced=JSONObject().put("v",validity)
-   if(anchor==null)synced.put("last",System.currentTimeMillis())
-   if(older||oldest==null)synced.put("more",start>1)
-   db.commit(ident,synced,rows,reset,old);skipped
+   fun checkSource(){
+    active()
+    val current=db.info()
+    requireOwner(current)
+    if(current.optLong("v")!=expectedV || current.opt(IMAP_COVERAGE_KEY)?.toString()!=expectedCheckpoint)throw AccountChanged()
+   }
+   var skipped=0
+   val _ = runImapInboxCoverage(coverage,validity,sourceTag,oldest,meta.optBoolean("more",true),validityReset,older,limit,
+    uid={f.getUID(it)},
+    page={before,size->
+     val (messages,start)=f.envelopePage(before,size)
+     ImapCoveragePage(messages.toList(),start>1)
+    },check={checkSource()},commit={state,messages,reset,head->
+     checkSource()
+     val old=if(reset)emptyMap() else db.findAll(messages.map { f.getUID(it) })
+     val rows=messages.map{m->
+      if(cancelled())throw java.util.concurrent.CancellationException()
+      val id=f.getUID(m);require(id in 1L..0xffffffffL);val prior=old[id]
+      val envelope=Letter(id,m.from?.firstOrNull()?.let{(it as? javax.mail.internet.InternetAddress)?.toUnicodeString()?:it.toString()}?:"未知发件人",m.subject?:"无主题",m.sentDate?.time?:0,!m.isSet(Flags.Flag.SEEN),m.isSet(Flags.Flag.FLAGGED),slot=db.slot,replyTo=runCatching{(m.replyTo?.singleOrNull() as? javax.mail.internet.InternetAddress)?.address}.getOrNull().orEmpty(),messageId=(m as? com.sun.mail.imap.IMAPMessage)?.messageID.orEmpty(),rawSize=m.size.takeIf{it>0}?.toLong(),rawSizeApprox=false)
+      val reuse=prior!=null && prior.sameSource(envelope) && db.hasBody(prior)
+      val body=if(reuse)null else if(eager){
+       val fetched=(try{text(m)}catch(e:java.util.concurrent.CancellationException){throw e}catch(e:Exception){null})?.takeIf{it.plain.isNotBlank()||hasRenderableMailHtml(it.html)}
+       if(cancelled())throw java.util.concurrent.CancellationException()
+       if(fetched==null){val _ = skipped++}
+       fetched
+      }else null
+      if(body==null)envelope else envelope.copy(body=body.plain,html=body.html)
+     }
+     if(cancelled())throw java.util.concurrent.CancellationException()
+     val synced=JSONObject().put("v",validity).put(IMAP_COVERAGE_KEY,state.toJson()).put("more",state.more)
+     if(head){val _ = synced.put("last",System.currentTimeMillis())}
+     db.withLock{
+      checkSource()
+      db.commit(ident,synced,rows,reset,old){active()}
+      expectedV=validity
+      expectedCheckpoint=synced.opt(IMAP_COVERAGE_KEY)?.toString()
+     }
+    })
+   skipped
  }
 }
 internal fun imapFolderBody(message:Message):MailBody? = text(message)
 internal fun IMAPFolder.envelopePage(anchor:Long?,limit:Int):Pair<Array<Message>,Int> {
+ require(limit>0 && (anchor==null || anchor in 1L..0xffffffffL))
  val end=if(anchor==null)messageCount else beforeUid(anchor)
  require(end>=0)
  val start=maxOf(1,end-limit+1)
@@ -148,15 +187,7 @@ internal fun IMAPFolder.envelopePage(anchor:Long?,limit:Int):Pair<Array<Message>
 private fun IMAPFolder.beforeUid(anchor: Long): Int {
     getMessageByUID(anchor)?.let { return it.messageNumber - 1 }
     // The anchor may have been moved on another client. UIDs increase in message order.
-    var low = 0
-    var high = messageCount
-    while (low < high) {
-        val mid = low + (high - low + 1) / 2
-        val uid = getUID(getMessage(mid))
-        require(uid > 0)
-        if (uid < anchor) low = mid else high = mid - 1
-    }
-    return low
+    return imapBeforeUid(anchor, messageCount) { getUID(getMessage(it)) }
 }
 private fun inlinePart(part:Part,cid:String,level:Int=0):String?{
  if(level>8||cid.isBlank())return null

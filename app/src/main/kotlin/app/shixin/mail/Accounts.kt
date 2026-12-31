@@ -81,10 +81,11 @@ internal class Accounts(private val ctx:Context){
       status.beginSync(acc.owner,acc.settings.syncMode)
       try{
        val source=if(id>0)acc.messages.firstOrNull { it.uid==id } ?: throw AccountChanged() else null
-       val skipped=if(ident.oauth) GoogleMail.authorized(ctx,acc.address).sync(cache,acc.address,limit,older,auto,id,mark,expected=expected,source=source)
+       val skipped=if(ident.oauth) GoogleMail.authorized(ctx,acc.address).sync(cache,acc.address,limit,older,auto,id,mark,expected=expected,source=source,cancelled=cancelled)
         else receive(cache,acc.address,secret.ifEmpty{info.getString("key")},limit,older,auto,id,mark,expected=expected,source=source,cancelled=cancelled)
+       val pending=if(id==0L) inboxCoveragePending(cache.info(),expected) else null
        status.markSuccess(acc.owner)
-       if(id==0L && !older) status.setCachePending(acc.owner,false)
+       if(pending!=null) status.setCachePending(acc.owner,pending)
        skipped
       }catch(e:CancellationException){status.endSync(acc.owner);throw e}
       catch(e:AccountChanged){status.endSync(acc.owner);null}

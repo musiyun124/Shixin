@@ -332,13 +332,20 @@ internal class GoogleMail(private val bearer:String){
   val labels=changeLabels(gid,GoogleChange(false,add,remove))
   check(labels.containsAll(add) && remove.none{it in labels})
  }
- fun sync(cache:Cache,addr:String,limit:Int,older:Boolean,eager:Boolean,one:Long,mark:Boolean,expected:AccountIdentity?=null,source:Letter?=null):Int{
+ fun sync(cache:Cache,addr:String,limit:Int,older:Boolean,eager:Boolean,one:Long,mark:Boolean,expected:AccountIdentity?=null,source:Letter?=null,cancelled:()->Boolean={false}):Int{
   val meta=cache.info()
   val ident=accountIdentity(meta) ?: throw AccountChanged()
   if(!ident.user.equals(addr,true) || !ident.oauth || meta.has("key")) throw AccountChanged()
   if(expected!=null && ident!=expected) throw AccountChanged()
-  if(!address().equals(addr,true))throw NeedsConsent()
-  val ids=meta.optJSONObject("ids")?:JSONObject()
+  if(cancelled() || Thread.currentThread().isInterrupted)throw java.util.concurrent.CancellationException()
+  val commitBase=captureGmailCommitSnapshot(meta,ident)
+  // Captured once before any coverage request. History expiry reuses this pre-repair H0
+  // (still captured before the repair list request), so backdated arrivals replay from it.
+  val profileHistory=if(one>0){
+   if(!address().equals(addr,true))throw NeedsConsent()
+   ""
+  }else requireGmailHistoryId(gmailWatchHistoryId(get("profile?fields=emailAddress,historyId"),addr),"profile historyId")
+  val ids=meta.optJSONObject("ids")?.let{JSONObject(it.toString())}?:JSONObject()
   if(one>0){
    // A cache reset may have dropped the row or uid mapping; without envelope metadata
    // there is nothing safe to write back, so report skipped instead of throwing.
@@ -349,29 +356,72 @@ internal class GoogleMail(private val bearer:String){
    cache.saveBody(ident,x,s,mark)
    return 0
   }
-  val next=if(older)"&pageToken="+Uri.encode(meta.getString("next")) else ""
-  val page=get("messages?labelIds=INBOX&maxResults=$limit$next")
-  val refs=page.optJSONArray("messages")?:org.json.JSONArray()
-  val reverse=ids.keys().asSequence().associate{ids.getString(it) to it.toLong()}
-  var counter=meta.optLong("seq");var skipped=0
-  val gids=(0 until refs.length()).map { refs.getJSONObject(it).getString("id") }.distinct()
-  val old=cache.findAll(gids.mapNotNull { reverse[it] })
-  val rows=gids.map{gid->
-   val uid=reverse[gid]?: (++counter).also{require(it<=0xffffffffL);ids.put(it.toString(),gid)}
-   val prior=old[uid];val msg=get("messages/${Uri.encode(gid)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Reply-To&metadataHeaders=Message-ID&fields=id,labelIds,internalDate,sizeEstimate,payload(headers)")
-   val headers=msg.optJSONObject("payload")?.optJSONArray("headers")?:org.json.JSONArray()
-   val h=(0 until headers.length()).map{headers.getJSONObject(it)}.associate{it.optString("name").lowercase() to it.optString("value")}
-   val flags=messageLabels(msg,gid).orEmpty()
-   val envelope=Letter(uid,h["from"]?:"未知发件人",h["subject"]?:"无主题",msg.optLong("internalDate"),"UNREAD" in flags,"STARRED" in flags,slot=cache.slot,replyTo=h["reply-to"].orEmpty(),messageId=h["message-id"].orEmpty(),rawSize=msg.optLong("sizeEstimate",-1L).takeIf{it>0L},rawSizeApprox=true)
-   val reuse=prior!=null && prior.sameSource(envelope) && cache.hasBody(prior)
-   val text=if(reuse)null else if(eager)read(gid).also{if(it==null)skipped++} else null
-   if(text==null)envelope else envelope.copy(body=text.plain,html=text.html)
-  }
-  val synced=JSONObject().put("seq",counter).put("ids",ids)
-  if(!older)synced.put("last",System.currentTimeMillis())
-  if(older||!meta.has("next")||!meta.optBoolean("paged"))synced.put("next",page.optString("nextPageToken")).put("more",page.has("nextPageToken"))
-  if(older)synced.put("paged",true)
-  cache.commit(ident,synced,rows,false,old);return skipped
+  val reverse=ids.keys().asSequence().associate{ids.getString(it) to it.toLong()}.toMutableMap()
+  var counter=maxOf(meta.optLong("seq"),reverse.values.maxOrNull()?:0L);var skipped=0
+  val old=mutableMapOf<Long,Letter>()
+  val coverage=GmailInboxCoverage.read(meta.optJSONObject("gmailCoverage"))
+  receiveGmailCoverage(coverage,ids.length()>0 || cache.oldestUid()!=null,
+   oldestMillis={cache.list().minOfOrNull{it.time}},older=older,limit=limit,cancelled=cancelled,
+   requests=object:GmailCoverageRequests<Letter>{
+    override fun profileHistoryId()=profileHistory
+    override fun list(afterSeconds:Long?,token:String?,max:Int):GmailCoveragePage{
+     val page=coverageRequest(gmailCoverageListPath(afterSeconds,token,max),false,token!=null)
+     return parseGmailCoverageListPage(page).also{check(it.next==null || it.next!=token)}
+    }
+    override fun history(start:String,token:String?,max:Int):GmailCoveragePage{
+     val page=coverageRequest(gmailCoverageHistoryPath(start,token,max),true,token!=null)
+     return parseGmailCoverageHistoryPage(page).also{check(it.next==null || it.next!=token)}
+    }
+    override fun metadata(id:String):Letter?{
+     val msg=try{get("${messagePath(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Reply-To&metadataHeaders=Message-ID&fields=id,labelIds,internalDate,sizeEstimate,payload(headers)")}
+      catch(_:GmailNotFound){return null}
+     val flags=messageLabels(msg,id)?:run{
+      check(msg.has("internalDate"));emptySet()
+     }
+     if(!inFolder(flags,"INBOX"))return null
+     val uid=reverse[id]?: (++counter).also{require(it<=0xffffffffL);val _ = ids.put(it.toString(),id);reverse[id]=it}
+     val prior=cache.find(uid);if(prior!=null)old[uid]=prior
+     val headers=msg.optJSONObject("payload")?.optJSONArray("headers")?:org.json.JSONArray()
+     val h=(0 until headers.length()).map{headers.getJSONObject(it)}.associate{it.optString("name").lowercase() to it.optString("value")}
+     val envelope=Letter(uid,h["from"]?:"未知发件人",h["subject"]?:"无主题",msg.optLong("internalDate"),"UNREAD" in flags,"STARRED" in flags,slot=cache.slot,replyTo=h["reply-to"].orEmpty(),messageId=h["message-id"].orEmpty(),rawSize=msg.optLong("sizeEstimate",-1L).takeIf{it>0L},rawSizeApprox=true)
+     val reuse=prior!=null && prior.sameSource(envelope) && cache.hasBody(prior)
+     val text=if(reuse)null else if(eager)read(id).also{if(it==null){val _ = skipped++}} else null
+     return if(text==null)envelope else envelope.copy(body=text.plain,html=text.html)
+    }
+   }){state,rows->
+    val synced=JSONObject().put("seq",counter).put("ids",ids).put("gmailCoverage",state.json())
+     .put("next",state.browseToken.orEmpty()).put("more",state.browseMore).put("paged",true)
+    if(!older){val _ = synced.put("last",System.currentTimeMillis())}
+    val targetMeta=JSONObject().put("seq",counter).put("ids",JSONObject(ids.toString()))
+     .put("gmailCoverage",state.json())
+    val commitTarget=captureGmailCommitSnapshot(targetMeta,ident)
+    cache.commit(ident,synced,rows,false,old){
+     if(cancelled() || Thread.currentThread().isInterrupted)throw java.util.concurrent.CancellationException()
+     requireGmailCommitCurrent(cache.info(),commitBase,commitTarget,expected)
+    }
+   }
+  return skipped
+ }
+ // Separate transport for the cache cursor: notification discovery keeps its existing policy.
+ private fun coverageRequest(path:String,history:Boolean,hasToken:Boolean):JSONObject{
+  val c=URL("https://gmail.googleapis.com/gmail/v1/users/me/$path").openConnection() as HttpsURLConnection
+  try{
+   c.instanceFollowRedirects=false;c.useCaches=false;c.connectTimeout=12000;c.readTimeout=20000
+   c.setRequestProperty("Authorization","Bearer $bearer")
+   val status=c.responseCode
+   if(status!=200){
+    val body=errorBody(c)
+    val _ = gmailCoverageCursorFailure(status,body,history,hasToken)?.let{throw it}
+    when(gmailHttpOutcome(status,body)){
+     GmailHttpOutcome.CONSENT->throw NeedsConsent()
+     GmailHttpOutcome.RATE_LIMITED->throw GmailRateLimited()
+     else->throw java.io.IOException("Gmail cache HTTP $status")
+    }
+   }
+   val cap=4*1024*1024
+   if(c.contentLengthLong>cap)throw FileLimit()
+   return JSONObject(c.inputStream.use{String(it.readCapped(cap),Charsets.UTF_8)}).also{check(!it.has("error"))}
+  }finally{c.disconnect()}
  }
  private fun inlinePart(p:JSONObject,cid:String,gid:String,depth:Int=0):String?{
   if(depth>8||cid.isBlank())return null

@@ -418,8 +418,10 @@ internal class Cache(ctx:Context,val slot:Int){
   transaction { updates.forEach{writeIndexLocked(it,it.preview)} }
   MailDataBus.bump(slot,updates.map{it.uid})
  }}
- fun commit(expected:AccountIdentity,synced:JSONObject,rows:List<Letter>,reset:Boolean,prior:Map<Long,Letter>){synchronized(lock){
+ fun commit(expected:AccountIdentity,synced:JSONObject,rows:List<Letter>,reset:Boolean,prior:Map<Long,Letter>,guard:()->Unit={}){synchronized(lock){
+  guard()
   migrateLegacyLocked()
+  guard()
   val current=info()
   if(accountIdentity(current)!=expected)throw AccountChanged()
   val merged=mergeSyncMeta(current,synced)
@@ -442,6 +444,7 @@ internal class Cache(ctx:Context,val slot:Int){
    if(changed)invalidated.add(previous)
   }
   transaction {
+   guard()
    if(reset){
     db.execSQL("DELETE FROM entries WHERE id>0")
     db.execSQL("DELETE FROM mail_index")
@@ -462,6 +465,8 @@ internal class Cache(ctx:Context,val slot:Int){
      writeIndexLocked(row,preview)
     }
    }
+   // Cancellation observed before transaction success rolls back rows and checkpoint together.
+   guard()
   }
   MailDataBus.bump(slot,if(reset)null else updates.map{it.uid})
   val owner=fingerprint(slot.toString(),expected.user.lowercase())
