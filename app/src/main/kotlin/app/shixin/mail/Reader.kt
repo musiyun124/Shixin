@@ -14,6 +14,8 @@ import androidx.compose.foundation.background
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.zIndex
 import androidx.compose.foundation.layout.*
@@ -90,6 +92,17 @@ import kotlin.coroutines.resume
   }else{
    androidx.compose.foundation.text.selection.SelectionContainer{T(text,size,lines=Int.MAX_VALUE)}
   }
+ }
+}
+
+// Removing a WebView can synchronously remeasure the pager. Never compose the page from measure.
+@Composable private fun ReaderViewport(designWidth:Int?,content:@Composable BoxScope.(String)->Unit){
+ var widthPx by remember{mutableIntStateOf(0)}
+ Box(Modifier.fillMaxWidth().onSizeChanged{size->
+  if(readerViewportWidthChanged(widthPx,size.width))widthPx=size.width
+ }){
+  val viewport=readerViewportMeta(designWidth,widthPx,LocalDensity.current.density)
+  if(viewport==null)Spacer(Modifier.height(80.dp)) else content(viewport)
  }
 }
 
@@ -176,9 +189,7 @@ import kotlin.coroutines.resume
  }
  var shownContent by remember(baseContent){mutableStateOf(baseContent)}
  val renderGeneration=remember(baseContent){GoogleRequestGeneration()}
- BoxWithConstraints(Modifier.fillMaxWidth()) {
- val designWidth=displayed.designWidth
- val viewport=if(designWidth!=null && designWidth>maxWidth.value) "width=$designWidth" else "width=device-width,initial-scale=1"
+ ReaderViewport(displayed.designWidth){viewport->
  val content:String=(if(bilingual)bilingualGate.html else null)?:shownContent
  var reloadTick by remember(baseContent){mutableIntStateOf(0)}
  val isBiProjection=bilingual && bilingualGate.html!=null
@@ -579,7 +590,35 @@ private class ReaderLayer(
  var readyFrameFirst:Runnable?=null
  var readyFrameSecond:Runnable?=null
  var heightRefresh:Runnable?=null
- fun isCurrentView(view:WebView?):Boolean=view!=null && readerViewCallbackValid(alive,rendererGone,webView===view)
+ fun isCurrentView(view:WebView?):Boolean=view!=null && readerViewCallbackValid(alive,rendererGone,webView===view,destroyed)
+
+ private class NativeFocus(view:WebView){
+  val mode=view.getFocusable() // Preserve FOCUSABLE_AUTO as well as explicit true/false.
+  val touch=view.isFocusableInTouchMode
+  val descendants=view.descendantFocusability
+ }
+ private var nativeFocus:NativeFocus?=null
+ fun bind(view:WebView){
+  webView=view
+  if(!isCurrentView(view))return
+  nativeFocus=NativeFocus(view)
+  // Compose alpha doesn't prevent Android focus search from finding a loading WebView.
+  if(!visible || !revealed)view.blockReaderInputFocus()
+ }
+ fun restoreInputFocusability(view:WebView){
+  val defaults=nativeFocus?:return
+  if(!visible || !revealed || !isCurrentView(view))return
+  view.descendantFocusability=defaults.descendants
+  view.isFocusableInTouchMode=defaults.touch
+  if(isCurrentView(view))view.setFocusable(defaults.mode)
+ }
+}
+
+private fun WebView.blockReaderInputFocus(){
+ // setFocusable(false) can synchronously give up focus; close the descendant path first.
+ descendantFocusability=ViewGroup.FOCUS_BLOCK_DESCENDANTS
+ isFocusableInTouchMode=false
+ isFocusable=false
 }
 
 private fun runOnMainThread(block:()->Unit){
@@ -651,11 +690,19 @@ private class ReaderLayers(initial:WebPage, initialBase:Boolean, initialBaseKey:
  private val onRollback:(ReaderBaseVariant)->Unit){
  private var nextId=1L
  val items=mutableStateListOf(ReaderLayer(nextId++,initial,visible=true,initialBase=initialBase,initialBaseKey=initialBaseKey))
- private fun removeAllExcept(keep:ReaderLayer){
-  val removed=items.filter{it!==keep}
-  if(removed.isEmpty())return
-  removed.forEach{it.alive=false}
-  items.removeAll(removed)
+ private fun retire(outgoing:(ReaderLayer)->Boolean)=retireReaderLayers(
+  layers=items,outgoing=outgoing,liveView=::liveView,
+  blockFocus={it.blockReaderInputFocus()},hasFocus={it.hasFocus()},clearFocus={it.clearFocus()},
+  invalidate={it.alive=false},
+ )
+ private fun removeAllExcept(keep:ReaderLayer){retire{it!==keep}}
+ private fun revealContent(layer:ReaderLayer,replaceOthers:Boolean){
+  val view=liveView(layer)?:return
+  if(replaceOthers)removeAllExcept(layer)
+  if(!isLiveView(layer,view))return
+  layer.visible=true
+  layer.revealed=true
+  layer.restoreInputFocusability(view)
  }
  private fun reconcile(){
   // onPageFinished alone is not enough to bypass the height gate during recovery.
@@ -665,12 +712,8 @@ private class ReaderLayers(initial:WebPage, initialBase:Boolean, initialBaseKey:
    hasVisibleReady=aliveItems.any{it.visible && it.ready},
    hasReady=aliveItems.any{it.ready},
   )){
-   ReaderLayerRecovery.REVEAL_VISIBLE->aliveItems.lastOrNull{it.visible && it.ready}?.let{it.revealed=true}
-   ReaderLayerRecovery.PROMOTE_READY->aliveItems.lastOrNull{it.ready}?.let{ready->
-    ready.visible=true
-    ready.revealed=true
-    removeAllExcept(ready)
-   }
+   ReaderLayerRecovery.REVEAL_VISIBLE->aliveItems.lastOrNull{it.visible && it.ready}?.let{revealContent(it,replaceOthers=false)}
+   ReaderLayerRecovery.PROMOTE_READY->aliveItems.lastOrNull{it.ready}?.let{revealContent(it,replaceOthers=true)}
    ReaderLayerRecovery.NONE->{}
   }
  }
@@ -690,16 +733,11 @@ private class ReaderLayers(initial:WebPage, initialBase:Boolean, initialBaseKey:
    pending.baseKey=baseKey
    return
   }
-  val replaced=items.filter{it.alive && !it.visible}
-  if(replaced.isNotEmpty()){
-   replaced.forEach{it.alive=false}
-   items.removeAll(replaced)
-  }
+  retire{it.alive && !it.visible}
   items+=ReaderLayer(nextId++,page,visible=false,initialBase=base,initialBaseKey=baseKey)
  }
  fun discard(layer:ReaderLayer):Boolean{
-  if(!layer.alive || !items.remove(layer))return false
-  layer.alive=false
+  if(!layer.alive || !retire{it===layer})return false
   if(!layer.visible){
    val previous=items.lastOrNull{it.alive && it.visible}
    readerUpgradeRollback(layer.page.variant,previous?.page?.variant)?.let(onRollback)
@@ -716,20 +754,18 @@ private class ReaderLayers(initial:WebPage, initialBase:Boolean, initialBaseKey:
   // Do not suppress an already usable first page just because its upgrade started.
   // Only the newest layer can replace it and remove the other views.
   if(items.lastOrNull{it.alive}!==layer){
-   if(layer.visible)layer.revealed=true
+   if(layer.visible)revealContent(layer,replaceOthers=false)
    return
   }
   val previous=items.lastOrNull{it.alive && it.visible && it!==layer && it.webView!=null && it.isCurrentView(it.webView)}
   val scroll=previous?.webView?.scrollY ?: 0
   val view=layer.webView
   if(scroll>0 && view!=null && layer.isCurrentView(view))view.scrollY=scroll
-  layer.visible=true
-  layer.revealed=true
-  removeAllExcept(layer)
+  revealContent(layer,replaceOthers=true)
  }
  fun isActive(layer:ReaderLayer):Boolean=layer.alive && items.contains(layer)
  fun isLiveView(layer:ReaderLayer,view:WebView?):Boolean=
-  view!=null && readerLayerCallbackValid(layer.alive,items.contains(layer),layer.rendererGone,layer.webView===view)
+  view!=null && readerLayerCallbackValid(layer.alive,items.contains(layer),layer.rendererGone,layer.webView===view,layer.destroyed)
  fun liveLayer(view:WebView):ReaderLayer?=items.lastOrNull{isLiveView(it,view)}
  fun onWebError(layer:ReaderLayer,view:WebView?):Boolean{
   if(!isLiveView(layer,view))return false
@@ -835,8 +871,8 @@ private fun mailWebView(
   }
  }
  tag=layer.page
- layer.webView=this
- loadDataWithBaseURL("https://mail.invalid/",layer.page.html,"text/html","UTF-8",null)
+ layer.bind(this)
+ if(layer.isCurrentView(this))loadDataWithBaseURL("https://mail.invalid/",layer.page.html,"text/html","UTF-8",null)
 }
 
 internal fun encodeRender(r:RenderedMail)=JSONObject().put("c",r.content).put("m",r.missing).put("w",r.designWidth?:JSONObject.NULL).toString()

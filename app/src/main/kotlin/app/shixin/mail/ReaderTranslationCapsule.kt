@@ -5,11 +5,11 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -38,10 +38,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.itos.coui.effect.couiButtonFeedback
 import com.itos.coui.icon.Icon
 import com.itos.coui.theme.CouiTheme
 import kotlin.math.abs
+
+// The label and picker share feedback, not their click actions or accessibility nodes.
+private class CapsulePresses {
+    val original = MutableInteractionSource()
+    val middle = MutableInteractionSource()
+    val bilingual = MutableInteractionSource()
+}
 
 @Composable
 internal fun ReaderTranslationCapsule(
@@ -66,7 +72,8 @@ internal fun ReaderTranslationCapsule(
             val sizes = readerCapsuleLayout(maxWidth.value, font, language)
             val width = sizes.middle + (sizes.width - sizes.middle) * reveal
             Box(Modifier.width(width.dp).fillMaxHeight(), contentAlignment = Alignment.Center) {
-                CapsuleTrack(sizes, reveal, mode)
+                val presses = remember(expanded, language) { CapsulePresses() }
+                CapsuleTrack(sizes, reveal, mode, presses)
                 // A press started on the single picker must not finish on a newly created tab.
                 key(expanded, language) {
                     // Fade the sides over the last 40%; retire their actions as soon as we close.
@@ -74,11 +81,11 @@ internal fun ReaderTranslationCapsule(
                     val interactive = expanded && sides > .5f
                     val group = if (expanded) Modifier.selectableGroup() else Modifier
                     Row(Modifier.fillMaxSize().then(group), horizontalArrangement = Arrangement.Center) {
-                        CapsuleSide("原文", sizes, sides, interactive, mode == ReaderTranslationMode.ORIGINAL) {
+                        CapsuleSide("原文", sizes, sides, interactive, presses.original, mode == ReaderTranslationMode.ORIGINAL) {
                             onMode(ReaderTranslationMode.ORIGINAL)
                         }
-                        CapsuleLanguage(language, sizes, expanded, mode, onMode, onLanguage)
-                        CapsuleSide("双语", sizes, sides, interactive, mode == ReaderTranslationMode.BILINGUAL) {
+                        CapsuleLanguage(language, sizes, expanded, mode, presses.middle, onMode, onLanguage)
+                        CapsuleSide("双语", sizes, sides, interactive, presses.bilingual, mode == ReaderTranslationMode.BILINGUAL) {
                             onMode(ReaderTranslationMode.BILINGUAL)
                         }
                     }
@@ -88,26 +95,54 @@ internal fun ReaderTranslationCapsule(
     }
 }
 
+private val ReaderTranslationMode.capsulePosition: Float
+    get() = when (this) {
+        ReaderTranslationMode.ORIGINAL -> -1f
+        ReaderTranslationMode.TRANSLATED -> 0f
+        ReaderTranslationMode.BILINGUAL -> 1f
+    }
+
+// Both layers use the same centering, pixel rounding and RTL-aware offset, even mid-reveal.
+private fun Modifier.capsuleSegment(
+    sizes: ReaderCapsuleLayout, reveal: Float, position: Float, narrow: Float = abs(position),
+): Modifier {
+    val shift = (sizes.middle + sizes.side) * .5f * position * reveal
+    val width = sizes.middle + (sizes.side - sizes.middle) * narrow * reveal
+    return offset(x = shift.dp).width((width - 6f).coerceAtLeast(0f).dp).height(32.dp)
+}
+
 @Composable
-private fun CapsuleTrack(sizes: ReaderCapsuleLayout, reveal: Float, mode: ReaderTranslationMode) {
+private fun CapsuleTrack(
+    sizes: ReaderCapsuleLayout, reveal: Float, mode: ReaderTranslationMode, presses: CapsulePresses,
+) {
     val dark = CouiTheme.isDark
     val track = colors.onSurface.copy(alpha = if (dark) .12f else .075f).compositeOver(colors.surface)
     val thumb = if (dark) Color.White.copy(alpha = .17f).compositeOver(track) else Color.White
     Box(Modifier.fillMaxWidth().height(38.dp).clip(CircleShape).background(track), Alignment.Center) {
         if (reveal > 0f) {
-            val target = when (mode) {
-                ReaderTranslationMode.ORIGINAL -> -1f
-                ReaderTranslationMode.TRANSLATED -> 0f
-                ReaderTranslationMode.BILINGUAL -> 1f
-            }
+            val target = mode.capsulePosition
             // Animate logical position and width independently. Crossing the middle from
             // one side to the other keeps the thumb narrow. Modifier.offset mirrors in RTL.
             val position by animateFloatAsState(target, tween(240), label = "Reader mode position")
             val narrow by animateFloatAsState(abs(target), tween(240), label = "Reader mode width")
-            val shift = (sizes.middle + sizes.side) * .5f * position * reveal
-            val width = sizes.middle + (sizes.side - sizes.middle) * narrow * reveal
-            Box(Modifier.offset(x = shift.dp).width((width - 6f).coerceAtLeast(0f).dp).height(32.dp)
+            Box(Modifier.capsuleSegment(sizes, reveal, position, narrow)
                 .alpha(reveal).shadow(1.5.dp, CircleShape).background(thumb, CircleShape))
+        }
+        // Reset only the press state when targets change, never restart the moving thumb.
+        key(presses) {
+            val original by presses.original.collectIsPressedAsState()
+            val middle by presses.middle.collectIsPressedAsState()
+            val bilingual by presses.bilingual.collectIsPressedAsState()
+            val pressed = when {
+                original -> ReaderTranslationMode.ORIGINAL
+                middle -> ReaderTranslationMode.TRANSLATED
+                bilingual -> ReaderTranslationMode.BILINGUAL
+                else -> null
+            }
+            if (pressed != null) {
+                Box(Modifier.capsuleSegment(sizes, reveal, pressed.capsulePosition)
+                    .background(Color.Black.copy(alpha = if (dark) .14f else .06f), CircleShape))
+            }
         }
     }
 }
@@ -115,10 +150,10 @@ private fun CapsuleTrack(sizes: ReaderCapsuleLayout, reveal: Float, mode: Reader
 @Composable
 private fun RowScope.CapsuleSide(
     text: String, sizes: ReaderCapsuleLayout, opacity: Float, interactive: Boolean,
-    selected: Boolean, onClick: () -> Unit,
+    source: MutableInteractionSource, selected: Boolean, onClick: () -> Unit,
 ) {
     if (opacity > 0f) {
-        val action = if (interactive) Modifier.capsuleAction(selected, onClick)
+        val action = if (interactive) Modifier.capsuleAction(source, selected, onClick)
             else Modifier.clearAndSetSemantics { }
         CapsuleLabel(text, sizes, selected, Modifier.weight(1f).fillMaxHeight().alpha(opacity)
             .then(action).clipToBounds().wrapContentWidth(unbounded = true).width(sizes.side.dp))
@@ -128,14 +163,14 @@ private fun RowScope.CapsuleSide(
 @Composable
 private fun CapsuleLanguage(
     language: String, sizes: ReaderCapsuleLayout, expanded: Boolean, mode: ReaderTranslationMode,
-    onMode: (ReaderTranslationMode) -> Unit, onLanguage: () -> Unit,
+    source: MutableInteractionSource, onMode: (ReaderTranslationMode) -> Unit, onLanguage: () -> Unit,
 ) {
     val selected = !expanded || mode == ReaderTranslationMode.TRANSLATED
     val picker = Modifier.semantics {
         contentDescription = if (expanded) "切换翻译语言" else "切换翻译语言，当前$language"
-    }.capsuleAction(onClick = onLanguage)
+    }.capsuleAction(source, onClick = onLanguage)
     val translation = if (expanded) Modifier.semantics { contentDescription = "译文，$language" }
-        .capsuleAction(selected) { onMode(ReaderTranslationMode.TRANSLATED) } else Modifier
+        .capsuleAction(source, selected) { onMode(ReaderTranslationMode.TRANSLATED) } else Modifier
     val inset = (sizes.label - language.length * sizes.font - 4f).coerceIn(0f, 10f)
     Row(Modifier.width(sizes.middle.dp).fillMaxHeight().then(if (expanded) Modifier else picker)) {
         CapsuleLabel(language, sizes, selected, Modifier.weight(1f).fillMaxHeight()
@@ -161,11 +196,10 @@ private fun CapsuleLabel(text: String, sizes: ReaderCapsuleLayout, selected: Boo
     }
 }
 
-@Composable
-private fun Modifier.capsuleAction(selected: Boolean? = null, onClick: () -> Unit): Modifier {
-    val source = remember { MutableInteractionSource() }
+private fun Modifier.capsuleAction(
+    source: MutableInteractionSource, selected: Boolean? = null, onClick: () -> Unit,
+): Modifier {
     val action = if (selected == null) clickable(source, null, role = Role.Button, onClick = onClick)
         else selectable(selected, source, null, role = Role.Tab, onClick = onClick)
-    return action.padding(vertical = 5.dp).clip(RoundedCornerShape(12.dp))
-        .couiButtonFeedback(CouiTheme.isDark, source, true, list = true)
+    return action.padding(vertical = 5.dp)
 }
