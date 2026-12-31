@@ -2384,7 +2384,6 @@ class MainActivity: ComponentActivity(){
                 val showWaitHint=rememberDelayedLoading(bodyKey!=null,bodyKey to ReaderBodyView.WAITING)
                 if(showWaitHint)T("正在读取正文…",14,c=muted)
                }
-               else->Unit
               }
              }else{
               // Engine loading, Google and AI modes share this HtmlReader call site, so resolving
