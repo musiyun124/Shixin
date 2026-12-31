@@ -50,7 +50,7 @@ import com.itos.coui.theme.CouiTheme
     val focus=remember{FocusRequester()}
     val keyboard=LocalSoftwareKeyboardController.current
     LaunchedEffect(visible){
-        if(visible){ delay(150); runCatching{ focus.requestFocus() }; keyboard?.show() }
+        if(visible){ delay(150); val _ = runCatching{ focus.requestFocus() }; keyboard?.show() }
     }
     Dialog(visible=visible,title=title,material=CouiDialogDefaults.material(CouiTheme.isDark),onDismissRequest=onDismiss,
         confirmAction=CouiDialogAction("确定",style=CouiDialogActionStyle.Primary,onClick={ onSave(text.trim()) }),

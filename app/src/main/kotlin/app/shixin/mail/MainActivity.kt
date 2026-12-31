@@ -101,10 +101,10 @@ class MainActivity: ComponentActivity(){
   // Persist the last uncaught crash stack to filesDir/crash-last.txt (overwritten)
   // so a release-device crash can be inspected without adb logcat. Writing is
   // wrapped in runCatching and the original handler always runs afterwards.
-  runCatching {
+  val _ = runCatching {
    val previousCrashHandler=Thread.getDefaultUncaughtExceptionHandler()
    Thread.setDefaultUncaughtExceptionHandler { thread,failure ->
-    runCatching {
+    val _ = runCatching {
      val stamp=java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS",java.util.Locale.US)
       .format(java.util.Date())
      java.io.File(filesDir,"crash-last.txt").writeText(
@@ -253,7 +253,7 @@ class MainActivity: ComponentActivity(){
    val showStartupLoading = rememberDelayedLoading(entryState == AppEntryState.LOADING, initialAttempt)
    val notifyPermission = rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()){ granted ->
        if(!granted) note="未授予通知权限，无法显示新邮件通知"
-       runCatching { MailAlertController.apply(applicationContext) }
+       val _ = runCatching { MailAlertController.apply(applicationContext) }
    }
    var loadingOlder by remember{mutableStateOf(false)}
    var olderScope by remember{mutableStateOf<LocalOlderScope?>(null)}
@@ -474,7 +474,7 @@ class MainActivity: ComponentActivity(){
     )
    }
    LaunchedEffect(Unit) {
-       withContext(Dispatchers.IO) { runCatching { MailAlertController.apply(applicationContext) } }
+       withContext(Dispatchers.IO) { val _ = runCatching { MailAlertController.apply(applicationContext) } }
    }
    // A stream of newer bus versions may keep rejecting reads without ever reaching
    // GIVE_UP. Bound each post-publication wait, including a manual local retry.
@@ -1710,7 +1710,7 @@ class MainActivity: ComponentActivity(){
                  runCatching { clearAlertAccountState(applicationContext,acc.owner) }
                 }
                 if(run is SyncRun.Skipped)throw MoveProblem("账户正在同步，请稍后重试")
-                runCatching { MailAlertController.apply(applicationContext) }
+                val _ = runCatching { MailAlertController.apply(applicationContext) }
                 ""
             }}, syncStatus=syncStatuses[acc.owner])
         }
@@ -1739,7 +1739,7 @@ class MainActivity: ComponentActivity(){
                     }
                     if(run is SyncRun.Skipped) "账户正在同步，请稍后重试"
                     else{
-                        runCatching { MailAlertController.apply(applicationContext) }
+                        val _ = runCatching { MailAlertController.apply(applicationContext) }
                         "已保存配置"
                     }
                 }
@@ -1825,7 +1825,7 @@ class MainActivity: ComponentActivity(){
        }else{
            LaunchedEffect(live.identity,live.slot,live.body==null){
                if(live.body==null){
-                   withContext(Dispatchers.IO){runCatching{stores.db(live.slot).hydrate(live)}.getOrNull()}
+                   withContext(Dispatchers.IO){val _ = runCatching{stores.db(live.slot).hydrate(live)}}
                }
            }
            val previewScroll=key(live.identity){rememberScrollState()}
@@ -2418,7 +2418,7 @@ class MainActivity: ComponentActivity(){
            translationLanguage=picked
            scope.launch(start=kotlinx.coroutines.CoroutineStart.UNDISPATCHED){
             readerLanguageMutex.withLock {
-             withContext(Dispatchers.IO){runCatching{vault.write("app",LocalVault.SETTINGS,TRANSLATION_LANGUAGE_KEY,picked)}}
+             withContext(Dispatchers.IO){val _ = runCatching{vault.write("app",LocalVault.SETTINGS,TRANSLATION_LANGUAGE_KEY,picked)}}
             }
            }
           }
@@ -2625,12 +2625,14 @@ class MainActivity: ComponentActivity(){
  override fun onTrimMemory(level: Int) {
   super.onTrimMemory(level)
   if (::stores.isInitialized && (level >= android.content.ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN || level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW || level == android.content.ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL || level == android.content.ComponentCallbacks2.TRIM_MEMORY_COMPLETE)) {
-   runCatching { stores.trimMemory(); RenderMemoryCache.shared.clear() }
+   val _ = runCatching { stores.trimMemory(); RenderMemoryCache.shared.clear() }
   }
  }
  override fun onLowMemory() {
   super.onLowMemory()
-  if (::stores.isInitialized) runCatching { stores.trimMemory(); RenderMemoryCache.shared.clear() }
+  if (::stores.isInitialized) {
+   val _ = runCatching { stores.trimMemory(); RenderMemoryCache.shared.clear() }
+  }
  }
 }
 private class RecentContactsResult(

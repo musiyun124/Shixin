@@ -31,7 +31,7 @@ internal fun testAccountSettings(address:String,password:String,cfg:AccountSetti
             val secret=if(cfg.smtpKey.isNotBlank()) cfg.smtpKey else password
             val transport:SMTPTransport=if(ssl) SMTPSSLTransport(session,URLName("smtps",host,cfg.smtpPort,null,null,null))
                 else SMTPTransport(session,URLName("smtp",host,cfg.smtpPort,null,null,null))
-            try{ transport.connect(host,cfg.smtpPort,address,secret) } finally { runCatching { transport.close() } }
+            try{ transport.connect(host,cfg.smtpPort,address,secret) } finally { val _ = runCatching { transport.close() } }
         }
 }
 

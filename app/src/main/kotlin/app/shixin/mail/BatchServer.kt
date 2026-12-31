@@ -83,7 +83,7 @@ internal fun runMailBatch(
             val run = MailSyncCoordinator.run(account.owner, SyncPolicy.WAIT) {
                 val cache = stores.db(slot)
                 fun localFailure(): Nothing {
-                    runCatching { MailSyncStatusStore.get(ctx.applicationContext).setCachePending(account.owner, true) }
+                    val _ = runCatching { MailSyncStatusStore.get(ctx.applicationContext).setCachePending(account.owner, true) }
                     throw MoveProblem("服务器已更新，本地缓存写入失败，请刷新核对")
                 }
                 val source = cache.info()

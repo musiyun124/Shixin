@@ -508,5 +508,5 @@ internal fun smtpSendWith(from:String,password:String,login:String,draft:Draft,a
     val transport:SMTPTransport=if(ssl) SMTPSSLTransport(session,URLName("smtps",host,cfg.smtpPort,null,null,null))
         else SMTPTransport(session,URLName("smtp",host,cfg.smtpPort,null,null,null))
     try { transport.connect(host,cfg.smtpPort,login,secret); transport.sendMessage(mail,envelope) }
-    finally { runCatching { transport.close() } }
+    finally { val _ = runCatching { transport.close() } }
 }

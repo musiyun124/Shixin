@@ -333,7 +333,11 @@ private suspend fun requestStreaming(
     return withContext(Dispatchers.IO){
         val c=engine.endpoint.aiConnection()
         val job=currentCoroutineContext()[Job]
-        val cancelHandle=job?.invokeOnCompletion { cause -> if(cause!=null)runCatching{c.disconnect()} }
+        val cancelHandle=job?.invokeOnCompletion { cause ->
+            if(cause!=null) {
+                val _ = runCatching { c.disconnect() }
+            }
+        }
         try {
             c.instanceFollowRedirects=false;c.useCaches=false;c.connectTimeout=15000;c.readTimeout=60000
             c.requestMethod="POST";c.doOutput=true;c.setFixedLengthStreamingMode(payload.size)

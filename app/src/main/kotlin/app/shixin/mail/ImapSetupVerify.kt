@@ -133,7 +133,7 @@ internal class ImapVerifySession(
             }
         }
         if (closeNow) {
-            closeAsync { runCatching { close() } }
+            closeAsync { val _ = runCatching { close() } }
             return false
         }
         return true
@@ -159,7 +159,7 @@ internal class ImapVerifySession(
             resources.clear()
         }
         if (closing.isNotEmpty()) {
-            closeAsync { closing.forEach { close -> runCatching { close() } } }
+            closeAsync { closing.forEach { close -> val _ = runCatching { close() } } }
         }
         return true
     }
@@ -175,7 +175,7 @@ internal class ImapTrackingSocketFactory(
     private val connectTimeoutMs: Int = IMAP_VERIFY_CONNECT_TIMEOUT_MS
 ) : SocketFactory() {
     private fun track(socket: Socket): Socket {
-        if (!session.attach { runCatching { socket.close() } }) throw ImapVerifyCancelled()
+        if (!session.attach { val _ = runCatching { socket.close() } }) throw ImapVerifyCancelled()
         return socket
     }
 
@@ -185,7 +185,7 @@ internal class ImapTrackingSocketFactory(
             socket.connect(address, connectTimeoutMs)
             return socket
         } catch (t: Throwable) {
-            runCatching { socket.close() }
+            val _ = runCatching { socket.close() }
             throw t
         }
     }
@@ -215,19 +215,19 @@ internal class ImapTrackingSslSocketFactory(
     override fun getSupportedCipherSuites(): Array<String> = delegate.supportedCipherSuites
 
     private fun harden(socket: SSLSocket) {
-        runCatching {
+        val _ = runCatching {
             val params = socket.sslParameters
             params.endpointIdentificationAlgorithm = "HTTPS"
             socket.sslParameters = params
         }
-        runCatching {
+        val _ = runCatching {
             val allowed = socket.supportedProtocols.filter { it == "TLSv1.3" || it == "TLSv1.2" }
             if (allowed.isNotEmpty()) socket.enabledProtocols = allowed.toTypedArray()
         }
     }
 
     private fun track(socket: Socket): Socket {
-        if (!session.attach { runCatching { socket.close() } }) throw ImapVerifyCancelled()
+        if (!session.attach { val _ = runCatching { socket.close() } }) throw ImapVerifyCancelled()
         return socket
     }
 
@@ -243,7 +243,7 @@ internal class ImapTrackingSslSocketFactory(
             socket.connect(address, connectTimeoutMs)
             return socket
         } catch (t: Throwable) {
-            runCatching { socket.close() }
+            val _ = runCatching { socket.close() }
             throw t
         }
     }
@@ -269,14 +269,14 @@ internal class ImapTrackingSslSocketFactory(
             wrapped = delegate.createSocket(s, host, port, autoClose)
             if (wrapped is SSLSocket) harden(wrapped)
         } catch (t: Throwable) {
-            runCatching { s.close() }
+            val _ = runCatching { s.close() }
             throw t
         }
         // Break underlying I/O before TLS shutdown can wait on a blocked reader.
         // attach() also schedules this cleanup when cancellation has already won.
         if (!session.attach {
-                runCatching { s.close() }
-                runCatching { wrapped.close() }
+                val _ = runCatching { s.close() }
+                val _ = runCatching { wrapped.close() }
             }) throw ImapVerifyCancelled()
         return wrapped
     }
@@ -349,7 +349,7 @@ internal class ImapVerifyRuntime(
         scheduler.schedule({ task() }, delayMs.coerceAtLeast(0L), TimeUnit.MILLISECONDS)
 
     fun closeAsync(close: () -> Unit) {
-        val task = Runnable { runCatching { close() } }
+        val task = Runnable { val _ = runCatching { close() } }
         try {
             cleanupPool.execute(task)
         } catch (_: RejectedExecutionException) {

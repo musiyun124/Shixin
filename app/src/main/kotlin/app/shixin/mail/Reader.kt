@@ -207,7 +207,7 @@ import kotlin.coroutines.resume
  pendingLink?.let { link ->
   Confirm("在浏览器打开外部链接？", link.toString(), "打开", { pendingLink = null }) {
    pendingLink = null
-   runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, link).addCategory(Intent.CATEGORY_BROWSABLE)) }
+   val _ = runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, link).addCategory(Intent.CATEGORY_BROWSABLE)) }
   }
  }
  val failure by rememberUpdatedState(fallback)
@@ -636,15 +636,15 @@ private fun releaseReaderView(layer:ReaderLayer,view:WebView){
  layer.heightRefresh=null
  if(layer.destroyed)return
  layer.destroyed=true
- runCatching{first?.let(view::removeCallbacks)}
- runCatching{second?.let(view::removeCallbacks)}
- runCatching{refresh?.let(view::removeCallbacks)}
- runCatching{view.tag=null}
+ val _ = runCatching{first?.let(view::removeCallbacks)}
+ val _ = runCatching{second?.let(view::removeCallbacks)}
+ val _ = runCatching{refresh?.let(view::removeCallbacks)}
+ val _ = runCatching{view.tag=null}
  if(!layer.rendererGone){
-  runCatching{view.stopLoading()}
-  runCatching{view.webViewClient=WebViewClient()}
+  val _ = runCatching{view.stopLoading()}
+  val _ = runCatching{view.webViewClient=WebViewClient()}
  }
- runCatching{view.destroy()}
+ val _ = runCatching{view.destroy()}
 }
 
 private fun postReaderHeightRefresh(view:WebView,layer:ReaderLayer,onRefresh:()->Unit){

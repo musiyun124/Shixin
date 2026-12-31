@@ -123,7 +123,7 @@ internal class MailQueueStore private constructor(ctx: Context) {
             } catch (e: Exception) {
                 if (isCorruptCiphertext(e)) {
                     corrupt++
-                    runCatching { vault.delete(owner, KIND_PENDING, r) }
+                    val _ = runCatching { vault.delete(owner, KIND_PENDING, r) }
                     continue
                 }
                 noteStorageFailure(owner)
@@ -134,7 +134,7 @@ internal class MailQueueStore private constructor(ctx: Context) {
                 decodePending(raw)
             } catch (e: JSONException) {
                 corrupt++
-                runCatching { vault.delete(owner, KIND_PENDING, r) }
+                val _ = runCatching { vault.delete(owner, KIND_PENDING, r) }
                 continue
             }
             out.add(entry)
@@ -183,7 +183,7 @@ internal class MailQueueStore private constructor(ctx: Context) {
             vault.read(owner, KIND_NOTIFIED, ref(owner, id)) != null
         } catch (e: Exception) {
             if (isCorruptCiphertext(e)) {
-                runCatching { vault.delete(owner, KIND_NOTIFIED, ref(owner, id)) }
+                val _ = runCatching { vault.delete(owner, KIND_NOTIFIED, ref(owner, id)) }
                 false
             } else {
                 noteStorageFailure(owner)
@@ -315,7 +315,7 @@ internal class MailQueueStore private constructor(ctx: Context) {
             vault.read(owner, KIND_DISCOVERY, discoveryRef(owner))
         } catch (e: Exception) {
             if (isCorruptCiphertext(e)) {
-                runCatching { vault.delete(owner, KIND_DISCOVERY, discoveryRef(owner)) }
+                val _ = runCatching { vault.delete(owner, KIND_DISCOVERY, discoveryRef(owner)) }
                 return null
             }
             noteStorageFailure(owner)

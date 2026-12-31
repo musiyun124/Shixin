@@ -295,7 +295,7 @@ internal class ExportManager(private val activity: Activity) {
                 withContext(NonCancellable) { deleteQuietly(producedFiles) }
                 if (id == runSeq && !released) state = ExportState.Failed("图片生成失败，请重试")
             } finally {
-                runCatching { localRenderer?.destroy() }
+                val _ = runCatching { localRenderer?.destroy() }
                 if (renderer === localRenderer) renderer = null
                 if (!succeeded) withContext(NonCancellable) { deleteQuietly(producedFiles) }
             }
@@ -400,7 +400,7 @@ internal class ExportManager(private val activity: Activity) {
         job = null
         val r = renderer
         renderer = null
-        runCatching { r?.destroy() }
+        val _ = runCatching { r?.destroy() }
         lastRequest = null
         state = ExportState.Idle
         val pendingCleanup = cleanupJob

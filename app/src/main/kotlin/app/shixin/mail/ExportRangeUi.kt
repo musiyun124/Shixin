@@ -126,14 +126,14 @@ private class RangeWebSession(val id: Long) {
         val wv = view
         view = null
         if (wv != null) {
-            runCatching { wv.stopLoading() }
+            val _ = runCatching { wv.stopLoading() }
             wv.setOnScrollChangeListener(null)
             wv.webViewClient = WebViewClient()
             wv.webChromeClient = WebChromeClient()
             (wv.parent as? ViewGroup)?.removeView(wv)
             if (destroy) {
-                runCatching { wv.removeAllViews() }
-                runCatching { wv.destroy() }
+                val _ = runCatching { wv.removeAllViews() }
+                val _ = runCatching { wv.destroy() }
             }
         }
     }
@@ -144,10 +144,12 @@ private class RangeWebSession(val id: Long) {
         scope.cancel()
         job = null
         val wv = view
-        val cleanup = {
+        val cleanup: () -> Unit = {
             clearWebView(destroy = true)
             wv?.let { old ->
-                if (old.parent != null) runCatching { (old.parent as? ViewGroup)?.removeView(old) }
+                if (old.parent != null) {
+                    val _ = runCatching { (old.parent as? ViewGroup)?.removeView(old) }
+                }
             }
         }
         if (Looper.myLooper() == Looper.getMainLooper()) cleanup() else handler.post { cleanup() }
@@ -297,15 +299,15 @@ internal fun ExportRangePage(
         session.pageFinished = false
         session.pageFinishedSeq = -1
         if (dead != null) {
-            runCatching {
+            val _ = runCatching {
                 dead.setOnScrollChangeListener(null)
                 dead.webViewClient = WebViewClient()
                 dead.webChromeClient = WebChromeClient()
             }
             session.handler.post {
                 (dead.parent as? ViewGroup)?.removeView(dead)
-                runCatching { dead.stopLoading() }
-                runCatching { dead.destroy() }
+                val _ = runCatching { dead.stopLoading() }
+                val _ = runCatching { dead.destroy() }
             }
         }
     }
@@ -490,13 +492,13 @@ internal fun ExportRangePage(
                     } catch (t: Throwable) {
                         // 异常路径立即摘除并销毁该实例（若已登记 session.view 也同步清理），不留半挂载 WebView。
                         session.handler.post {
-                            runCatching { wv.stopLoading() }
-                            runCatching { wv.setOnScrollChangeListener(null) }
-                            runCatching { wv.webViewClient = WebViewClient() }
-                            runCatching { wv.webChromeClient = WebChromeClient() }
-                            runCatching { (wv.parent as? ViewGroup)?.removeView(wv) }
-                            runCatching { wv.removeAllViews() }
-                            runCatching { wv.destroy() }
+                            val _ = runCatching { wv.stopLoading() }
+                            val _ = runCatching { wv.setOnScrollChangeListener(null) }
+                            val _ = runCatching { wv.webViewClient = WebViewClient() }
+                            val _ = runCatching { wv.webChromeClient = WebChromeClient() }
+                            val _ = runCatching { (wv.parent as? ViewGroup)?.removeView(wv) }
+                            val _ = runCatching { wv.removeAllViews() }
+                            val _ = runCatching { wv.destroy() }
                         }
                         if (session.view === wv) {
                             session.view = null

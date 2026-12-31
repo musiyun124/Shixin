@@ -1116,7 +1116,7 @@ internal fun MailExportSheet(
         if (emlSizeController.onLoaded(token, reading.bytes, reading.approx)) {
             syncEmlSizeState()
             // Write the size back so the next open or sync shows it without probing again.
-            runCatching {
+            val _ = runCatching {
                 withContext(Dispatchers.IO) {
                     targetStores.db(targetAccount.slot).saveRawSize(targetMail, reading.bytes, reading.approx)
                     updateFolderCacheRawSize(vault, targetAccount, targetMail.uid, reading.bytes, reading.approx)

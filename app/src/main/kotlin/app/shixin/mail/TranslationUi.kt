@@ -879,8 +879,8 @@ private data class TranslationPanelConfiguration(
         val requester=remember{BringIntoViewRequester()}
         LaunchedEffect(open){
             if(open){
-                delay(180);runCatching{requester.bringIntoView()}
-                delay(300);runCatching{requester.bringIntoView()}
+                delay(180);val _ = runCatching{requester.bringIntoView()}
+                delay(300);val _ = runCatching{requester.bringIntoView()}
             }
         }
         Column(Modifier.fillMaxWidth().bringIntoViewRequester(requester),content=content)

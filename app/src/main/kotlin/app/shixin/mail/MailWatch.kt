@@ -147,8 +147,8 @@ private object MailAlertRuntime {
         // Network close is outside the registry lock and off the caller thread.
         Thread({
             for (handle in handles) {
-                runCatching { handle.folder.close(false) }
-                runCatching { handle.store.close() }
+                val _ = runCatching { handle.folder.close(false) }
+                val _ = runCatching { handle.store.close() }
             }
         }, "shixin-mail-close").start()
     }
@@ -283,7 +283,7 @@ internal fun openBackgroundSettings(ctx: Context) {
     val request = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
         Uri.parse("package:${app.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     runCatching { app.startActivity(request) }.onFailure {
-        runCatching {
+        val _ = runCatching {
             app.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
                 Uri.parse("package:${app.packageName}")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         }
@@ -581,7 +581,7 @@ private object MailAlertEngine {
                 add(FetchProfile.Item.FLAGS)
                 add(UIDFolder.FetchProfileItem.UID)
             }
-            runCatching { folder.fetch(withUid.map { it.first }.toTypedArray(), profile) }
+            val _ = runCatching { folder.fetch(withUid.map { it.first }.toTypedArray(), profile) }
         }
         val headUids = withUid.take(MAX_ALERTS_PER_SCAN).map { it.second }.toHashSet()
         val pending = ArrayList<PendingAlert>(withUid.size)
@@ -912,8 +912,8 @@ private suspend fun imapWatchLoop(ctx: Context, acc: AlertAccount, generation: M
                 if (store != null && folder != null) {
                     MailAlertRuntime.unregister(acc.address, store, folder)
                 }
-                runCatching { folder?.close(false) }
-                runCatching { store?.close() }
+                val _ = runCatching { folder?.close(false) }
+                val _ = runCatching { store?.close() }
                 if (acc.stillCurrent(ctx) && !MailAlertRuntime.isRegistered(acc.address)) {
                     generation.ifOpen { statusStore.setWatching(acc.owner, false) }
                 }
@@ -1032,7 +1032,9 @@ internal object MailAlertController {
             val id = job.id
             if (id < WATCH_JOB_BASE || id >= WATCH_JOB_BASE + WATCH_JOB_LIMIT) continue
             val slot = id - WATCH_JOB_BASE
-            if (wanted[slot] != job.intervalMillis) runCatching { js?.cancel(id) }
+            if (wanted[slot] != job.intervalMillis) {
+                val _ = runCatching { js?.cancel(id) }
+            }
         }
         for ((slot, period) in wanted) {
             val id = WATCH_JOB_BASE + slot
@@ -1050,7 +1052,7 @@ internal object MailAlertController {
             runCatching { app.startForegroundService(Intent(app, MailWatchService::class.java)) }
                 .onFailure { Log.w(TAG, "watch service start failed: ${it.javaClass.simpleName}") }
         } else {
-            runCatching { app.stopService(Intent(app, MailWatchService::class.java)) }
+            val _ = runCatching { app.stopService(Intent(app, MailWatchService::class.java)) }
         }
     }
 }
@@ -1089,7 +1091,7 @@ class MailWatchService : Service() {
                     wasLost = false
                     true
                 }
-                if (trigger) scope.launch { runCatching { handleNetworkRecovery() } }
+                if (trigger) scope.launch { val _ = runCatching { handleNetworkRecovery() } }
             }
         }
         runCatching { cm.registerDefaultNetworkCallback(callback) }
@@ -1109,7 +1111,7 @@ class MailWatchService : Service() {
         }
         val scheduled = accounts.filter { it.syncMode != SyncMode.REALTIME && it.syncMode != SyncMode.MANUAL }
         for (acc in scheduled) {
-            scope.launch { runCatching { checkAccountOnce(app, acc.slot) } }
+            scope.launch { val _ = runCatching { checkAccountOnce(app, acc.slot) } }
         }
     }
 
@@ -1154,7 +1156,7 @@ class MailWatchService : Service() {
             activeToken = newToken
             oldJob?.cancel()
             if (oldToken != null) {
-                runCatching { MailAlertRuntime.closeOpen(oldToken) }
+                val _ = runCatching { MailAlertRuntime.closeOpen(oldToken) }
             }
             watchers = scope.launch {
                 if (oldJob != null) withTimeoutOrNull(5_000L) { oldJob.join() }
@@ -1162,7 +1164,7 @@ class MailWatchService : Service() {
                 if (newToken.isClosed) return@launch
                 val statusStore = MailSyncStatusStore.get(applicationContext)
                 for (owner in removedOwners) {
-                    runCatching { statusStore.setWatching(owner, false) }
+                    val _ = runCatching { statusStore.setWatching(owner, false) }
                 }
                 for (acc in accounts) {
                     launch {
@@ -1178,7 +1180,7 @@ class MailWatchService : Service() {
         val callback = networkCallback
         networkCallback = null
         if (callback != null) {
-            runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
+            val _ = runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
         }
         var owners: List<String> = emptyList()
         var token: MailWatchGeneration? = null
@@ -1196,11 +1198,11 @@ class MailWatchService : Service() {
         scope.cancel()
         // Captured token only: async network close cannot touch any newer service generation.
         if (token != null) {
-            runCatching { MailAlertRuntime.closeOpen(token) }
+            val _ = runCatching { MailAlertRuntime.closeOpen(token) }
         }
         val statusStore = MailSyncStatusStore.get(applicationContext)
         for (owner in owners) {
-            runCatching { statusStore.setWatching(owner, false) }
+            val _ = runCatching { statusStore.setWatching(owner, false) }
         }
         super.onDestroy()
     }

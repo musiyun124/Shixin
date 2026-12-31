@@ -30,7 +30,7 @@ internal fun <R> withInbox(user:String,key:String,mode:Int,cfg:AccountSettings?,
  val prefix=resolved.imapPrefix
  val f=store.getFolder(prefix+"INBOX") as IMAPFolder
  f.open(mode)
- try { action(f) } finally { runCatching { f.close(false) } }
+ try { action(f) } finally { val _ = runCatching { f.close(false) } }
 }
 internal fun <R> withMailStore(user:String,key:String,action:(IMAPStore)->R):R = withMailStore(user,key,null,action)
 internal fun <R> withMailStore(user:String,key:String,explicit:AccountSettings?,action:(IMAPStore)->R):R = withMailStore(user,key,explicit,null,action)
@@ -74,7 +74,7 @@ internal fun <R> withMailStore(user:String,key:String,explicit:AccountSettings?,
    else IMAPStore(Session.getInstance(props),URLName("imap",host,cfg.imapPort,null,null,null))
  if(verify!=null){
   verify.ensureActive()
-  if(!verify.attach{runCatching{store.close()}})throw ImapVerifyCancelled()
+  if(!verify.attach{ val _ = runCatching { store.close() } })throw ImapVerifyCancelled()
  }
  try{
   store.connect(host,cfg.imapPort,user,key)
@@ -83,7 +83,7 @@ internal fun <R> withMailStore(user:String,key:String,explicit:AccountSettings?,
   if(verify!=null)verify.ensureActive()
   return action(store)
  }finally{
-  if(verify==null)runCatching { store.close() }
+  if(verify==null){ val _ = runCatching { store.close() } }
  }
 }
 internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eager:Boolean,one:Long=0,mark:Boolean=false,expected:AccountIdentity?=null,source:Letter?=null,cancelled:()->Boolean={false}):Int {

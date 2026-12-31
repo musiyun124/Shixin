@@ -123,8 +123,8 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
                         val h = host
                         webView = null
                         host = null
-                        runCatching { (h?.parent as? ViewGroup)?.removeView(h) }
-                        runCatching { (view.parent as? ViewGroup)?.removeView(view) }
+                        val _ = runCatching { (h?.parent as? ViewGroup)?.removeView(h) }
+                        val _ = runCatching { (view.parent as? ViewGroup)?.removeView(view) }
                         // 渲染进程已死：不再 stopLoading 等 IPC 调用，仅分开 runCatching 销毁并保证宿主清理。
                         // 用主线程 Handler 而非 view.post，避免 View 已 detach 后 post 永不执行。
                         Handler(Looper.getMainLooper()).post {
@@ -400,16 +400,18 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
     /** 各步骤独立 runCatching：任何一步抛错都不会跳过后续 detach/destroy 或宿主清理。仅在主线程执行。 */
     private fun cleanupViews(wv: WebView?, h: FrameLayout?, allowStopLoading: Boolean) {
         if (wv != null) {
-            if (allowStopLoading) runCatching { wv.stopLoading() }
-            runCatching { wv.webViewClient = WebViewClient() }
-            runCatching { wv.webChromeClient = WebChromeClient() }
-            runCatching { (wv.parent as? ViewGroup)?.removeView(wv) }
-            runCatching { wv.removeAllViews() }
-            runCatching { wv.destroy() }
+            if (allowStopLoading) {
+                val _ = runCatching { wv.stopLoading() }
+            }
+            val _ = runCatching { wv.webViewClient = WebViewClient() }
+            val _ = runCatching { wv.webChromeClient = WebChromeClient() }
+            val _ = runCatching { (wv.parent as? ViewGroup)?.removeView(wv) }
+            val _ = runCatching { wv.removeAllViews() }
+            val _ = runCatching { wv.destroy() }
         }
         if (h != null) {
-            runCatching { (h.parent as? ViewGroup)?.removeView(h) }
-            runCatching { h.removeAllViews() }
+            val _ = runCatching { (h.parent as? ViewGroup)?.removeView(h) }
+            val _ = runCatching { h.removeAllViews() }
         }
     }
 
@@ -522,8 +524,8 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
                     gate.set(false)
                     // invokeOnCancellation 可在任意线程触发；View/listener 清理统一切回 Main。
                     val cancelCleanup: () -> Unit = {
-                        runCatching { wv.removeOnAttachStateChangeListener(listener) }
-                        runCatching { wv.removeCallbacks(r) }
+                        val _ = runCatching { wv.removeOnAttachStateChangeListener(listener) }
+                        val _ = runCatching { wv.removeCallbacks(r) }
                     }
                     if (Looper.myLooper() == Looper.getMainLooper()) cancelCleanup()
                     else Handler(Looper.getMainLooper()).post { cancelCleanup() }
@@ -553,8 +555,8 @@ internal class ExportWebViewRenderer(private val activity: Activity) {
         cause: Throwable?,
     ) {
         if (!gate.compareAndSet(true, false)) return
-        runCatching { wv.removeOnAttachStateChangeListener(listener) }
-        runCatching { wv.removeCallbacks(r) }
+        val _ = runCatching { wv.removeOnAttachStateChangeListener(listener) }
+        val _ = runCatching { wv.removeCallbacks(r) }
         if (!cont.isActive) return
         if (cause != null) cont.resumeWithException(cause) else cont.resume(Unit)
     }

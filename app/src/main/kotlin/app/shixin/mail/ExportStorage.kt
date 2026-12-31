@@ -18,7 +18,9 @@ internal class ExportStorage(private val context: Context) {
 
     fun clearExports() {
         val dir = exportsDir()
-        dir.listFiles()?.forEach { runCatching { it.deleteRecursively() } }
+        dir.listFiles()?.forEach {
+            val _ = runCatching { it.deleteRecursively() }
+        }
     }
 
     /** 只删除 exports 目录直属且路径校验通过的文件，绝不整目录清理，避免误删并发生成的新图。 */
@@ -28,7 +30,7 @@ internal class ExportStorage(private val context: Context) {
         for (file in files.distinctBy { it.absolutePath }) {
             val canonical = runCatching { file.canonicalFile }.getOrNull() ?: continue
             if (canonical.parentFile == dir && canonical.isFile && canonical.name.startsWith("shixin-mail-")) {
-                runCatching { canonical.delete() }
+                val _ = runCatching { canonical.delete() }
             }
         }
     }
@@ -67,7 +69,9 @@ internal class ExportStorage(private val context: Context) {
                     completed = true
                     saved += uri
                 } finally {
-                    if (!completed) runCatching { resolver.delete(uri, null, null) }
+                    if (!completed) {
+                        val _ = runCatching { resolver.delete(uri, null, null) }
+                    }
                 }
             }
             saved

@@ -75,7 +75,7 @@ internal fun RecipientEditor(
     LaunchedEffect(pickerOpen, refocus) {
         if (!pickerOpen && refocus) {
             refocus = false
-            runCatching { focusRequester.requestFocus() }
+            val _ = runCatching { focusRequester.requestFocus() }
         }
     }
 

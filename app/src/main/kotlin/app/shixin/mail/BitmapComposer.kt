@@ -154,7 +154,7 @@ internal object BitmapComposer {
                     onProgress(((slice.index + 1).toFloat() / plan.slices.size.coerceAtLeast(1)).coerceIn(0f, 1f))
                 } catch (t: Throwable) {
                     withContext(ioContext) {
-                        runCatching { tmpFile.delete() }
+                        val _ = runCatching { tmpFile.delete() }
                         runCatching { outFile.delete() }
                     }
                     if (t is CancellationException) throw t
@@ -167,7 +167,9 @@ internal object BitmapComposer {
             return written
         } catch (t: Throwable) {
             withContext(ioContext) {
-                for (f in written) runCatching { f.delete() }
+                for (f in written) {
+                    val _ = runCatching { f.delete() }
+                }
             }
             throw t
         }

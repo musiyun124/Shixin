@@ -46,14 +46,14 @@ class Mail170SourceTests(unittest.TestCase):
         store = between(source('Qq'), 'verify:ImapVerifySession?', 'internal fun receive(')
         self.ordered(store, 'explicit ?: MailRouting.of(user)', '"mail.imap.starttls.required","true"',
                      'ImapTrackingSslSocketFactory(verify)', 'ImapTrackingSocketFactory(verify)',
-                     'verify.attach{runCatching{store.close()}}', 'store.connect(host,cfg.imapPort,user,key)')
+                     'verify.attach{ val _ = runCatching { store.close() } }', 'store.connect(host,cfg.imapPort,user,key)')
         for scheme in ('imap', 'imaps'):
             self.assertIn(f'"mail.{scheme}.ssl.checkserveridentity","true"', store)
             self.assertIn(f'"mail.{scheme}.ssl.socketFactory.fallback","false"', store)
         verify = source('ImapSetupVerify')
         self.assertIn('SSLSocketFactory.getDefault()', verify)
         self.assertIn('params.endpointIdentificationAlgorithm = "HTTPS"', verify)
-        self.assertGreaterEqual(verify.count('session.attach { runCatching { socket.close() } }'), 2)
+        self.assertGreaterEqual(verify.count('session.attach { val _ = runCatching { socket.close() } }'), 2)
 
     def test_cancellation_and_deadline_stop_worker_and_share_one_terminal_decision(self):
         verify = source('ImapSetupVerify')

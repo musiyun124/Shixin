@@ -271,12 +271,12 @@ internal fun contactPinyin(name: String): String {
     if (input.isEmpty()) return ""
     if (input.all { it.code < 128 }) return normalizedPinyinTokens(input.lowercase())
     val transliterated = try {
-        val han = hanTransliterator.get()
-        val ascii = latinAsciiTransliterator.get()
+        val han = checkNotNull(hanTransliterator.get())
+        val ascii = checkNotNull(latinAsciiTransliterator.get())
         ascii.transliterate(han.transliterate(input))
     } catch (e: Exception) {
         try {
-            hanTransliterator.get().transliterate(input)
+            checkNotNull(hanTransliterator.get()).transliterate(input)
         } catch (e2: Exception) {
             return input.lowercase()
         }

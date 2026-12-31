@@ -154,7 +154,7 @@ internal suspend fun <T> aiMailHttp(
                 block(connection)
             } finally {
                 connectionRef.compareAndSet(connection, null)
-                runCatching { connection.disconnect() }
+                val _ = runCatching { connection.disconnect() }
             }
         }
         resultRef.set(result)
@@ -177,12 +177,12 @@ internal suspend fun <T> aiMailHttp(
             }
             continuation.invokeOnCancellation {
                 worker.cancel()
-                connectionRef.get()?.let { runCatching { it.disconnect() } }
+                connectionRef.get()?.let { val _ = runCatching { it.disconnect() } }
             }
         }.getOrThrow()
     } catch (e: CancellationException) {
         worker.cancel()
-        connectionRef.get()?.let { runCatching { it.disconnect() } }
+        connectionRef.get()?.let { val _ = runCatching { it.disconnect() } }
         throw e
     }
 }

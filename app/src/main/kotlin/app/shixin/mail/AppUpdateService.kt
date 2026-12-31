@@ -218,8 +218,10 @@ internal class AppUpdateService(private val context: Context) {
                         throw AppUpdateException("下载失败，请稍后重试")
                     } finally {
                         if (!success) {
-                            runCatching { partFile.delete() }
-                            if (finalCreated) runCatching { finalFile.delete() }
+                            val _ = runCatching { partFile.delete() }
+                            if (finalCreated) {
+                                val _ = runCatching { finalFile.delete() }
+                            }
                         }
                     }
                 }
@@ -653,7 +655,7 @@ internal class AppUpdateService(private val context: Context) {
         block: () -> T
     ): T = suspendCancellableCoroutine { cont ->
         cont.invokeOnCancellation {
-            runCatching { connection.disconnect() }
+            val _ = runCatching { connection.disconnect() }
         }
         try {
             if (!cont.isActive) throw CancellationException("更新已取消")
@@ -668,7 +670,7 @@ internal class AppUpdateService(private val context: Context) {
                 cont.resumeWithException(t)
             }
         } finally {
-            runCatching { connection.disconnect() }
+            val _ = runCatching { connection.disconnect() }
         }
     }
 
@@ -681,7 +683,7 @@ internal class AppUpdateService(private val context: Context) {
             val shouldDelete = UpdateTransportPolicy.isLeftoverPartFile(name) ||
                 UpdateTransportPolicy.isStaleCacheApk(name, candidate.lastModified(), nowMs)
             if (shouldDelete) {
-                runCatching { candidate.delete() }
+                val _ = runCatching { candidate.delete() }
             }
         }
     }

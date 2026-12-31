@@ -49,7 +49,7 @@ internal fun loadFolderCache(vault: LocalVault, account: Account, tab: MailTab, 
 
 internal fun saveFolderCache(vault: LocalVault, account: Account, tab: MailTab, limit: Int, page: FolderPage) {
     if (limit !in 1..500) return
-    runCatching {
+    val _ = runCatching {
         val kept = page.items.take(FOLDER_CACHE_MAX_ITEMS)
         val truncated = page.items.size > FOLDER_CACHE_MAX_ITEMS
         val rows = JSONArray()
@@ -99,7 +99,7 @@ internal fun updateFolderCacheRawSize(
     approx: Boolean,
 ) {
     if (uid <= 0L || bytes <= 0L) return
-    runCatching {
+    val _ = runCatching {
         for (ref in vault.refs(account.owner, LocalVault.FOLDER)) {
             val raw = vault.read(account.owner, LocalVault.FOLDER, ref) ?: continue
             val root = runCatching { JSONObject(raw) }.getOrNull() ?: continue
@@ -122,9 +122,10 @@ internal fun updateFolderCacheRawSize(
     }
 }
 
-internal fun clearFolderCache(vault: LocalVault, account: Account) {    runCatching {
+internal fun clearFolderCache(vault: LocalVault, account: Account) {
+    val _ = runCatching {
         vault.refs(account.owner, LocalVault.FOLDER).forEach { ref ->
-            runCatching { vault.delete(account.owner, LocalVault.FOLDER, ref) }
+            val _ = runCatching { vault.delete(account.owner, LocalVault.FOLDER, ref) }
         }
     }
 }

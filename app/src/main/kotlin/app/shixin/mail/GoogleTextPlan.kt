@@ -294,7 +294,7 @@ private fun googleVisibleHtml(html: String): Pair<List<GooglePiece>, Int> {
         googleTopLevelRules(sheet.data()).forEach { (selector, declarations) ->
             if (googleStyleHidden(declarations)) {
                 if (Regex("(?i):(?:hover|focus|active|visited|target|checked|before|after)").containsMatchIn(selector)) return@forEach
-                runCatching { doc.select(selector).remove() }
+                val _ = runCatching { doc.select(selector).remove() }
             }
         }
     }

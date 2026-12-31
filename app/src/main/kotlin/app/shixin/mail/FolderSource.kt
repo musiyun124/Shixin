@@ -83,7 +83,7 @@ private fun <T> withRemoteFolder(account: Account, key: String, tab: MailTab, ac
             val validity = folder.uidValidity
             if (validity !in 1L..0xffffffffL || folder.getUIDNotSticky() || folder.mode != Folder.READ_ONLY) changed()
             action(FolderScope(account, tab, path, validity), folder)
-        } finally { runCatching { folder.close(false) } }
+        } finally { val _ = runCatching { folder.close(false) } }
     }
 
 internal fun decodedHeader(value: String): String = runCatching { MimeUtility.decodeText(value) }.getOrDefault(value).trim()
@@ -150,7 +150,7 @@ private fun <T> withWritableFolder(account: Account, key: String, tab: MailTab, 
             val validity = folder.uidValidity
             if (validity !in 1L..0xffffffffL || folder.getUIDNotSticky() || folder.mode != Folder.READ_WRITE) changed()
             action(FolderScope(account, tab, path, validity), folder)
-        } finally { runCatching { folder.close(false) } }
+        } finally { val _ = runCatching { folder.close(false) } }
     }
 
 internal data class FolderResult(val failed: Set<String>, val reason: String)
