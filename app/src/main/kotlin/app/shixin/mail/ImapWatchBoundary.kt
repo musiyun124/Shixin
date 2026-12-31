@@ -29,6 +29,7 @@ internal data class ImapWatchBoundary(val validity: Long, val lastUid: Long) {
 // No network operation is performed while holding the watch generation's lock.
 internal class ImapWatchFence(
     private val generation: MailWatchGeneration? = null,
+    private val withAccountLock: (() -> Unit) -> Unit = { it() },
     private val ensureCurrent: () -> Unit
 ) {
     fun check() {
@@ -36,12 +37,14 @@ internal class ImapWatchFence(
         ensureCurrent()
     }
 
-    fun write(block: () -> Unit) {
+    // Pin the slot through both validation and the side effect (including cleanup on
+    // queue reads). Neither the caller nor the block may acquire Cache inside ifOpen.
+    fun write(block: () -> Unit) = withAccountLock {
         check()
         val current = generation
         if (current == null) {
             block()
-        } else if (!current.ifOpen { block() }) {
+        } else if (!current.ifOpen(block)) {
             throw CancellationException("IMAP watch generation closed")
         }
     }

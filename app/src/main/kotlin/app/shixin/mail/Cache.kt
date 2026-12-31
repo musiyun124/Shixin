@@ -9,8 +9,7 @@ import org.json.JSONObject
 internal data class Letter(val uid:Long,val from:String,val title:String,val time:Long,val unread:Boolean,val star:Boolean,val body:String?=null,val slot:Int=0,val html:String?=null,val replyTo:String="",val messageId:String="",val rawSize:Long?=null,val rawSizeApprox:Boolean=false,val preview:String?=null){val identity get()=uid or (slot.toLong() shl 32)}
 internal class Cache(ctx:Context,val slot:Int){
  companion object {
-  private val slotLocks=ConcurrentHashMap<Int,Any>()
-  private fun lockFor(slot:Int):Any=slotLocks.computeIfAbsent(slot){Any()}
+  private val slotLocks=ConcurrentHashMap<Int,SlotMemory>()
   private const val MIGRATE_BATCH=32
   private const val BODY_MEMORY_ENTRIES=64
   private const val BODY_MEMORY_CHARS=4_000_000
@@ -29,7 +28,7 @@ internal class Cache(ctx:Context,val slot:Int){
    init(KeyGenParameterSpec.Builder(alias,KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT).setBlockModes("GCM").setEncryptionPaddings("NoPadding").build());generateKey()
   }
  }
- private val lock:Any get()=lockFor(slot)
+ private val lock=slotLocks.computeIfAbsent(slot){SlotMemory()}
  internal fun <R> withLock(block:()->R):R=synchronized(lock){block()}
  private fun putEntry(table:String,id:Long,s:String){val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.ENCRYPT_MODE,key);c.updateAAD(id.toString().toByteArray());db.execSQL("INSERT OR REPLACE INTO $table VALUES(?,?)",arrayOf(id,c.iv+c.doFinal(s.toByteArray())))}
  private fun decode(id:Long,x:ByteArray):String{val c=Cipher.getInstance("AES/GCM/NoPadding");c.init(Cipher.DECRYPT_MODE,key,GCMParameterSpec(128,x,0,12));c.updateAAD(id.toString().toByteArray());return String(c.doFinal(x,12,x.size-12),Charsets.UTF_8)}
@@ -69,8 +68,25 @@ internal class Cache(ctx:Context,val slot:Int){
  // Downloaded bodies are kept in a small LRU so snapshot reloads, search and
  // the reader do not decrypt the same body again while it stays in memory.
  private data class CachedBody(val key:String,val plain:String?,val html:String?,val chars:Int)
- private val bodyMemory=object:LinkedHashMap<Long,CachedBody>(16,0.75f,true){}
- private var bodyMemoryChars=0
+ // A watch Cache can remove a row that another Cache has already hydrated.
+ private class SlotMemory {
+  val bodies=LinkedHashMap<Long,CachedBody>(16,0.75f,true)
+  var chars=0
+  var reconcileSource:String?=null
+  var reconcileAttempt=0L
+ }
+ // Also rate-limit retries within this process. A failed attempt never writes a checkpoint.
+ internal fun beginReconcile(source:String):Boolean = synchronized(lock){
+  val now=android.os.SystemClock.elapsedRealtime()
+  if(lock.reconcileSource==source && now-lock.reconcileAttempt in 0L until IMAP_RECONCILE_GAP)return@synchronized false
+  lock.reconcileSource=source
+  lock.reconcileAttempt=now
+  true
+ }
+ private val bodyMemory get()=lock.bodies
+ private var bodyMemoryChars:Int
+  get()=lock.chars
+  set(value){lock.chars=value}
  private fun forgetBodyLocked(uid:Long){
   bodyMemory.remove(uid)?.let{bodyMemoryChars-=it.chars}
  }
@@ -230,6 +246,13 @@ internal class Cache(ctx:Context,val slot:Int){
    }
   }
   found
+ }
+ // Two independent indexed ranges; no UNION sort or decryption of the entire mailbox.
+ internal fun uidsBelow(before:Long,limit:Int):List<Long> = synchronized(lock){
+  require(before in 1L..0x100000000L && limit in 1..128)
+  fun range(table:String)=db.rawQuery("SELECT id FROM $table WHERE id>0 AND id<? ORDER BY id DESC LIMIT ?",
+   arrayOf(before.toString(),limit.toString())).use{cur->buildList{while(cur.moveToNext())add(cur.getLong(0))}}
+  (range("mail_index")+range("entries")).distinct().sortedDescending().take(limit)
  }
  fun oldestUid():Long? = synchronized(lock){
   val indexed=db.rawQuery("SELECT id FROM mail_index ORDER BY id LIMIT 1",null).use{if(it.moveToFirst())it.getLong(0) else null}
@@ -418,13 +441,26 @@ internal class Cache(ctx:Context,val slot:Int){
   transaction { updates.forEach{writeIndexLocked(it,it.preview)} }
   MailDataBus.bump(slot,updates.map{it.uid})
  }}
- fun commit(expected:AccountIdentity,synced:JSONObject,rows:List<Letter>,reset:Boolean,prior:Map<Long,Letter>,guard:()->Unit={}){synchronized(lock){
+ private fun removeConfirmedLocked(mail:Letter){
+  val args=arrayOf(mail.uid.toString())
+  val indexed=db.delete("mail_index","id=?",args)
+  val legacy=db.delete("entries","id=?",args)
+  check(indexed+legacy==1)
+  deleteEntry("mail_body",mail.uid)
+ }
+ fun commit(expected:AccountIdentity,synced:JSONObject,rows:List<Letter>,reset:Boolean,prior:Map<Long,Letter>,removals:List<Letter> = emptyList(),guard:()->Unit={}){synchronized(lock){
   guard()
   migrateLegacyLocked()
   guard()
   val current=info()
   if(accountIdentity(current)!=expected)throw AccountChanged()
   val merged=mergeSyncMeta(current,synced)
+  val owner=fingerprint(slot.toString(),expected.user.lowercase())
+  if(reset){val _ = merged.remove(IMAP_RECONCILE_KEY)}
+  if(removals.isNotEmpty()){
+   check(!reset)
+   requireSyncRemovals(slot,current,synced,rows,removals,findAll(removals.map{it.uid}))
+  }
   // The page was read under the same owner lock. Unchanged envelopes must
   // not cause another decryption, encryption, or translation invalidation.
   val candidates=if(reset)rows else changedEnvelopes(rows,prior)
@@ -465,11 +501,16 @@ internal class Cache(ctx:Context,val slot:Int){
      writeIndexLocked(row,preview)
     }
    }
+   for(mail in removals){
+    removeConfirmedLocked(mail)
+    val _ = invalidated.add(mail)
+   }
    // Cancellation observed before transaction success rolls back rows and checkpoint together.
    guard()
   }
-  MailDataBus.bump(slot,if(reset)null else updates.map{it.uid})
-  val owner=fingerprint(slot.toString(),expected.user.lowercase())
+  // Only publish after endTransaction, while still excluding all same-slot readers.
+  for(mail in removals)forgetBodyLocked(mail.uid)
+  MailDataBus.bump(slot,if(reset)null else updates.map{it.uid}+removals.map{it.uid})
   if(reset)cleanTranslations { LocalVault.get(appContext).removeGoogleAccount(owner) }
   else for(previous in invalidated)cleanTranslations { LocalVault.get(appContext).removeGoogleMail(owner,previous) }
  }}

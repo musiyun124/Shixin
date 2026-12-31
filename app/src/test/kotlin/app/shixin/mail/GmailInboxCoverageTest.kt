@@ -23,6 +23,7 @@ class GmailInboxCoverageTest {
         var history: (String, String?, Int) -> GmailCoveragePage = { _, _, _ -> GmailCoveragePage(emptyList(), historyId = "101") }
         val events = mutableListOf<String>()
         val rows = linkedMapOf<String, Long>()
+        private val gone = linkedSetOf<String>()
         var seq = 0L
         override fun profileHistoryId(): String { val _ = events.add("profile:$profile"); return profile }
         override fun list(afterSeconds: Long?, token: String?, max: Int): GmailCoveragePage {
@@ -31,12 +32,20 @@ class GmailInboxCoverageTest {
         override fun history(start: String, token: String?, max: Int): GmailCoveragePage {
             val _ = events.add("history:$start:$token:$max"); return history.invoke(start, token, max)
         }
-        override fun metadata(id: String): String? { metadataCalls += 1; val _ = events.add("meta:$id"); return metadata.invoke(id) }
+        override fun metadata(id: String): String? {
+            metadataCalls += 1
+            val _ = events.add("meta:$id")
+            val item = metadata.invoke(id)
+            if (item == null && id in rows) { val _ = gone.add(id) }
+            return item
+        }
         fun run(older: Boolean = false, limit: Int = 2) {
+            gone.clear()
             receiveGmailCoverage(saved, hasCache, { oldestReads += 1; oldest }, older, limit, this, { cancel }) { state, updates ->
                 val _ = events.add("commit")
                 if (failCommit) throw IOException("disk")
                 // Like Cache.commit, rows + gid allocation + cursor become visible together.
+                for (id in gone) { val _ = rows.remove(id) }
                 for (id in updates) if (id !in rows) rows[id] = ++seq
                 saved = GmailInboxCoverage.read(JSONObject(state.json().toString()))!!
                 commits += 1
@@ -252,13 +261,17 @@ class GmailInboxCoverageTest {
         assertEquals(original, f.saved); assertEquals(0, f.commits)
     }
 
-    @Test fun confirmedMissingOrNotInboxCompletesIdButNeverDeletesLocalCache() {
+    @Test fun onlyConfirmedMissingOrNotInboxRemovesLocalRow() {
         val f = Fake(); f.saved = GmailInboxCoverage("100"); f.rows["not-inbox"] = ++f.seq
+        f.rows["not-on-page"] = ++f.seq
         f.history = { _, _, _ -> GmailCoveragePage(listOf("404", "not-inbox"), historyId = "200") }
-        f.metadata = { null }
+        f.metadata = { id -> gmailInboxMetadata(id) {
+            if (id == "404") throw GmailNotFound()
+            JSONObject().put("id", id).put("labelIds", JSONArray())
+        }?.let { id } }
         f.run()
         assertEquals(2, f.metadataCalls); assertEquals("200", f.saved!!.historyId)
-        assertEquals(setOf("not-inbox"), f.rows.keys)
+        assertEquals(setOf("not-on-page"), f.rows.keys)
     }
 
     @Test fun schemaRoundTripsPendingBatchAndRejectsInvalidOrUnknownVersions() {
@@ -336,7 +349,7 @@ class GmailInboxCoverageTest {
             .put(JSONObject().put("messagesDeleted", JSONArray().put(JSONObject().put("message", JSONObject().put("id", "deleted")))))
         ).put("nextPageToken", "p2")
         val parsed = parseGmailCoverageHistoryPage(page)
-        assertEquals(listOf("m1", "m2", "removed"), parsed.ids)
+        assertEquals(listOf("m1", "m2", "removed", "deleted"), parsed.ids)
         assertEquals("p2", parsed.next)
         assertEquals("18446744073709551615", parsed.historyId)
         val path = gmailCoverageHistoryPath("18446744073709551615", "p2", 2)
@@ -344,7 +357,8 @@ class GmailInboxCoverageTest {
         assertTrue(path.contains("historyTypes=messageAdded"))
         assertTrue(path.contains("historyTypes=labelAdded"))
         assertTrue(path.contains("historyTypes=labelRemoved"))
-        assertTrue(path.contains("labelId=INBOX"))
+        assertTrue(path.contains("historyTypes=messageDeleted"))
+        assertFalse(path.contains("labelId=INBOX"))
         assertTrue(path.contains("maxResults=2"))
         assertTrue(path.contains("pageToken=p2"))
         assertTrue(isGmailHistoryId("0"))
@@ -461,7 +475,7 @@ class GmailInboxCoverageTest {
         assertEquals(2, f.commits)
     }
 
-    @Test fun labelsRemovedMetadataMissNeverDeletesLocalRow() {
+    @Test fun labelsRemovedWithInconclusiveMetadataCannotDeleteOrAdvance() {
         val f = Fake()
         f.rows["archived"] = ++f.seq
         f.hasCache = true
@@ -472,12 +486,37 @@ class GmailInboxCoverageTest {
             parseGmailCoverageHistoryPage(JSONObject().put("historyId", "200")
                 .put("history", JSONArray().put(removed)))
         }
-        f.metadata = { null }
-        f.run()
+        f.metadata = { id -> gmailInboxMetadata(id) { JSONObject().put("id", id) }?.let { id } }
+        val _ = assertThrows(IllegalArgumentException::class.java) { f.run() }
         assertEquals(1, f.metadataCalls)
         assertEquals(setOf("archived"), f.rows.keys)
+        assertEquals("100", f.saved!!.historyId)
+        assertEquals(0, f.commits)
+    }
+
+    @Test fun confirmedRemovalRollsBackWithOtherMetadataAndCommitFailures() {
+        val f = Fake(); f.saved = GmailInboxCoverage("100")
+        f.rows["gone"] = ++f.seq
+        f.history = { _, _, _ -> GmailCoveragePage(listOf("gone", "live"), historyId = "200") }
+        f.metadata = { if (it == "live") throw IOException() else null }
+        val _ = assertThrows(IOException::class.java) { f.run() }
+        assertEquals(setOf("gone"), f.rows.keys)
+        f.metadata = { it.takeIf { id -> id == "live" } }; f.failCommit = true
+        val _ = assertThrows(IOException::class.java) { f.run() }
+        assertEquals(setOf("gone"), f.rows.keys)
+        assertEquals("100", f.saved!!.historyId)
+        f.failCommit = false; f.run()
+        assertEquals(setOf("live"), f.rows.keys)
         assertEquals("200", f.saved!!.historyId)
-        assertFalse(f.saved!!.pending)
+    }
+
+    @Test fun earlierHistoryOrRepairCaptureCannotRollBackCursor() {
+        val f = Fake(); f.saved = GmailInboxCoverage("18446744073709551614")
+        f.history = { _, _, _ -> GmailCoveragePage(listOf("x"), historyId = "9223372036854775808") }
+        val _ = assertThrows(IllegalStateException::class.java) { f.run() }
+        f.history = { _, _, _ -> throw GmailCoverageHistoryExpired() }
+        val _ = assertThrows(IllegalStateException::class.java) { f.run() }
+        assertEquals(0, f.metadataCalls); assertEquals(0, f.commits)
     }
 
     @Test fun repeatedPageTokenNeverAdvancesOrCommits() {
@@ -509,6 +548,18 @@ class GmailInboxCoverageTest {
         val _ = assertThrows(IllegalArgumentException::class.java) { f.run() }
         assertFalse(f.events.any { it.startsWith("list:") || it.startsWith("history:") || it.startsWith("meta:") })
         assertEquals(0, f.commits)
+    }
+
+    @Test fun filteredNonInboxActivityDoesNotTriggerHomepageMetadata() {
+        val f = Fake(); f.saved = GmailInboxCoverage("100")
+        val entry = JSONObject().put("messagesDeleted", JSONArray().put(JSONObject()
+            .put("message", JSONObject().put("id", "unrelated"))))
+        f.history = { _, _, _ ->
+            parseGmailCoverageHistoryPage(JSONObject().put("historyId", "101").put("history", JSONArray().put(entry))) { false }
+        }
+        f.run()
+        assertEquals(listOf("history:100:null:2", "commit"), f.events)
+        assertEquals("101", f.saved!!.historyId)
     }
 
     @Test fun noDeltaHistoryCalibratesHomepageWithinMetadataBudget() {

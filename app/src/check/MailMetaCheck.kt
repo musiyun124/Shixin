@@ -78,7 +78,7 @@ fun main() {
     check(partial.getString("key") == "new-password")
     check(partial.optString("syncMode") == "12h")
     check(partial.getString("customUnknown") == "keep-me")
-    check(SYNC_META_KEYS == setOf("v", "last", "more", "next", "paged", "seq", "ids"))
+    check(SYNC_META_KEYS == setOf("v", "last", "more", "next", "paged", "seq", "ids", "imapCoverage", "gmailCoverage", "imapReconcile"))
 
     // Merge result is a deep copy: mutating it does not change the source metadata.
     merged.put("customUnknown", "changed")

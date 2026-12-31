@@ -129,24 +129,29 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
    val oldest=if(validityReset||coverage!=null)null else db.oldestUid()
    var expectedV=meta.optLong("v")
    var expectedCheckpoint=meta.opt(IMAP_COVERAGE_KEY)?.toString()
-   fun active(){
-    if(cancelled())throw java.util.concurrent.CancellationException()
-    if(f.uidValidity!=validity)throw AccountChanged()
+   fun checkCancelled(){
+    if(cancelled() || Thread.currentThread().isInterrupted)throw java.util.concurrent.CancellationException()
    }
-   fun checkSource(){
-    active()
+   fun checkLocal():JSONObject{
+    checkCancelled()
     val current=db.info()
     requireOwner(current)
     if(current.optLong("v")!=expectedV || current.opt(IMAP_COVERAGE_KEY)?.toString()!=expectedCheckpoint)throw AccountChanged()
+    return current
+   }
+   fun checkSelection(){
+    if(f.getUIDNotSticky() || f.uidValidity!=validity)throw AccountChanged()
    }
    var skipped=0
-   val _ = runImapInboxCoverage(coverage,validity,sourceTag,oldest,meta.optBoolean("more",true),validityReset,older,limit,
+   var liveHead=emptySet<Long>()
+   val completed = runImapInboxCoverage(coverage,validity,sourceTag,oldest,meta.optBoolean("more",true),validityReset,older,limit,
     uid={f.getUID(it)},
     page={before,size->
      val (messages,start)=f.envelopePage(before,size)
      ImapCoveragePage(messages.toList(),start>1)
-    },check={checkSource()},commit={state,messages,reset,head->
-     checkSource()
+    },check={checkSelection();val _ = checkLocal()},commit={state,messages,reset,head->
+     checkSelection()
+     val _ = checkLocal()
      val old=if(reset)emptyMap() else db.findAll(messages.map { f.getUID(it) })
      val rows=messages.map{m->
       if(cancelled())throw java.util.concurrent.CancellationException()
@@ -163,14 +168,50 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
      }
      if(cancelled())throw java.util.concurrent.CancellationException()
      val synced=JSONObject().put("v",validity).put(IMAP_COVERAGE_KEY,state.toJson()).put("more",state.more)
-     if(head){val _ = synced.put("last",System.currentTimeMillis())}
+     if(head){
+      liveHead=rows.map{it.uid}.toSet()
+      val _ = synced.put("last",System.currentTimeMillis())
+     }
+     checkSelection()
      db.withLock{
-      checkSource()
-      db.commit(ident,synced,rows,reset,old){active()}
+      val _ = checkLocal()
+      db.commit(ident,synced,rows,reset,old){checkCancelled()}
       expectedV=validity
       expectedCheckpoint=synced.opt(IMAP_COVERAGE_KEY)?.toString()
      }
     })
+   // Never delay first setup, a legacy repair or an unfinished coverage bridge.
+   val witness=liveHead.maxOrNull()
+   if(!older && coverage?.pending==false && !completed.pending && witness!=null){
+    try{
+     val snapshot=checkLocal()
+     runImapReconcile(snapshot,validity,sourceTag,System.currentTimeMillis(),
+      page={before,size->db.withLock{
+       val ids=db.uidsBelow(before,size)
+       val found=db.findAll(ids)
+       ids.map{found.getValue(it)}
+      }},observe={ids->f.reconcileFlags(ids,witness,validity,::checkCancelled)},
+      active={checkSelection();val _ = checkLocal()},begin={db.beginReconcile(sourceTag)}){next,changed,removed,prior->
+       // A head row observed in this same receive contradicts an absence claim.
+       check(removed.none{it.uid in liveHead})
+       checkSelection()
+       db.withLock{
+        val latest=checkLocal()
+        check(latest.opt(IMAP_RECONCILE_KEY)?.toString()==snapshot.opt(IMAP_RECONCILE_KEY)?.toString())
+        // Background body/size jobs can run outside the network-owner lock.
+        val current=db.findAll(changed.map{it.uid})
+        check(changed.all{current[it.uid]==prior[it.uid]})
+        val synced=JSONObject().put("v",validity).put(IMAP_RECONCILE_KEY,next.json())
+        db.commit(ident,synced,changed,false,prior,removed){checkCancelled()}
+       }
+      }
+    }catch(e:java.util.concurrent.CancellationException){throw e}
+    catch(e:AccountChanged){throw e}
+    catch(e:Exception){
+     val _ = checkLocal()
+     android.util.Log.w("ShixinCache","IMAP reconciliation skipped: ${e.javaClass.simpleName}")
+    }
+   }
    skipped
  }
 }

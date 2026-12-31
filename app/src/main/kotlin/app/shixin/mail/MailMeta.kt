@@ -87,7 +87,8 @@ internal object AccountSetupClaims {
     fun isActive(slot: Int): Boolean = active.containsKey(slot)
 }
 
-internal val SYNC_META_KEYS: Set<String> = setOf("v", "last", "more", "next", "paged", "seq", "ids", "imapCoverage", "gmailCoverage")
+internal const val IMAP_RECONCILE_KEY = "imapReconcile"
+internal val SYNC_META_KEYS: Set<String> = setOf("v", "last", "more", "next", "paged", "seq", "ids", "imapCoverage", "gmailCoverage", IMAP_RECONCILE_KEY)
 
 // Merge only sync-owned keys from synced onto the latest current metadata. Identity,
 // credential, settings and unknown keys from current are always preserved; any such

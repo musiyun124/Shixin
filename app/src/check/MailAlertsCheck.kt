@@ -208,8 +208,12 @@ fun main() {
     check(gmailHttpOutcome(404, "", isHistory = true, historyFirstPage = false) ==
         GmailHttpOutcome.HISTORY_PAGE_FAILED)
     check(gmailHttpOutcome(400, "", isHistory = true, historyFirstPage = true) ==
+        GmailHttpOutcome.OTHER)
+    check(gmailHttpOutcome(400, "Bad request", isHistory = true, historyFirstPage = false) ==
+        GmailHttpOutcome.OTHER)
+    check(gmailHttpOutcome(400, "Invalid startHistoryId", isHistory = true, historyFirstPage = true) ==
         GmailHttpOutcome.HISTORY_EXPIRED)
-    check(gmailHttpOutcome(400, "", isHistory = true, historyFirstPage = false) ==
+    check(gmailHttpOutcome(400, "Invalid pageToken", isHistory = true, historyFirstPage = false) ==
         GmailHttpOutcome.HISTORY_PAGE_FAILED)
     check(gmailHttpOutcome(400, "") == GmailHttpOutcome.OTHER)
     check(gmailHttpOutcome(200, "") == GmailHttpOutcome.OK)

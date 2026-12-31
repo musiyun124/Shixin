@@ -80,8 +80,28 @@ private class AlertAccount(
     val syncMode: SyncMode get() = SyncMode.of(cfg.syncMode)
 }
 
-private fun AlertAccount.stillCurrent(ctx: Context): Boolean =
-    runCatching { MailAlertRuntime.cache(ctx, slot).identity() == identity }.getOrDefault(false)
+private fun AlertAccount.stillCurrent(ctx: Context): Boolean {
+    val meta = MailAlertRuntime.cache(ctx, slot).info()
+    if (!isPublishedAccount(meta) || accountIdentity(meta) != identity) return false
+    val latest = AccountSettings.from(meta, address, oauth)
+    return latest.syncMode == cfg.syncMode && latest.notifyNewMail == cfg.notifyNewMail &&
+        latest.autoCache == cfg.autoCache && (oauth || (meta.optString("key") == secret &&
+        latest.imapHost == cfg.imapHost && latest.imapPort == cfg.imapPort &&
+        latest.imapSecurity == cfg.imapSecurity && latest.imapPrefix == cfg.imapPrefix))
+}
+
+private fun AlertAccount.fence(
+    ctx: Context,
+    generation: MailWatchGeneration? = null,
+    active: () -> Unit = {}
+): ImapWatchFence {
+    val cache = MailAlertRuntime.cache(ctx, slot)
+    return ImapWatchFence(generation, { block -> cache.withLock(block) }) {
+        if (Thread.currentThread().isInterrupted) throw CancellationException("Mail sync interrupted")
+        active()
+        if (!stillCurrent(ctx)) throw AccountChanged()
+    }
+}
 
 private fun accLog(acc: AlertAccount): String = "slot=${acc.slot} owner=${acc.owner.take(12)}"
 
@@ -124,7 +144,7 @@ private fun classifySyncError(e: Throwable): SyncErrorKind {
             is java.io.InterruptedIOException -> return SyncErrorKind.NETWORK
         }
         cur = cur.cause
-        depth++
+        depth += 1
     }
     return SyncErrorKind.OTHER
 }
@@ -165,11 +185,11 @@ private object MailAlertRuntime {
 private fun alertAccount(ctx: Context, slot: Int): AlertAccount? {
     val app = ctx.applicationContext
     val meta = runCatching { MailAlertRuntime.cache(app, slot).info() }.getOrNull() ?: return null
+    if (!isPublishedAccount(meta)) return null
     val identity = accountIdentity(meta) ?: return null
     val address = identity.user
     val oauth = identity.oauth
     val cfg = AccountSettings.from(meta, address, oauth)
-    MailRouting.put(address, cfg)
     return AlertAccount(slot, address, oauth, cfg, if (oauth) "" else meta.optString("key"), identity)
 }
 
@@ -227,8 +247,6 @@ private fun openAppIntent(ctx: Context, slot: Int?): Intent =
         if (slot != null) putExtra(EXTRA_OPEN_SLOT, slot)
     }
 
-private enum class NotifyResult { SENT, ALREADY_ACTIVE, SUPPRESSED, FAILED }
-
 private fun notifyNewMail(
     ctx: Context,
     acc: AlertAccount,
@@ -264,6 +282,8 @@ private fun notifyNewMail(
     return try {
         nm.notify(tag, id, notification)
         NotifyResult.SENT
+    } catch (e: CancellationException) {
+        throw e
     } catch (e: SecurityException) {
         NotifyResult.SUPPRESSED
     } catch (e: Exception) {
@@ -304,7 +324,7 @@ private fun alertPrefs(ctx: Context) =
 private fun pageLimit(ctx: Context): Int =
     alertPrefs(ctx).getInt("count", 50).coerceIn(1, 100)
 
-private data class CheckOutcome(val ok: Boolean, val failureReason: String = "", val gone: Boolean = false)
+private data class CheckOutcome(val ok: Boolean, val failureReason: String = "")
 
 private fun suppressEntries(queue: MailQueueStore, owner: String, entries: List<PendingAlert>) {
     for (entry in entries) {
@@ -319,207 +339,69 @@ private fun suppressAllPending(queue: MailQueueStore, owner: String) {
     suppressEntries(queue, owner, queue.pending(owner))
 }
 
-private fun drainPending(ctx: Context, acc: AlertAccount, api: GoogleMail?): Int {
+private fun drainPending(ctx: Context, acc: AlertAccount, api: GoogleMail?, fence: ImapWatchFence) {
     val app = ctx.applicationContext
     val queue = MailQueueStore.get(app)
     val statusStore = MailSyncStatusStore.get(app)
     val owner = acc.owner
-    val entries = queue.pending(owner).toMutableList()
-    if (!acc.cfg.notifyNewMail) {
-        suppressEntries(queue, owner, entries)
-        statusStore.setPendingCount(owner, 0)
-        return 0
-    }
-    val access = currentNotificationAccess(ctx)
-    if (access == NotificationAccess.PERMISSION_DENIED ||
-        access == NotificationAccess.APP_DISABLED ||
-        access == NotificationAccess.CHANNEL_DISABLED) {
-        // Do not replay history later when permission is restored; cache sync is unaffected.
-        suppressEntries(queue, owner, entries)
-        statusStore.setPendingCount(owner, 0)
-        return 0
-    }
-    var sent = 0
-    fun replaceEntry(updated: PendingAlert) {
-        val index = entries.indexOfFirst { it.id == updated.id }
-        if (index >= 0) entries[index] = updated else entries.add(updated)
-    }
-    fun dropEntry(id: String) {
-        entries.removeAll { it.id == id }
-    }
-    fun applyDecision(entry: PendingAlert, failure: AlertFailure, decision: PendingAlert?) {
-        val attempts = if (decision == null) entry.attempts + 1 else decision.attempts
-        if (decision == null) {
-            if (!queue.markNotifiedAndRemovePending(owner, entry.id, true, failure.name, attempts)) {
-                statusStore.recordAlertFailure(owner, "STORAGE", attempts)
-                throw AlertStorageException("alert terminal persist failed")
-            }
-            dropEntry(entry.id)
-        } else {
-            if (!queue.putPending(owner, decision)) {
-                statusStore.recordAlertFailure(owner, "STORAGE", attempts)
-                throw AlertStorageException("alert retry persist failed")
-            }
-            replaceEntry(decision)
-        }
-        statusStore.recordAlertFailure(owner, failure.name, attempts)
-    }
-    try {
-        val now = System.currentTimeMillis()
-        for (entry in dueAlerts(entries, now)) {
-            if (entry.posted) {
-                // The notification already went out; only retry the dedupe ledger write.
-                if (!queue.markNotifiedAndRemovePending(owner, entry.id, false)) {
-                    statusStore.recordAlertFailure(owner, "STORAGE", entry.attempts)
-                    throw AlertStorageException("posted ledger persist failed")
-                }
-                dropEntry(entry.id)
-                continue
-            }
-            if (queue.isNotified(owner, entry.id)) {
-                if (!queue.removePending(owner, entry.id)) {
-                    statusStore.recordAlertFailure(owner, "STORAGE", entry.attempts)
-                    throw AlertStorageException("pending remove failed")
-                }
-                dropEntry(entry.id)
-                continue
-            }
-            var mail = AlertMail(entry.from, entry.subject, entry.snippet, entry.time, entry.id)
-            if (entry.needsMetadata) {
-                if (api == null) continue
-                val gid = entry.id.removePrefix("g:")
-                val fetched: AlertMail? = try {
-                    api.alertMessage(gid)
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: GmailNotFound) {
-                    val attempts = entry.attempts + 1
-                    if (!queue.markNotifiedAndRemovePending(owner, entry.id, true,
-                            AlertFailure.NOT_FOUND.name, attempts)) {
-                        statusStore.recordAlertFailure(owner, "STORAGE", attempts)
-                        throw AlertStorageException("alert terminal persist failed")
-                    }
-                    statusStore.recordAlertFailure(owner, AlertFailure.NOT_FOUND.name, attempts)
-                    dropEntry(entry.id)
-                    continue
-                } catch (e: NeedsConsent) {
-                    val decision = alertRetryDecision(entry, AlertFailure.AUTH, System.currentTimeMillis())
-                    val attempts = if (decision == null) entry.attempts + 1 else decision.attempts
-                    if (decision == null) {
-                        if (!queue.markNotifiedAndRemovePending(owner, entry.id, true,
-                                AlertFailure.AUTH.name, attempts)) {
-                            statusStore.recordAlertFailure(owner, "STORAGE", attempts)
-                            throw AlertStorageException("alert terminal persist failed")
-                        }
-                        dropEntry(entry.id)
-                    } else {
-                        if (!queue.putPending(owner, decision)) {
-                            statusStore.recordAlertFailure(owner, "STORAGE", attempts)
-                            throw AlertStorageException("alert retry persist failed")
-                        }
-                        replaceEntry(decision)
-                    }
-                    statusStore.recordAlertFailure(owner, AlertFailure.AUTH.name, attempts)
-                    throw e
-                } catch (e: Exception) {
-                    val decision = alertRetryDecision(entry, AlertFailure.TRANSIENT, System.currentTimeMillis())
-                    applyDecision(entry, AlertFailure.TRANSIENT, decision)
-                    continue
-                }
-                if (fetched == null) {
-                    val attempts = entry.attempts + 1
-                    if (!queue.markNotifiedAndRemovePending(owner, entry.id, true,
-                            AlertFailure.NOT_FOUND.name, attempts)) {
-                        statusStore.recordAlertFailure(owner, "STORAGE", attempts)
-                        throw AlertStorageException("alert terminal persist failed")
-                    }
-                    statusStore.recordAlertFailure(owner, AlertFailure.NOT_FOUND.name, attempts)
-                    dropEntry(entry.id)
-                    continue
-                }
-                mail = fetched.copy(id = entry.id)
-            }
-            when (notifyNewMail(ctx, acc, mail)) {
-                NotifyResult.SENT, NotifyResult.ALREADY_ACTIVE -> {
-                    if (queue.markNotifiedAndRemovePending(owner, entry.id, false)) {
-                        dropEntry(entry.id)
-                    } else {
-                        statusStore.recordAlertFailure(owner, "STORAGE", entry.attempts)
-                        val posted = entry.copy(posted = true)
-                        if (!queue.putPending(owner, posted)) {
-                            throw AlertStorageException("posted flag persist failed")
-                        }
-                        replaceEntry(posted)
-                    }
-                    sent++
-                }
-                NotifyResult.SUPPRESSED -> {
-                    if (!queue.markNotifiedAndRemovePending(owner, entry.id, true)) {
-                        statusStore.recordAlertFailure(owner, "STORAGE", entry.attempts)
-                        throw AlertStorageException("alert terminal persist failed")
-                    }
-                    dropEntry(entry.id)
-                }
-                NotifyResult.FAILED -> {
-                    val decision = alertRetryDecision(entry, AlertFailure.TRANSIENT, System.currentTimeMillis())
-                    applyDecision(entry, AlertFailure.TRANSIENT, decision)
-                }
-            }
-        }
-        val summary = queue.summaryCount(owner)
-        if (summary > 0) {
+    val drainer = AlertDrainer(
+        queue = AlertOwnerQueue(queue, owner),
+        fence = fence,
+        fetchMetadata = api?.let { it::alertMessage },
+        post = { mail, replace -> notifyNewMail(ctx, acc, mail, replace) },
+        summaryMail = { count ->
             val from = acc.address.substringAfter('@', "").ifBlank { "拾信" }
-            val mail = AlertMail(from, summaryText(summary), "", System.currentTimeMillis(), "summary")
-            when (notifyNewMail(ctx, acc, mail, replaceExisting = true)) {
-                NotifyResult.SENT, NotifyResult.ALREADY_ACTIVE, NotifyResult.SUPPRESSED ->
-                    if (!queue.clearSummary(owner)) {
-                        statusStore.recordAlertFailure(owner, "STORAGE", 0)
-                        throw AlertStorageException("alert summary clear failed")
-                    }
-                NotifyResult.FAILED -> Unit
-            }
-        }
-    } finally {
-        try {
-            statusStore.setPendingCount(owner, queue.pendingCount(owner))
-        } catch (e: Exception) {
-            Log.w(TAG, "pending count refresh failed ${accLog(acc)}: ${e.javaClass.simpleName}")
-        }
+            AlertMail(from, summaryText(count), "", System.currentTimeMillis(), "summary")
+        },
+        recordFailure = { kind, attempts -> statusStore.recordAlertFailure(owner, kind, attempts) }
+    )
+    fence.check()
+    val enabled = acc.cfg.notifyNewMail && when (currentNotificationAccess(ctx)) {
+        NotificationAccess.PERMISSION_DENIED, NotificationAccess.APP_DISABLED,
+        NotificationAccess.CHANNEL_DISABLED -> false
+        else -> true
     }
-    return sent
+    fun refreshCount() = fence.write { statusStore.setPendingCount(owner, queue.pendingCount(owner)) }
+    val failure = alertFailure { drainer.drain(enabled) }
+    val countFailure = alertFailure { refreshCount() }
+    if (failure != null) {
+        if (countFailure != null && countFailure !== failure) failure.addSuppressed(countFailure)
+        throw failure
+    }
+    if (countFailure != null) throw countFailure
 }
 
-private fun runSync(ctx: Context, acc: AlertAccount, block: () -> CheckOutcome): CheckOutcome {
-    if (!acc.stillCurrent(ctx)) return CheckOutcome(true, gone = true)
+private fun runSync(
+    ctx: Context,
+    acc: AlertAccount,
+    fence: ImapWatchFence,
+    block: () -> CheckOutcome
+): CheckOutcome {
     val statusStore = MailSyncStatusStore.get(ctx.applicationContext)
-    statusStore.beginSync(acc.owner, acc.cfg.syncMode)
-    var gone = false
-    return try {
-        val outcome = block()
-        if (outcome.gone) {
-            gone = true
-            outcome
-        } else if (outcome.ok) {
-            statusStore.markSuccess(acc.owner)
-            outcome
-        } else {
-            statusStore.markFailure(acc.owner, outcome.failureReason.ifBlank { syncErrorLabel(SyncErrorKind.OTHER) })
-            outcome
-        }
+    // A sealed generation cannot clean up UI flags. Record an attempt, not a lingering
+    // foreground syncing flag. Both success and failure are validated after blocking IO.
+    fence.write { statusStore.beginSync(acc.owner, acc.cfg.syncMode, background = true) }
+    val outcome = try {
+        block()
     } catch (e: CancellationException) {
-        statusStore.endSync(acc.owner)
         throw e
     } catch (e: AccountChanged) {
-        gone = true
-        CheckOutcome(true, gone = true)
+        throw e
     } catch (e: Exception) {
-        val label = syncFailureLabel(e)
-        statusStore.markFailure(acc.owner, label)
         Log.w(TAG, "sync failed ${accLog(acc)}: ${e.javaClass.simpleName}")
-        CheckOutcome(false, label)
-    } finally {
-        if (!gone || acc.stillCurrent(ctx)) statusStore.endSync(acc.owner)
+        CheckOutcome(false, syncFailureLabel(e))
     }
+    fence.write {
+        if (outcome.ok) statusStore.markSuccess(acc.owner)
+        else statusStore.markFailure(acc.owner, outcome.failureReason)
+    }
+    return outcome
+}
+
+private inline fun <T> optionalAlertField(read: () -> T): T? {
+    var value: T? = null
+    val _ = alertFailure { value = read() }
+    return value
 }
 
 private object MailAlertEngine {
@@ -568,6 +450,54 @@ private object MailAlertEngine {
             throw CancellationException("Inbox catchup cancelled")
     }
 
+    // Shared IMAP/Gmail order: receipt + pending rows, durable cache debt, cursor,
+    // notification delivery, then one bounded normal receive. No cache/network work
+    // between discovery and the drain can strand a notification behind a slow receive.
+    private fun completeScan(
+        ctx: Context,
+        acc: AlertAccount,
+        fence: ImapWatchFence,
+        api: GoogleMail?,
+        pending: List<PendingAlert>,
+        discoveryKey: String,
+        hasArrivals: Boolean,
+        changed: Boolean,
+        gmailDiscoveryAt: Long? = null,
+        commit: () -> Unit
+    ): CheckOutcome {
+        val owner = acc.owner
+        val status = MailSyncStatusStore.get(ctx.applicationContext)
+        val queue = MailQueueStore.get(ctx.applicationContext)
+        fun discover() {
+            commitAlertDiscovery(fence, enqueue = {
+                if (pending.isEmpty() || !acc.cfg.notifyNewMail) EnqueueResult(false, 0)
+                else queue.enqueuePlanned(owner, pending, discoveryKey)
+            }) { result ->
+                if (changed) status.setCachePending(owner, true)
+                commit()
+                val discovered = if (acc.cfg.notifyNewMail) result.accepted > 0 || result.summarized > 0
+                    else hasArrivals
+                status.markNewMail(owner, discovered, gmailDiscoveryAt = gmailDiscoveryAt)
+            }
+        }
+        fun refresh() {
+            fence.check()
+            val state = status.status(owner)
+            val verify = !acc.oauth && imapVerifyDue(state.lastImapReceiveAt, System.currentTimeMillis())
+            val cache = MailAlertRuntime.cache(ctx, acc.slot)
+            val coverage = inboxCoveragePending(cache.info(), acc.identity)
+            if (!inboxCacheSyncNeeded(state.cachePending, changed || verify, coverage)) return
+            if (!state.cachePending) fence.write { status.setCachePending(owner, true) }
+            val cancelled = fenceCancelled(fence)
+            if (api == null) syncImapCache(ctx, acc, cancelled)
+            else syncGmailCache(ctx, acc, api, cancelled)
+            val remaining = inboxCoveragePending(cache.info(), acc.identity)
+            fence.write { status.setCachePending(owner, remaining, imapReceived = !acc.oauth) }
+        }
+        runAlertRound(::discover, { drainPending(ctx, acc, api, fence) }, ::refresh)
+        return CheckOutcome(true)
+    }
+
     private fun scanImapLocked(
         ctx: Context,
         acc: AlertAccount,
@@ -575,68 +505,23 @@ private object MailAlertEngine {
         fence: ImapWatchFence
     ): CheckOutcome {
         fence.check()
-        val app = ctx.applicationContext
         val p = alertPrefs(ctx)
         val validityKey = "alertImapValidity_" + acc.owner
         val uidKey = "alertImapUid_" + acc.owner
-        val statusStore = MailSyncStatusStore.get(app)
-        val queue = MailQueueStore.get(app)
-        val owner = acc.owner
         val boundary = folder.freshWatchBoundary(fence)
         val validity = boundary.validity
         val prevValidity = p.getLong(validityKey, 0L)
         val prevMarker = p.getLong(uidKey, 0L)
         val scan = boundary.scan(prevValidity, prevMarker)
-        var cacheFailure: Throwable? = null
-
-        fun syncCacheIfNeeded(force: Boolean) {
-            fence.check()
-            val pendingCache = statusStore.status(owner).cachePending
-            // Missing, corrupt, legacy or foreign-source coverage must keep draining even
-            // when status is clear and no new mail arrived. Resolve it before any
-            // generation write; the cache lock is never acquired inside fence.write.
-            val coveragePending = try {
-                inboxCoveragePending(
-                    MailAlertRuntime.cache(app, acc.slot).info(), acc.identity)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: AccountChanged) {
-                cacheFailure = e
-                return
-            } catch (_: Exception) {
-                true
-            }
-            if (!inboxCacheSyncNeeded(pendingCache, force, coveragePending)) return
-            try {
-                syncImapCache(ctx, acc, fenceCancelled(fence))
-                // Resolve completion from committed metadata before entering the generation
-                // write lock; the generation lock block must never acquire the cache lock.
-                val pending = inboxCoveragePending(
-                    MailAlertRuntime.cache(app, acc.slot).info(), acc.identity)
-                fence.write { statusStore.setCachePending(owner, pending) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: AccountChanged) {
-                cacheFailure = e
-            } catch (e: Exception) {
-                fence.write { statusStore.setCachePending(owner, true) }
-                cacheFailure = e
-                Log.w(TAG, "IMAP cache sync failed ${accLog(acc)}: ${e.javaClass.simpleName}")
-            }
-        }
-
-        if (!scan.notify) {
-            val reset = prevValidity != validity
-            fence.write {
-                if (reset) statusStore.setCachePending(owner, true)
+        fun complete(pending: List<PendingAlert>, arrived: Boolean) = completeScan(
+            ctx, acc, fence, null, pending, "imap:$validity:$prevMarker", arrived,
+            changed = arrived || prevValidity != validity
+        ) {
+            if (prevValidity != validity || prevMarker != scan.marker) {
                 commitCursor(p.edit().putLong(validityKey, validity).putLong(uidKey, scan.marker))
             }
-            syncCacheIfNeeded(force = reset)
-            if (cacheFailure is AccountChanged) return CheckOutcome(true, gone = true)
-            fence.check()
-            drainPending(ctx, acc, null)
-            return cacheFailure?.let { CheckOutcome(false, syncFailureLabel(it)) } ?: CheckOutcome(true)
         }
+        if (!scan.notify) return complete(emptyList(), false)
 
         fence.check()
         // The long-range overload issues UID FETCH even when the folder has a UID table.
@@ -655,19 +540,23 @@ private object MailAlertEngine {
                 add(FetchProfile.Item.FLAGS)
                 add(UIDFolder.FetchProfileItem.UID)
             }
-            val _ = runCatching { folder.fetch(withUid.map { it.first }.toTypedArray(), profile) }
+            fence.check()
+            val _ = alertFailure { folder.fetch(withUid.map { it.first }.toTypedArray(), profile) }
+            fence.check()
         }
         val headUids = withUid.take(MAX_ALERTS_PER_SCAN).map { it.second }.toHashSet()
         val pending = ArrayList<PendingAlert>(withUid.size)
         for ((msg, uid) in withUid) {
-            val from = runCatching {
+            fence.check()
+            val from = optionalAlertField {
                 msg.from?.firstOrNull()?.let { (it as? InternetAddress)?.toUnicodeString() ?: it.toString() }
-            }.getOrNull()
-            val subject = runCatching { msg.subject }.getOrNull()
-            val time = runCatching { msg.sentDate?.time ?: 0L }.getOrDefault(0L)
+            }
+            val subject = optionalAlertField { msg.subject }
+            val time = optionalAlertField { msg.sentDate?.time } ?: 0L
             val key = imapAlertKey(validity, uid)
             val mail = if (uid in headUids) {
-                val body = runCatching { imapFolderBody(msg) }.getOrNull()
+                fence.check()
+                val body = optionalAlertField { imapFolderBody(msg) }
                 alertMailWithBody(from, subject, body?.plain, body?.html, id = key).copy(time = time)
             } else {
                 alertMailFromSnippet(from, subject, null, id = key).copy(time = time)
@@ -675,27 +564,7 @@ private object MailAlertEngine {
             pending.add(pendingAlertFromMail(mail, order = uid, needsMetadata = false))
         }
 
-        var discovered = arrivals.hasNewMail
-        var queueFailed = false
-        fence.write {
-            if (arrivals.hasNewMail) statusStore.setCachePending(owner, true)
-            if (pending.isNotEmpty()) {
-                val result = queue.enqueuePlanned(owner, pending, "imap:$validity:$prevMarker")
-                discovered = result.accepted > 0 || result.summarized > 0
-                queueFailed = result.failed
-            }
-            if (!queueFailed) {
-                commitCursor(p.edit().putLong(validityKey, validity).putLong(uidKey, scan.marker))
-            }
-            statusStore.markNewMail(owner, discovered)
-        }
-        syncCacheIfNeeded(force = arrivals.hasNewMail)
-        if (cacheFailure is AccountChanged) return CheckOutcome(true, gone = true)
-        fence.check()
-        drainPending(ctx, acc, null)
-        if (cacheFailure != null) return CheckOutcome(false, syncFailureLabel(cacheFailure))
-        if (queueFailed) return CheckOutcome(false, syncErrorLabel(SyncErrorKind.OTHER, "QueueWriteFailed"))
-        return CheckOutcome(true)
+        return complete(pending, arrivals.hasNewMail)
     }
 
     fun scanImap(
@@ -706,7 +575,7 @@ private object MailAlertEngine {
         fence: ImapWatchFence
     ): CheckOutcome {
         val run = MailSyncCoordinator.run(acc.owner, policy) {
-            runSync(ctx, acc) { scanImapLocked(ctx, acc, folder, fence) }
+            runSync(ctx, acc, fence) { scanImapLocked(ctx, acc, folder, fence) }
         }
         return when (run) {
             is SyncRun.Completed -> run.value
@@ -714,18 +583,15 @@ private object MailAlertEngine {
         }
     }
 
-    fun scanImapScheduled(ctx: Context, acc: AlertAccount): CheckOutcome {
+    fun scanImapScheduled(ctx: Context, acc: AlertAccount, fence: ImapWatchFence): CheckOutcome {
         val run = MailSyncCoordinator.run(acc.owner, SyncPolicy.SKIP_IF_BUSY) {
-            runSync(ctx, acc) {
+            runSync(ctx, acc, fence) {
                 if (acc.secret.isBlank()) {
                     CheckOutcome(false, syncErrorLabel(SyncErrorKind.AUTH))
                 } else {
-                    val fence = ImapWatchFence {
-                        if (Thread.currentThread().isInterrupted)
-                            throw CancellationException("IMAP watch interrupted")
-                        if (!acc.stillCurrent(ctx)) throw AccountChanged()
+                    withInbox(acc.address, acc.secret, Folder.READ_ONLY, acc.cfg) { folder ->
+                        scanImapLocked(ctx, acc, folder, fence)
                     }
-                    withReadInbox(acc.address, acc.secret) { folder -> scanImapLocked(ctx, acc, folder, fence) }
                 }
             }
         }
@@ -736,137 +602,40 @@ private object MailAlertEngine {
     }
 
     private fun checkGmailLocked(ctx: Context, acc: AlertAccount, fence: ImapWatchFence): CheckOutcome {
-        if (!acc.stillCurrent(ctx)) return CheckOutcome(true, gone = true)
         fence.check()
         val app = ctx.applicationContext
         val p = alertPrefs(ctx)
         val historyKey = "alertGmailHistory_" + acc.owner
-        val statusStore = MailSyncStatusStore.get(app)
-        val queue = MailQueueStore.get(app)
-        val owner = acc.owner
         val prev = p.getString(historyKey, null)
         val api = GoogleMail.authorized(app, acc.address)
-        if (!acc.stillCurrent(ctx)) return CheckOutcome(true, gone = true)
-        val discovery = api.discoverNew(prev, acc.address)
-        if (!acc.stillCurrent(ctx)) return CheckOutcome(true, gone = true)
-        var cacheFailure: Throwable? = null
-
-        fun syncCacheIfNeeded(force: Boolean) {
-            fence.check()
-            val pendingCache = statusStore.status(owner).cachePending
-            // Missing, corrupt, legacy or foreign-source coverage must keep draining even
-            // when status is clear and no new mail arrived. Resolve it before any
-            // generation write; the cache lock is never acquired inside fence.write.
-            val coveragePending = try {
-                inboxCoveragePending(
-                    MailAlertRuntime.cache(app, acc.slot).info(), acc.identity)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: AccountChanged) {
-                cacheFailure = e
-                return
-            } catch (_: Exception) {
-                true
-            }
-            if (!inboxCacheSyncNeeded(pendingCache, force, coveragePending)) return
-            try {
-                syncGmailCache(ctx, acc, api, fenceCancelled(fence))
-                // Resolve completion from committed metadata before entering the generation
-                // write lock; the generation lock block must never acquire the cache lock.
-                val pending = inboxCoveragePending(
-                    MailAlertRuntime.cache(app, acc.slot).info(), acc.identity)
-                fence.write { statusStore.setCachePending(owner, pending) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: AccountChanged) {
-                cacheFailure = e
-            } catch (e: Exception) {
-                fence.write { statusStore.setCachePending(owner, true) }
-                cacheFailure = e
-                Log.w(TAG, "Gmail cache sync failed ${accLog(acc)}: ${e.javaClass.simpleName}")
-            }
-        }
-
+        fence.check()
         val now = System.currentTimeMillis()
-        if (prev.isNullOrBlank() || discovery.baseline) {
-            fence.write { statusStore.setCachePending(owner, true) }
-            if (discovery.historyId.isNotBlank()) {
+        val discovery = api.discoverNew(prev, acc.address)
+        fence.check()
+        val baseline = prev.isNullOrBlank() || discovery.baseline
+        val pending = when {
+            baseline -> emptyList()
+            discovery.expired -> {
+                val state = MailSyncStatusStore.get(app).status(acc.owner)
+                val since = state.lastGmailDiscoveryAt.takeIf { it > 0L } ?: state.lastSuccessAt
+                if (since <= 0L) emptyList() else api.recentInboxAlerts(since)
+                    .sortedBy { it.time }.mapIndexed { index, mail ->
+                        val gid = mail.id.ifBlank { "${mail.time}:$index" }
+                        pendingAlertFromMail(mail.copy(id = gmailAlertKey(gid)), order = now + index)
+                    }
+            }
+            else -> discovery.messageIds.mapIndexed { index, gid ->
+                PendingAlert(gmailAlertKey(gid), "", "", "", 0L, now + index, needsMetadata = true)
+            }
+        }
+        val key = if (discovery.expired) "gmail-expired:$prev" else "gmail:$prev"
+        val changed = baseline || discovery.expired ||
+            gmailCacheChanged(prev, discovery.historyId, pending.isNotEmpty())
+        return completeScan(ctx, acc, fence, api, pending, key, pending.isNotEmpty(), changed, now) {
+            if (discovery.historyId.isNotBlank() && discovery.historyId != prev) {
                 commitCursor(p.edit().putString(historyKey, discovery.historyId))
             }
-            syncCacheIfNeeded(force = false)
-            if (cacheFailure is AccountChanged) return CheckOutcome(true, gone = true)
-            drainPending(ctx, acc, api)
-            return cacheFailure?.let { CheckOutcome(false, syncFailureLabel(it)) } ?: CheckOutcome(true)
         }
-
-        if (discovery.expired) {
-            fence.write { statusStore.setCachePending(owner, true) }
-            var queueFailed = false
-            var discovered = false
-            val since = statusStore.status(owner).lastSuccessAt
-            if (since > 0L) {
-                val alerts = api.recentInboxAlerts(since)
-                val ordered = alerts.sortedBy { it.time }
-                val pending = ordered.mapIndexed { index, mail ->
-                    val gid = mail.id.ifBlank { "${mail.time}:$index" }
-                    val key = gmailAlertKey(gid)
-                    pendingAlertFromMail(mail.copy(id = key), order = now + index, needsMetadata = false)
-                }
-                if (acc.cfg.notifyNewMail && pending.isNotEmpty()) {
-                    val result = queue.enqueuePlanned(owner, pending, "gmail-expired:$prev")
-                    queueFailed = result.failed
-                    discovered = result.accepted > 0 || result.summarized > 0
-                } else if (!acc.cfg.notifyNewMail) {
-                    discovered = pending.isNotEmpty()
-                }
-            }
-            if (!queueFailed && discovery.historyId.isNotBlank() && discovery.historyId != prev) {
-                commitCursor(p.edit().putString(historyKey, discovery.historyId))
-            }
-            statusStore.markNewMail(owner, discovered)
-            syncCacheIfNeeded(force = true)
-            if (cacheFailure is AccountChanged) return CheckOutcome(true, gone = true)
-            drainPending(ctx, acc, api)
-            if (cacheFailure != null) return CheckOutcome(false, syncFailureLabel(cacheFailure))
-            if (queueFailed) return CheckOutcome(false, syncErrorLabel(SyncErrorKind.OTHER, "QueueWriteFailed"))
-            return CheckOutcome(true)
-        }
-
-        val ids = discovery.messageIds
-        var queueFailed = false
-        var discovered = false
-        if (ids.isNotEmpty()) {
-            fence.write { statusStore.setCachePending(owner, true) }
-            if (acc.cfg.notifyNewMail) {
-                val pending = ids.mapIndexed { index, gid ->
-                    PendingAlert(
-                        id = gmailAlertKey(gid),
-                        from = "",
-                        subject = "",
-                        snippet = "",
-                        time = 0L,
-                        order = now + index,
-                        needsMetadata = true,
-                        attempts = 0
-                    )
-                }
-                val result = queue.enqueuePlanned(owner, pending, "gmail:$prev")
-                queueFailed = result.failed
-                discovered = result.accepted > 0 || result.summarized > 0
-            } else {
-                discovered = true
-            }
-        }
-        if (!queueFailed && discovery.historyId.isNotBlank() && discovery.historyId != prev) {
-            commitCursor(p.edit().putString(historyKey, discovery.historyId))
-        }
-        statusStore.markNewMail(owner, discovered)
-        syncCacheIfNeeded(force = ids.isNotEmpty())
-        if (cacheFailure is AccountChanged) return CheckOutcome(true, gone = true)
-        drainPending(ctx, acc, api)
-        if (cacheFailure != null) return CheckOutcome(false, syncFailureLabel(cacheFailure))
-        if (queueFailed) return CheckOutcome(false, syncErrorLabel(SyncErrorKind.OTHER, "QueueWriteFailed"))
-        return CheckOutcome(true)
     }
 
     fun checkGmail(
@@ -876,7 +645,7 @@ private object MailAlertEngine {
         fence: ImapWatchFence
     ): CheckOutcome {
         val run = MailSyncCoordinator.run(acc.owner, policy) {
-            runSync(ctx, acc) { checkGmailLocked(ctx, acc, fence) }
+            runSync(ctx, acc, fence) { checkGmailLocked(ctx, acc, fence) }
         }
         return when (run) {
             is SyncRun.Completed -> run.value
@@ -916,12 +685,7 @@ private fun imapWatcherStore(acc: AlertAccount): IMAPStore {
 
 private suspend fun imapWatchLoop(ctx: Context, acc: AlertAccount, generation: MailWatchGeneration) {
     val watchContext = currentCoroutineContext()
-    val fence = ImapWatchFence(generation) {
-        if (Thread.currentThread().isInterrupted)
-            throw CancellationException("IMAP watch interrupted")
-        watchContext.ensureActive()
-        if (!acc.stillCurrent(ctx)) throw AccountChanged()
-    }
+    val fence = acc.fence(ctx, generation) { watchContext.ensureActive() }
     val statusStore = MailSyncStatusStore.get(ctx.applicationContext)
     val backoff = longArrayOf(15_000L, 30_000L, 60_000L, 120_000L, 300_000L)
     var failures = 0
@@ -934,7 +698,7 @@ private suspend fun imapWatchLoop(ctx: Context, acc: AlertAccount, generation: M
             try {
                 if (acc.secret.isBlank()) {
                     val label = syncErrorLabel(SyncErrorKind.AUTH)
-                    if (!generation.ifOpen { statusStore.markFailure(acc.owner, label) }) return
+                    fence.write { statusStore.markFailure(acc.owner, label) }
                     Log.w(TAG, "IMAP watch failed ${accLog(acc)}: $label")
                     failed = true
                 } else {
@@ -948,22 +712,18 @@ private suspend fun imapWatchLoop(ctx: Context, acc: AlertAccount, generation: M
                     if (!MailAlertRuntime.register(generation, acc.address, store, folder)) return
                     currentCoroutineContext().ensureActive()
                     if (generation.isClosed) return
-                    if (!generation.ifOpen {
-                            statusStore.setWatching(acc.owner, true)
-                            statusStore.touchWatch(acc.owner)
-                        }) return
+                    fence.write { statusStore.touchWatch(acc.owner) }
                     failures = 0
                     currentCoroutineContext().ensureActive()
                     if (generation.isClosed) return
                     val first = MailAlertEngine.scanImap(ctx, acc, folder, SyncPolicy.WAIT, fence)
                     currentCoroutineContext().ensureActive()
                     if (generation.isClosed) return
-                    if (first.gone) return
                     if (!first.ok) {
                         failed = true
                         Log.w(TAG, "IMAP scan failed ${accLog(acc)}: ${first.failureReason}")
                     } else {
-                        if (acc.stillCurrent(ctx)) generation.ifOpen { statusStore.touchWatch(acc.owner) }
+                        fence.write { statusStore.touchWatch(acc.owner) }
                         if (store.hasCapability("IDLE")) {
                             // JavaMail swallows the 60s socket timeout inside idle(true), so on a
                             // quiet mailbox idle(true) may not return for a long time. Refresh the
@@ -972,7 +732,12 @@ private suspend fun imapWatchLoop(ctx: Context, acc: AlertAccount, generation: M
                                 while (isActive && !generation.isClosed) {
                                     delay(30_000L)
                                     if (generation.isClosed) break
-                                    if (acc.stillCurrent(ctx)) generation.ifOpen { statusStore.touchWatch(acc.owner) }
+                                    try {
+                                        val error = alertFailure { fence.write { statusStore.touchWatch(acc.owner) } }
+                                        if (error != null) Log.w(TAG, "heartbeat failed: ${error.javaClass.simpleName}")
+                                    } catch (_: AccountChanged) {
+                                        return@launch
+                                    }
                                 }
                             }
                             try {
@@ -981,17 +746,16 @@ private suspend fun imapWatchLoop(ctx: Context, acc: AlertAccount, generation: M
                                     currentCoroutineContext().ensureActive()
                                     if (generation.isClosed) return
                                     if (!acc.stillCurrent(ctx)) return
-                                    generation.ifOpen { statusStore.touchWatch(acc.owner) }
+                                    fence.write { statusStore.touchWatch(acc.owner) }
                                     val outcome = MailAlertEngine.scanImap(ctx, acc, folder, SyncPolicy.WAIT, fence)
                                     currentCoroutineContext().ensureActive()
                                     if (generation.isClosed) return
-                                    if (outcome.gone) return
                                     if (!outcome.ok) {
                                         failed = true
                                         Log.w(TAG, "IMAP scan failed ${accLog(acc)}: ${outcome.failureReason}")
                                         break
                                     }
-                                    if (acc.stillCurrent(ctx)) generation.ifOpen { statusStore.touchWatch(acc.owner) }
+                                    fence.write { statusStore.touchWatch(acc.owner) }
                                     failures = 0
                                 }
                             } finally {
@@ -1006,13 +770,12 @@ private suspend fun imapWatchLoop(ctx: Context, acc: AlertAccount, generation: M
                                 val outcome = MailAlertEngine.scanImap(ctx, acc, folder, SyncPolicy.WAIT, fence)
                                 currentCoroutineContext().ensureActive()
                                 if (generation.isClosed) return
-                                if (outcome.gone) return
                                 if (!outcome.ok) {
                                     failed = true
                                     Log.w(TAG, "IMAP scan failed ${accLog(acc)}: ${outcome.failureReason}")
                                     break
                                 }
-                                if (acc.stillCurrent(ctx)) generation.ifOpen { statusStore.touchWatch(acc.owner) }
+                                fence.write { statusStore.touchWatch(acc.owner) }
                                 failures = 0
                             }
                         }
@@ -1026,7 +789,7 @@ private suspend fun imapWatchLoop(ctx: Context, acc: AlertAccount, generation: M
                 if (generation.isClosed || !acc.stillCurrent(ctx)) return
                 failed = true
                 val label = syncFailureLabel(e)
-                if (!generation.ifOpen { statusStore.markFailure(acc.owner, label) }) return
+                fence.write { statusStore.markFailure(acc.owner, label) }
                 Log.w(TAG, "IMAP watch failed ${accLog(acc)}: ${e.javaClass.simpleName}")
             } finally {
                 if (store != null && folder != null) {
@@ -1035,19 +798,19 @@ private suspend fun imapWatchLoop(ctx: Context, acc: AlertAccount, generation: M
                 val _ = runCatching { folder?.close(false) }
                 val _ = runCatching { store?.close() }
                 if (acc.stillCurrent(ctx) && !MailAlertRuntime.isRegistered(acc.address)) {
-                    generation.ifOpen { statusStore.setWatching(acc.owner, false) }
+                    fence.write { statusStore.setWatching(acc.owner, false) }
                 }
             }
             if (!currentCoroutineContext().isActive || generation.isClosed) return
             if (failed) {
                 val waitMs = backoff[failures.coerceAtMost(backoff.lastIndex)]
-                failures++
+                failures += 1
                 delay(waitMs)
             }
         }
     } finally {
         if (acc.stillCurrent(ctx) && !MailAlertRuntime.isRegistered(acc.address)) {
-            generation.ifOpen { statusStore.setWatching(acc.owner, false) }
+            fence.write { statusStore.setWatching(acc.owner, false) }
         }
     }
 }
@@ -1055,12 +818,7 @@ private suspend fun imapWatchLoop(ctx: Context, acc: AlertAccount, generation: M
 private suspend fun gmailWatchLoop(ctx: Context, acc: AlertAccount, generation: MailWatchGeneration) {
     val statusStore = MailSyncStatusStore.get(ctx.applicationContext)
     val watchContext = currentCoroutineContext()
-    val fence = ImapWatchFence(generation) {
-        if (Thread.currentThread().isInterrupted)
-            throw CancellationException("Gmail watch interrupted")
-        watchContext.ensureActive()
-        if (!acc.stillCurrent(ctx)) throw AccountChanged()
-    }
+    val fence = acc.fence(ctx, generation) { watchContext.ensureActive() }
     val backoff = longArrayOf(60_000L, 120_000L, 300_000L)
     var failures = 0
     try {
@@ -1071,20 +829,16 @@ private suspend fun gmailWatchLoop(ctx: Context, acc: AlertAccount, generation: 
                 val outcome = MailAlertEngine.checkGmail(ctx, acc, SyncPolicy.WAIT, fence)
                 currentCoroutineContext().ensureActive()
                 if (generation.isClosed) return
-                if (outcome.gone) return
                 if (outcome.ok) {
                     failures = 0
                     if (!acc.stillCurrent(ctx)) return
-                    if (!generation.ifOpen {
-                            statusStore.setWatching(acc.owner, true)
-                            statusStore.touchWatch(acc.owner)
-                        }) return
+                    fence.write { statusStore.touchWatch(acc.owner) }
                     waitMs = 60_000L
                 } else {
                     if (!acc.stillCurrent(ctx)) return
-                    if (!generation.ifOpen { statusStore.setWatching(acc.owner, false) }) return
+                    fence.write { statusStore.setWatching(acc.owner, false) }
                     waitMs = backoff[failures.coerceAtMost(backoff.lastIndex)]
-                    failures++
+                    failures += 1
                     Log.w(TAG, "Gmail watch failed ${accLog(acc)}: ${outcome.failureReason}")
                 }
             } catch (e: CancellationException) {
@@ -1094,51 +848,64 @@ private suspend fun gmailWatchLoop(ctx: Context, acc: AlertAccount, generation: 
             } catch (e: Exception) {
                 if (generation.isClosed || !acc.stillCurrent(ctx)) return
                 val label = syncFailureLabel(e)
-                if (!generation.ifOpen {
-                        statusStore.setWatching(acc.owner, false)
-                        statusStore.markFailure(acc.owner, label)
-                    }) return
+                fence.write {
+                    statusStore.setWatching(acc.owner, false)
+                    statusStore.markFailure(acc.owner, label)
+                }
                 Log.w(TAG, "Gmail watch failed ${accLog(acc)}: ${e.javaClass.simpleName}")
                 waitMs = backoff[failures.coerceAtMost(backoff.lastIndex)]
-                failures++
+                failures += 1
             }
             if (!currentCoroutineContext().isActive || generation.isClosed) break
             delay(waitMs)
         }
     } finally {
-        if (acc.stillCurrent(ctx)) generation.ifOpen { statusStore.setWatching(acc.owner, false) }
+        if (acc.stillCurrent(ctx)) fence.write { statusStore.setWatching(acc.owner, false) }
     }
 }
 
 // Independent bounded catch-up for realtime accounts: runs even while IDLE is quiet and
-// no new mail arrives. If neither status cachePending nor persisted coverage pending, it
-// never opens a network connection; owner lock is released before every delay.
+// no new mail arrives. A quiet IMAP mailbox needs an occasional normal receive for
+// remote deletions/flags even with complete coverage. Heartbeats do not reset this timer.
 private suspend fun inboxCatchupLoop(ctx: Context, acc: AlertAccount, generation: MailWatchGeneration) {
     val catchupContext = currentCoroutineContext()
-    val fence = ImapWatchFence(generation) {
-        if (Thread.currentThread().isInterrupted)
-            throw CancellationException("Inbox catchup interrupted")
-        catchupContext.ensureActive()
-        if (!acc.stillCurrent(ctx)) throw AccountChanged()
-    }
+    val fence = acc.fence(ctx, generation) { catchupContext.ensureActive() }
     val app = ctx.applicationContext
     val statusStore = MailSyncStatusStore.get(app)
     val cache = MailAlertRuntime.cache(app, acc.slot)
     val schedule = InboxCatchupSchedule()
+    // Give initial discovery/delivery priority over the cache-only worker.
+    delay(INBOX_CATCHUP_INTERVAL_MS)
     while (currentCoroutineContext().isActive && !generation.isClosed) {
         if (!acc.stillCurrent(ctx)) return
         val outcome = try {
+            if (!acc.oauth) {
+                // IDLE can stay blocked indefinitely. Retry due alerts before any cache work.
+                val deliveryFailure = alertFailure {
+                    val _ = MailSyncCoordinator.run(acc.owner, SyncPolicy.SKIP_IF_BUSY) {
+                        drainPending(ctx, acc, null, fence)
+                    }
+                }
+                if (deliveryFailure != null) {
+                    Log.w(TAG, "alert retry failed ${accLog(acc)}: ${deliveryFailure.javaClass.simpleName}")
+                    val _ = alertFailure {
+                        fence.write { statusStore.markFailure(acc.owner, syncFailureLabel(deliveryFailure)) }
+                    }
+                }
+            }
             val round = runInboxCatchupRound(
                 owner = acc.owner,
                 expected = acc.identity,
-                statusPending = { statusStore.status(acc.owner).cachePending },
+                statusPending = {
+                    val state = statusStore.status(acc.owner)
+                    state.cachePending || (!acc.oauth && imapVerifyDue(state.lastImapReceiveAt, System.currentTimeMillis()))
+                },
                 readMeta = { cache.info() },
                 cancelled = { fence.check(); false },
                 sync = { isCancelled -> MailAlertEngine.catchUpCache(ctx, acc, isCancelled) },
                 writePending = { pending ->
                     fence.write {
-                        statusStore.setCachePending(acc.owner, pending)
-                        statusStore.markSuccess(acc.owner)
+                        statusStore.setCachePending(acc.owner, pending, imapReceived = !acc.oauth)
                     }
                 }
             )
@@ -1172,7 +939,12 @@ private suspend fun inboxCatchupLoop(ctx: Context, acc: AlertAccount, generation
     }
 }
 
-private fun checkAccountOnce(ctx: Context, slot: Int): Boolean {
+private fun checkAccountOnce(
+    ctx: Context,
+    slot: Int,
+    generation: MailWatchGeneration? = null,
+    active: () -> Unit = {}
+): Boolean {
     val acc = alertAccount(ctx, slot) ?: return true
     if (acc.syncMode == SyncMode.MANUAL) return true
     val app = ctx.applicationContext
@@ -1185,18 +957,13 @@ private fun checkAccountOnce(ctx: Context, slot: Int): Boolean {
         }) {
         return true
     }
+    val fence = acc.fence(ctx, generation, active)
     return try {
         val outcome = if (acc.oauth) {
-            val fence = ImapWatchFence {
-                if (Thread.currentThread().isInterrupted)
-                    throw CancellationException("Gmail check interrupted")
-                if (!acc.stillCurrent(ctx)) throw AccountChanged()
-            }
             MailAlertEngine.checkGmail(ctx, acc, SyncPolicy.SKIP_IF_BUSY, fence)
         } else {
-            MailAlertEngine.scanImapScheduled(ctx, acc)
+            MailAlertEngine.scanImapScheduled(ctx, acc, fence)
         }
-        if (outcome.gone) return true
         if (!outcome.ok) {
             Log.w(TAG, "scheduled check failed ${accLog(acc)}: ${outcome.failureReason}")
         }
@@ -1206,9 +973,7 @@ private fun checkAccountOnce(ctx: Context, slot: Int): Boolean {
     } catch (e: AccountChanged) {
         true
     } catch (e: Exception) {
-        if (!acc.stillCurrent(ctx)) return true
-        val label = syncFailureLabel(e)
-        statusStore.markFailure(acc.owner, label)
+        fence.write { statusStore.markFailure(acc.owner, syncFailureLabel(e)) }
         Log.w(TAG, "scheduled check failed ${accLog(acc)}: ${e.javaClass.simpleName}")
         false
     }
@@ -1255,13 +1020,31 @@ internal object MailAlertController {
     }
 }
 
+// Final boundary for failures while reading identity, writing diagnostics or cleaning up.
+// An intermittent storage problem must not escape a child launch and cancel other accounts.
+private suspend fun isolatedWatch(generation: MailWatchGeneration, watch: suspend () -> Unit) {
+    while (currentCoroutineContext().isActive && !generation.isClosed) {
+        try {
+            watch()
+            return
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: AccountChanged) {
+            return
+        } catch (e: Exception) {
+            Log.w(TAG, "watch unavailable: ${e.javaClass.simpleName}")
+            delay(INBOX_CATCHUP_INTERVAL_MS)
+        }
+    }
+}
+
 class MailWatchService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val tokenLock = Any()
     private var activeToken: MailWatchGeneration? = null
     private var watchers: Job? = null
     private var watchKey: String? = null
-    private var realtimeOwners: List<String> = emptyList()
+    private var realtimeAccounts: List<AlertAccount> = emptyList()
     private val networkLock = Any()
     private var wasLost = false
     private var lastRecoveryAt = 0L
@@ -1289,7 +1072,15 @@ class MailWatchService : Service() {
                     wasLost = false
                     true
                 }
-                if (trigger) scope.launch { val _ = runCatching { handleNetworkRecovery() } }
+                if (trigger) scope.launch {
+                    try {
+                        handleNetworkRecovery()
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "network recovery failed: ${e.javaClass.simpleName}")
+                    }
+                }
             }
         }
         runCatching { cm.registerDefaultNetworkCallback(callback) }
@@ -1298,23 +1089,45 @@ class MailWatchService : Service() {
 
     private suspend fun handleNetworkRecovery() {
         val app = applicationContext
+        // Capture the current batch before IO. A recovery callback racing a service
+        // restart must not replace fresh accounts with its earlier disk snapshot.
+        val previous = synchronized(tokenLock) { activeToken } ?: return
         val statusStore = MailSyncStatusStore.get(app)
-        val accounts = runCatching { alertAccounts(app) }.getOrDefault(emptyList())
+        val accounts = alertAccounts(app)
         for (acc in accounts) {
-            if (acc.syncMode != SyncMode.MANUAL) statusStore.markNetworkRecovery(acc.owner)
+            if (acc.syncMode != SyncMode.MANUAL) {
+                val jobContext = currentCoroutineContext()
+                try {
+                    val error = alertFailure {
+                        acc.fence(app, previous) { jobContext.ensureActive() }.write { statusStore.markNetworkRecovery(acc.owner) }
+                    }
+                    if (error != null) Log.w(TAG, "network recovery status failed: ${error.javaClass.simpleName}")
+                } catch (_: AccountChanged) {
+                    continue
+                }
+            }
         }
-        val realtime = accounts.filter { it.syncMode == SyncMode.REALTIME }
-        if (realtime.isNotEmpty()) {
-            restartWatchers(realtime)
+        val recoveryToken = synchronized(tokenLock) {
+            if (activeToken !== previous || !scope.isActive) return
+            // Use the committed service batch; an intermittent Cache read failure
+            // in alertAccounts must not silently drop one of the running watchers.
+            if (realtimeAccounts.isNotEmpty()) startWatchers(realtimeAccounts, force = true)
+            activeToken ?: return
         }
         val scheduled = accounts.filter { it.syncMode != SyncMode.REALTIME && it.syncMode != SyncMode.MANUAL }
         for (acc in scheduled) {
-            scope.launch { val _ = runCatching { checkAccountOnce(app, acc.slot) } }
+            scope.launch {
+                val jobContext = currentCoroutineContext()
+                try {
+                    val error = alertFailure {
+                        val _ = checkAccountOnce(app, acc.slot, recoveryToken) { jobContext.ensureActive() }
+                    }
+                    if (error != null) Log.w(TAG, "scheduled recovery failed: ${error.javaClass.simpleName}")
+                } catch (_: AccountChanged) {
+                    return@launch
+                }
+            }
         }
-    }
-
-    private fun restartWatchers(accounts: List<AlertAccount>) {
-        startWatchers(accounts, force = true)
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -1338,19 +1151,19 @@ class MailWatchService : Service() {
 
     private fun startWatchers(accounts: List<AlertAccount>, force: Boolean = false) {
         val key = accounts.joinToString("|") {
-            "${it.slot}:${it.owner}:${it.oauth}:${it.secret.hashCode()}:" +
+            "${it.slot}:${it.owner}:${it.identity.gen}:${it.oauth}:${it.secret.hashCode()}:" +
                 "${it.cfg.syncMode}:${it.cfg.notifyNewMail}:${it.cfg.autoCache}:" +
                 "${it.cfg.imapHost}:${it.cfg.imapPort}:${it.cfg.imapSecurity.id}:${it.cfg.imapPrefix}"
         }
         synchronized(tokenLock) {
+            if (!scope.isActive) return
             if (!force && key == watchKey && watchers?.isActive == true) return
             val oldJob = watchers
             val oldToken = activeToken
             val newToken = MailWatchGeneration.next()
             watchKey = key
-            val owners = accounts.map { it.owner }
-            val removedOwners = realtimeOwners.filter { it !in owners }
-            realtimeOwners = owners
+            val removed = realtimeAccounts.filter { prior -> accounts.none { it.owner == prior.owner } }
+            realtimeAccounts = accounts
             activeToken = newToken
             oldJob?.cancel()
             if (oldToken != null) {
@@ -1360,18 +1173,17 @@ class MailWatchService : Service() {
                 if (oldJob != null) withTimeoutOrNull(5_000L) { oldJob.join() }
                 currentCoroutineContext().ensureActive()
                 if (newToken.isClosed) return@launch
-                val statusStore = MailSyncStatusStore.get(applicationContext)
-                for (owner in removedOwners) {
-                    val _ = runCatching { statusStore.setWatching(owner, false) }
-                }
+                for (acc in removed) clearWatching(acc, newToken)
                 for (acc in accounts) {
                     launch {
                         val watch = launch {
-                            if (acc.oauth) gmailWatchLoop(applicationContext, acc, newToken)
-                            else imapWatchLoop(applicationContext, acc, newToken)
+                            isolatedWatch(newToken) {
+                                if (acc.oauth) gmailWatchLoop(applicationContext, acc, newToken)
+                                else imapWatchLoop(applicationContext, acc, newToken)
+                            }
                         }
                         val catchup = if (realtimeInboxCatchupEnabled(acc.syncMode)) launch {
-                            inboxCatchupLoop(applicationContext, acc, newToken)
+                            isolatedWatch(newToken) { inboxCatchupLoop(applicationContext, acc, newToken) }
                         } else null
                         try {
                             watch.join()
@@ -1385,34 +1197,40 @@ class MailWatchService : Service() {
         }
     }
 
+    // A stale cleanup must not recreate a cleared status for a re-added account.
+    private fun clearWatching(acc: AlertAccount, token: MailWatchGeneration) {
+        val _ = runCatching {
+            val cache = MailAlertRuntime.cache(applicationContext, acc.slot)
+            cache.withLock {
+                if (cache.identity() == acc.identity) {
+                    val status = MailSyncStatusStore.get(applicationContext)
+                    val _ = token.ifOpen { status.setWatching(acc.owner, false) }
+                }
+            }
+        }
+    }
+
     override fun onDestroy() {
         val callback = networkCallback
         networkCallback = null
         if (callback != null) {
             val _ = runCatching { getSystemService(ConnectivityManager::class.java)?.unregisterNetworkCallback(callback) }
         }
-        var owners: List<String> = emptyList()
-        var token: MailWatchGeneration? = null
-        var job: Job? = null
+        val token: MailWatchGeneration?
         synchronized(tokenLock) {
-            owners = realtimeOwners
-            realtimeOwners = emptyList()
+            realtimeAccounts = emptyList()
             watchKey = null
             token = activeToken
             activeToken = null
-            job = watchers
             watchers = null
+            scope.cancel()
         }
-        job?.cancel()
-        scope.cancel()
         // Captured token only: async network close cannot touch any newer service generation.
         if (token != null) {
             val _ = runCatching { MailAlertRuntime.closeOpen(token) }
         }
-        val statusStore = MailSyncStatusStore.get(applicationContext)
-        for (owner in owners) {
-            val _ = runCatching { statusStore.setWatching(owner, false) }
-        }
+        // Never block the main thread on account decryption. A stopped heartbeat
+        // naturally expires and cannot override a replacement service's status.
         super.onDestroy()
     }
 }
@@ -1431,12 +1249,15 @@ class MailCheckJobService : JobService() {
             jobFinished(params, false)
             return false
         }
-        val thread = Thread({
+        val generation = MailWatchGeneration.next()
+        val thread = object : Thread({
             val self = Thread.currentThread()
             var ok = false
             try {
                 if (!self.isInterrupted && workers.isCurrent(id, self)) {
-                    ok = checkAccountOnce(applicationContext, slot)
+                    ok = checkAccountOnce(applicationContext, slot, generation) {
+                        if (!workers.isCurrent(id, self)) throw CancellationException("Mail job replaced")
+                    }
                 }
                 if (self.isInterrupted || !workers.isCurrent(id, self)) ok = false
             } catch (e: CancellationException) {
@@ -1447,7 +1268,12 @@ class MailCheckJobService : JobService() {
             } finally {
                 workers.finish(id, self) { jobFinished(params, !ok) }
             }
-        }, "shixin-mail-check-$slot")
+        }, "shixin-mail-check-$slot") {
+            override fun interrupt() {
+                generation.markClosed()
+                super.interrupt()
+            }
+        }
         // Register before start so onStopJob racing with start() can still cancel this job.
         workers.register(id, thread) { old -> old.interrupt() }
         thread.start()

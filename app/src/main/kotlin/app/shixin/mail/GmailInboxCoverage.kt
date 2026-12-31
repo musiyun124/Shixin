@@ -156,7 +156,10 @@ internal data class GmailInboxCoverage(
     }
 }
 
-internal data class GmailCoveragePage(val ids: List<String>, val next: String? = null, val historyId: String? = null)
+internal data class GmailCoveragePage(
+    val ids: List<String>, val next: String? = null, val historyId: String? = null,
+    val hasChanges: Boolean = ids.isNotEmpty()
+)
 internal class GmailCoverageHistoryExpired : java.io.IOException("Gmail cache history expired")
 internal class GmailCoveragePageExpired : java.io.IOException("Gmail cache page token expired")
 
@@ -185,23 +188,24 @@ internal fun gmailCoverageListPath(afterSeconds: Long?, token: String?, max: Int
     return "messages?labelIds=INBOX&maxResults=$max$query$tokenPart&fields=messages(id),nextPageToken"
 }
 
-private fun JSONObject.strictOptionalArray(key: String): JSONArray? {
+internal fun JSONObject.strictOptionalArray(key: String): JSONArray? {
     if (!has(key)) return null
     return get(key) as? JSONArray ?: invalidSchema("$key must be array")
 }
 
-private fun JSONObject.strictMessageId(label: String): String {
-    require(has("id")) { "$label missing id" }
-    val id = get("id") as? String ?: invalidSchema("$label id must be string")
-    require(id.isNotBlank()) { "$label id must not be blank" }
-    return id
+internal fun requireGmailMessageId(raw: Any?): String {
+    require(raw is String && raw.length in 1..512 && raw != "." && raw != ".." &&
+        raw.none { it.isWhitespace() || it.isISOControl() || it == '/' || it == '\\' }) { "Invalid Gmail message id" }
+    return raw
 }
+
+internal fun JSONObject.strictMessageId(): String = requireGmailMessageId(opt("id"))
 
 private fun parseCoverageNextToken(json: JSONObject): String? {
     if (!json.has("nextPageToken")) return null
     return when (val raw = json.get("nextPageToken")) {
         JSONObject.NULL -> null
-        is String -> raw.takeIf { it.isNotBlank() }
+        is String -> raw.also { require(it.isNotBlank()) }
         else -> invalidSchema("nextPageToken must be string")
     }
 }
@@ -212,7 +216,7 @@ internal fun parseGmailCoverageListPage(json: JSONObject): GmailCoveragePage {
     if (refs != null) {
         for (i in 0 until refs.length()) {
             val ref = refs.get(i) as? JSONObject ?: invalidSchema("messages entries must be objects")
-            val _ = ids.add(ref.strictMessageId("messages entry"))
+            val _ = ids.add(ref.strictMessageId())
         }
     }
     return GmailCoveragePage(ids, parseCoverageNextToken(json))
@@ -222,54 +226,59 @@ internal fun gmailCoverageHistoryPath(start: String, token: String?, max: Int): 
     require(max > 0)
     val _ = requireGmailHistoryId(start, "startHistoryId")
     val tokenPart = token?.let { "&pageToken=${queryEncode(it)}" }.orEmpty()
-    return "history?startHistoryId=${queryEncode(start)}&historyTypes=messageAdded&historyTypes=labelAdded&historyTypes=labelRemoved" +
-        "&labelId=INBOX&maxResults=$max$tokenPart"
+    return "history?startHistoryId=${queryEncode(start)}&historyTypes=messageAdded&historyTypes=labelAdded" +
+        "&historyTypes=labelRemoved&historyTypes=messageDeleted&maxResults=$max$tokenPart"
 }
 
-private fun appendHistoryEntryMessageIds(entry: JSONObject, key: String, out: LinkedHashSet<String>) {
-    val events = entry.strictOptionalArray(key) ?: return
-    for (i in 0 until events.length()) {
-        val event = events.get(i) as? JSONObject ?: invalidSchema("$key entries must be objects")
-        require(event.has("message")) { "$key entry missing message" }
-        val message = event.get("message") as? JSONObject ?: invalidSchema("$key message must be object")
-        val _ = out.add(message.strictMessageId(key))
-    }
-}
-
-/** Inbox cursor covers new mail, INBOX labelAdded (restored/moved-back mail) and labelRemoved
- * (re-read flags such as UNREAD clearing without deleting local rows); notification discovery
- * keeps its separate messageAdded-only policy. */
-internal fun gmailCoverageHistoryIds(history: JSONObject): List<String> {
-    val ids = LinkedHashSet<String>()
-    val entries = history.strictOptionalArray("history")
-    if (entries != null) {
-        for (i in 0 until entries.length()) {
-            val entry = entries.get(i) as? JSONObject ?: invalidSchema("history entries must be objects")
-            appendHistoryEntryMessageIds(entry, "messagesAdded", ids)
-            appendHistoryEntryMessageIds(entry, "labelsAdded", ids)
-            appendHistoryEntryMessageIds(entry, "labelsRemoved", ids)
+// Do not use labelId=INBOX: after an archive/deletion the message no longer matches.
+// Inspect all references, but spare metadata calls for unrelated edits outside the
+// inbox. A known gid is always rechecked, even for a deletion or a flag-only change.
+internal fun gmailCoverageHistoryIds(history: JSONObject, known: (String) -> Boolean = { true }): List<String> {
+    val ids = linkedSetOf<String>()
+    val entries = history.strictOptionalArray("history") ?: return emptyList()
+    val keys = listOf("messagesAdded", "labelsAdded", "labelsRemoved", "messagesDeleted")
+    for (i in 0 until entries.length()) {
+        val entry = requireNotNull(entries.optJSONObject(i))
+        if (entry.has("id")) { val _ = requireGmailHistoryId(entry.opt("id") as? String) }
+        require(keys.any(entry::has)) { "Missing Gmail history change details" }
+        for (key in keys) {
+            val events = entry.strictOptionalArray(key) ?: continue
+            for (j in 0 until events.length()) {
+                val event = requireNotNull(events.optJSONObject(j))
+                val message = requireNotNull(event.optJSONObject("message"))
+                val id = message.strictMessageId()
+                val labels = gmailLabelIds(message)
+                val changes = gmailLabelIds(event)
+                val candidate = when (key) {
+                    "messagesAdded" -> labels == null || "INBOX" in labels
+                    "labelsAdded" -> changes == null || "INBOX" in changes || labels?.contains("INBOX") == true
+                    "labelsRemoved" -> labels?.contains("INBOX") == true ||
+                        changes?.any { it == "TRASH" || it == "SPAM" } == true
+                    else -> false
+                }
+                if (candidate || known(id)) { val _ = ids.add(id) }
+            }
         }
     }
     return ids.toList()
 }
 
-internal fun parseGmailCoverageHistoryPage(json: JSONObject): GmailCoveragePage {
-    val historyId = requireGmailHistoryId(json.opt("historyId") as? String
-        ?: invalidSchema("historyId must be string"))
-    return GmailCoveragePage(gmailCoverageHistoryIds(json), parseCoverageNextToken(json), historyId)
+internal fun parseGmailCoverageHistoryPage(json: JSONObject, known: (String) -> Boolean = { true }): GmailCoveragePage {
+    val historyId = requireGmailHistoryId(json.opt("historyId") as? String)
+    require(!json.has("error"))
+    return GmailCoveragePage(gmailCoverageHistoryIds(json, known), parseCoverageNextToken(json), historyId,
+        hasChanges = (json.optJSONArray("history")?.length() ?: 0) > 0)
 }
 
 // Do NOT classify arbitrary 400/401/429/network errors as expired cursors. Gmail's
 // history endpoint also returns 404 for an expired startHistoryId, even mid-pagination.
 internal fun gmailCoverageCursorFailure(status: Int, body: String, history: Boolean, hasToken: Boolean): Exception? {
-    if (history && status == 404) return GmailCoverageHistoryExpired()
-    val text = body.lowercase()
-    val invalid = "invalid" in text || "expired" in text
-    if (status == 400 && hasToken && invalid && ("pagetoken" in text || "page token" in text))
-        return GmailCoveragePageExpired()
-    if (status == 400 && history && invalid && ("starthistoryid" in text || "start history" in text))
-        return GmailCoverageHistoryExpired()
-    return null
+    if (!history && hasToken && status == 400 && gmailInvalidPageToken(status, body)) return GmailCoveragePageExpired()
+    return when (gmailHttpOutcome(status, body, history, !hasToken)) {
+        GmailHttpOutcome.HISTORY_EXPIRED -> GmailCoverageHistoryExpired()
+        GmailHttpOutcome.HISTORY_PAGE_FAILED -> GmailCoveragePageExpired()
+        else -> null
+    }
 }
 
 internal interface GmailCoverageRequests<T> {
@@ -350,6 +359,7 @@ internal fun <T> receiveGmailCoverage(
         save(); return
     }
     var batch = state.batch
+    var calibrate = false
     if (batch == null) {
         val page = try {
             if (state.repair) fetchList(state.afterSeconds, state.repairToken)
@@ -360,7 +370,9 @@ internal fun <T> receiveGmailCoverage(
         } catch (_: GmailCoverageHistoryExpired) {
             // Capture H0 BEFORE rebuilding the fixed window. New mail with a backdated
             // internalDate is then recovered from history after repair, not date ordering.
-            state = fresh(true).copy(browseToken = state.browseToken, browseMore = state.browseMore, browseBatch = state.browseBatch)
+            val repaired = fresh(true)
+            check(compareGmailHistoryIds(repaired.historyId, state.historyId) >= 0)
+            state = repaired.copy(browseToken = state.browseToken, browseMore = state.browseMore, browseBatch = state.browseBatch)
             save(); return
         } catch (_: GmailCoveragePageExpired) {
             // Retry the same fixed repair window / history start from page one. Never
@@ -368,8 +380,12 @@ internal fun <T> receiveGmailCoverage(
             state = state.copy(repairToken = null, historyToken = null, deltaPending = true)
             save(); return
         }
+        calibrate = !page.hasChanges
         val pageHistory = if (state.repair) null else requireGmailHistoryId(page.historyId)
         batch = GmailCoverageBatch(page.ids.distinct(), next = page.next, historyId = pageHistory)
+    }
+    if (!state.repair) check(compareGmailHistoryIds(requireGmailHistoryId(batch.historyId), state.historyId) >= 0) {
+        "Gmail coverage history went backwards"
     }
     val done = consume(batch)
     if (done.offset < done.ids.size) {
@@ -387,7 +403,7 @@ internal fun <T> receiveGmailCoverage(
         historyId = if (completed) requireGmailHistoryId(done.historyId) else state.historyId,
         historyToken = done.next, batch = null, deltaPending = done.next != null
     )
-    if (completed && done.ids.isEmpty()) {
+    if (completed && calibrate && done.ids.isEmpty()) {
         // Truly no incremental history page: one first-page INBOX calibration refreshes
         // current flags and catches restored/labelled mail without an old gid stop boundary.
         val page = fetchList(null, null)

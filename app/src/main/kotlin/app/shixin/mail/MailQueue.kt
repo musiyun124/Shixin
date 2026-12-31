@@ -4,6 +4,7 @@ import android.content.Context
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
+import java.util.concurrent.CancellationException
 import java.util.concurrent.ConcurrentHashMap
 import javax.crypto.AEADBadTagException
 import javax.crypto.BadPaddingException
@@ -16,6 +17,19 @@ private const val KIND_SUMMARY = "alert_summary"
 private const val KIND_DISCOVERY = "discovery_receipt"
 
 internal class AlertStorageException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
+
+internal data class AlertSummary(
+    val count: Int = 0,
+    val latestTime: Long = 0L,
+    val posted: Boolean = false,
+    val attempts: Int = 0,
+    val nextAttemptAt: Long = 0L
+) {
+    // A previous successful post may still be awaiting deletion. Never include that
+    // already-delivered count in a newly discovered batch.
+    fun adding(n: Int, latest: Long): AlertSummary = if (posted) AlertSummary(n, latest)
+        else copy(count = count + n, latestTime = maxOf(latestTime, latest))
+}
 
 internal data class EnqueueResult(
     val overflow: Boolean,
@@ -45,8 +59,18 @@ internal class MailQueueStore private constructor(ctx: Context) {
 
     fun storageFailures(owner: String): Int = storageFailureByOwner[owner] ?: 0
 
-    private fun noteStorageFailure(owner: String) {
+    private fun noteStorageFailure(owner: String, error: Exception) {
+        if (error is CancellationException || error is AccountChanged) throw error
         storageFailureByOwner.merge(owner, 1, Int::plus)
+    }
+
+    private fun removeCorrupt(owner: String, kind: String, ref: String) {
+        try {
+            vault.delete(owner, kind, ref)
+        } catch (e: Exception) {
+            noteStorageFailure(owner, e)
+            throw AlertStorageException("corrupt queue cleanup failed", e)
+        }
     }
 
     private fun lockFor(owner: String): Any = locks.computeIfAbsent(owner) { Any() }
@@ -96,6 +120,7 @@ internal class MailQueueStore private constructor(ctx: Context) {
     // A generic KeyStore/security outage (including key invalidation) is diagnostic and
     // must not wipe every queued alert.
     private fun isCorruptCiphertext(e: Throwable): Boolean {
+        if (e is CancellationException || e is AccountChanged) return false
         var cur: Throwable? = e
         var depth = 0
         while (cur != null && depth < 8) {
@@ -103,7 +128,7 @@ internal class MailQueueStore private constructor(ctx: Context) {
             if (cur.javaClass.name == "android.security.keystore.KeyPermanentlyInvalidatedException") return false
             if (cur is IllegalArgumentException) return true
             cur = cur.cause
-            depth++
+            depth += 1
         }
         return false
     }
@@ -114,7 +139,7 @@ internal class MailQueueStore private constructor(ctx: Context) {
         val refs = try {
             vault.refs(owner, KIND_PENDING)
         } catch (e: Exception) {
-            noteStorageFailure(owner)
+            noteStorageFailure(owner, e)
             throw AlertStorageException("queue refs unavailable", e)
         }
         for (r in refs) {
@@ -122,19 +147,19 @@ internal class MailQueueStore private constructor(ctx: Context) {
                 vault.read(owner, KIND_PENDING, r)
             } catch (e: Exception) {
                 if (isCorruptCiphertext(e)) {
-                    corrupt++
-                    val _ = runCatching { vault.delete(owner, KIND_PENDING, r) }
+                    corrupt += 1
+                    removeCorrupt(owner, KIND_PENDING, r)
                     continue
                 }
-                noteStorageFailure(owner)
+                noteStorageFailure(owner, e)
                 throw AlertStorageException("queue read unavailable", e)
             }
             if (raw == null) continue
             val entry = try {
                 decodePending(raw)
             } catch (e: JSONException) {
-                corrupt++
-                val _ = runCatching { vault.delete(owner, KIND_PENDING, r) }
+                corrupt += 1
+                removeCorrupt(owner, KIND_PENDING, r)
                 continue
             }
             out.add(entry)
@@ -154,7 +179,7 @@ internal class MailQueueStore private constructor(ctx: Context) {
                 vault.write(owner, KIND_PENDING, ref(owner, entry.id), encodePending(entry))
                 true
             } catch (e: Exception) {
-                noteStorageFailure(owner)
+                noteStorageFailure(owner, e)
                 false
             }
         }
@@ -167,7 +192,7 @@ internal class MailQueueStore private constructor(ctx: Context) {
                 vault.delete(owner, KIND_PENDING, ref(owner, id))
                 true
             } catch (e: Exception) {
-                noteStorageFailure(owner)
+                noteStorageFailure(owner, e)
                 false
             }
         }
@@ -183,10 +208,10 @@ internal class MailQueueStore private constructor(ctx: Context) {
             vault.read(owner, KIND_NOTIFIED, ref(owner, id)) != null
         } catch (e: Exception) {
             if (isCorruptCiphertext(e)) {
-                val _ = runCatching { vault.delete(owner, KIND_NOTIFIED, ref(owner, id)) }
+                removeCorrupt(owner, KIND_NOTIFIED, ref(owner, id))
                 false
             } else {
-                noteStorageFailure(owner)
+                noteStorageFailure(owner, e)
                 throw AlertStorageException("notified read unavailable", e)
             }
         }
@@ -233,7 +258,7 @@ internal class MailQueueStore private constructor(ctx: Context) {
                 }
                 true
             } catch (e: Exception) {
-                noteStorageFailure(owner)
+                noteStorageFailure(owner, e)
                 false
             }
         }
@@ -258,35 +283,61 @@ internal class MailQueueStore private constructor(ctx: Context) {
                 }
                 true
             } catch (e: Exception) {
-                noteStorageFailure(owner)
+                noteStorageFailure(owner, e)
                 false
             }
         }
     }
 
-    private fun readSummaryLocked(owner: String): Pair<Int, Long> {
-        val raw = try {
-            vault.read(owner, KIND_SUMMARY, summaryRef(owner))
+    private fun readSummaryLocked(owner: String): AlertSummary {
+        return try {
+            val raw = vault.read(owner, KIND_SUMMARY, summaryRef(owner)) ?: return AlertSummary()
+            val o = JSONObject(raw)
+            AlertSummary(
+                count = o.getInt("count").coerceAtLeast(0),
+                latestTime = o.optLong("latestTime", 0L),
+                posted = o.optBoolean("posted", false),
+                attempts = o.optInt("attempts", 0),
+                nextAttemptAt = o.optLong("nextAttemptAt", 0L)
+            )
         } catch (e: Exception) {
-            noteStorageFailure(owner)
+            if (e is JSONException || isCorruptCiphertext(e)) {
+                removeCorrupt(owner, KIND_SUMMARY, summaryRef(owner))
+                corruptByOwner.merge(owner, 1, Int::plus)
+                return AlertSummary()
+            }
+            noteStorageFailure(owner, e)
             throw AlertStorageException("summary read unavailable", e)
-        } ?: return 0 to 0L
-        val o = try { JSONObject(raw) } catch (e: JSONException) { return 0 to 0L }
-        return o.optInt("count", 0).coerceAtLeast(0) to o.optLong("latestTime", 0L)
+        }
     }
 
-    fun summaryCount(owner: String): Int = synchronized(lockFor(owner)) {
-        readSummaryLocked(owner).first
+    fun summary(owner: String): AlertSummary = synchronized(lockFor(owner)) { readSummaryLocked(owner) }
+
+    fun summaryCount(owner: String): Int = summary(owner).count
+
+    private fun saveSummaryLocked(owner: String, summary: AlertSummary) {
+        val value = JSONObject()
+            .put("count", summary.count)
+            .put("latestTime", summary.latestTime)
+            .put("posted", summary.posted)
+            .put("attempts", summary.attempts)
+            .put("nextAttemptAt", summary.nextAttemptAt)
+            .toString()
+        vault.write(owner, KIND_SUMMARY, summaryRef(owner), value)
+    }
+
+    fun putSummary(owner: String, summary: AlertSummary): Boolean = synchronized(lockFor(owner)) {
+        try {
+            saveSummaryLocked(owner, summary)
+            true
+        } catch (e: Exception) {
+            noteStorageFailure(owner, e)
+            false
+        }
     }
 
     private fun writeSummaryLocked(owner: String, n: Int, latestTime: Long) {
-        if (n <= 0) return
-        val (count, latest) = readSummaryLocked(owner)
-        val value = JSONObject()
-            .put("count", count + n)
-            .put("latestTime", maxOf(latest, latestTime))
-            .toString()
-        vault.write(owner, KIND_SUMMARY, summaryRef(owner), value)
+        saveSummaryLocked(owner, readSummaryLocked(owner).adding(n, latestTime))
     }
 
     fun addSummary(owner: String, n: Int, latestTime: Long): Boolean = synchronized(lockFor(owner)) {
@@ -295,7 +346,7 @@ internal class MailQueueStore private constructor(ctx: Context) {
             vault.atomic { writeSummaryLocked(owner, n, latestTime) }
             true
         } catch (e: Exception) {
-            noteStorageFailure(owner)
+            noteStorageFailure(owner, e)
             false
         }
     }
@@ -305,7 +356,7 @@ internal class MailQueueStore private constructor(ctx: Context) {
             vault.delete(owner, KIND_SUMMARY, summaryRef(owner))
             true
         } catch (e: Exception) {
-            noteStorageFailure(owner)
+            noteStorageFailure(owner, e)
             false
         }
     }
@@ -315,10 +366,10 @@ internal class MailQueueStore private constructor(ctx: Context) {
             vault.read(owner, KIND_DISCOVERY, discoveryRef(owner))
         } catch (e: Exception) {
             if (isCorruptCiphertext(e)) {
-                val _ = runCatching { vault.delete(owner, KIND_DISCOVERY, discoveryRef(owner)) }
+                removeCorrupt(owner, KIND_DISCOVERY, discoveryRef(owner))
                 return null
             }
-            noteStorageFailure(owner)
+            noteStorageFailure(owner, e)
             throw AlertStorageException("discovery receipt unavailable", e)
         } ?: return null
         val o = try { JSONObject(raw) } catch (e: JSONException) { return null }
@@ -398,7 +449,7 @@ internal class MailQueueStore private constructor(ctx: Context) {
             }
             EnqueueResult(false, plan.individual.size, false, plan.summarized)
         } catch (e: Exception) {
-            noteStorageFailure(owner)
+            noteStorageFailure(owner, e)
             EnqueueResult(false, 0, true, 0)
         }
     }

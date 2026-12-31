@@ -23,7 +23,9 @@ internal data class MailSyncStatus(
     val failedAlertCount: Int = 0,
     val lastAlertFailureAt: Long = 0,
     val lastAlertFailureReason: String = "",
-    val lastAlertFailureAttempts: Int = 0
+    val lastAlertFailureAttempts: Int = 0,
+    val lastImapReceiveAt: Long = 0L,
+    val lastGmailDiscoveryAt: Long = 0L
 )
 
 internal class MailSyncStatusStore private constructor(ctx: Context) {
@@ -58,6 +60,8 @@ internal class MailSyncStatusStore private constructor(ctx: Context) {
         .put("lastAlertFailureAt", s.lastAlertFailureAt)
         .put("lastAlertFailureReason", s.lastAlertFailureReason)
         .put("lastAlertFailureAttempts", s.lastAlertFailureAttempts)
+        .put("lastImapReceiveAt", s.lastImapReceiveAt)
+        .put("lastGmailDiscoveryAt", s.lastGmailDiscoveryAt)
         .toString()
 
     private fun decode(raw: String): MailSyncStatus? = runCatching {
@@ -78,7 +82,9 @@ internal class MailSyncStatusStore private constructor(ctx: Context) {
             failedAlertCount = o.optInt("failedAlertCount", 0),
             lastAlertFailureAt = o.optLong("lastAlertFailureAt", 0L),
             lastAlertFailureReason = o.optString("lastAlertFailureReason", ""),
-            lastAlertFailureAttempts = o.optInt("lastAlertFailureAttempts", 0)
+            lastAlertFailureAttempts = o.optInt("lastAlertFailureAttempts", 0),
+            lastImapReceiveAt = o.optLong("lastImapReceiveAt", 0L),
+            lastGmailDiscoveryAt = o.optLong("lastGmailDiscoveryAt", 0L)
         )
     }.getOrNull()
 
@@ -116,8 +122,8 @@ internal class MailSyncStatusStore private constructor(ctx: Context) {
 
     fun status(owner: String): MailSyncStatus = _states.value[owner] ?: MailSyncStatus()
 
-    fun beginSync(owner: String, syncMode: String): MailSyncStatus = update(owner) {
-        it.copy(syncMode = syncMode, syncing = true, lastSyncAt = System.currentTimeMillis())
+    fun beginSync(owner: String, syncMode: String, background: Boolean = false): MailSyncStatus = update(owner) {
+        it.copy(syncMode = syncMode, syncing = !background, lastSyncAt = System.currentTimeMillis())
     }
 
     fun endSync(owner: String): MailSyncStatus = update(owner) { it.copy(syncing = false) }
@@ -130,8 +136,14 @@ internal class MailSyncStatusStore private constructor(ctx: Context) {
         it.copy(syncing = false, lastFailureAt = System.currentTimeMillis(), lastFailureReason = reason)
     }
 
-    fun markNewMail(owner: String, discovered: Boolean, pendingCount: Int? = null): MailSyncStatus = update(owner) {
+    fun markNewMail(
+        owner: String,
+        discovered: Boolean,
+        pendingCount: Int? = null,
+        gmailDiscoveryAt: Long? = null
+    ): MailSyncStatus = update(owner) {
         it.copy(
+            lastGmailDiscoveryAt = gmailDiscoveryAt ?: it.lastGmailDiscoveryAt,
             lastNewMailAt = if (discovered) System.currentTimeMillis() else it.lastNewMailAt,
             pendingCount = pendingCount ?: it.pendingCount
         )
@@ -141,9 +153,13 @@ internal class MailSyncStatusStore private constructor(ctx: Context) {
         it.copy(pendingCount = n.coerceAtLeast(0))
     }
 
-    fun setCachePending(owner: String, pending: Boolean): MailSyncStatus = update(owner, durable = true) {
-        it.copy(cachePending = pending)
-    }
+    fun setCachePending(owner: String, pending: Boolean, imapReceived: Boolean = false): MailSyncStatus =
+        update(owner, durable = true) {
+            it.copy(
+                cachePending = pending,
+                lastImapReceiveAt = if (imapReceived) System.currentTimeMillis() else it.lastImapReceiveAt
+            )
+        }
 
     fun recordAlertFailure(owner: String, kind: String, attempts: Int = 1): MailSyncStatus = update(owner) {
         it.copy(

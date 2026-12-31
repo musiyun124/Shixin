@@ -34,9 +34,9 @@ internal fun requireGmailAccessToken(hasResolution:Boolean,token:String?):String
  return token?.takeIf{it.isNotBlank()}?:throw java.io.IOException("Gmail access token unavailable")
 }
 internal fun gmailWatchHistoryId(profile:JSONObject,expectedAddress:String):String {
- val actual=profile.optString("emailAddress")
- if(actual.isBlank() || !actual.equals(expectedAddress,true))throw NeedsConsent()
- return profile.optString("historyId")
+ val actual=profile.opt("emailAddress") as? String
+ if(actual.isNullOrBlank() || !actual.equals(expectedAddress,true))throw NeedsConsent()
+ return requireNotNull(profile.opt("historyId") as? String)
 }
 internal class GoogleMail(private val bearer:String){
  companion object{
@@ -219,18 +219,7 @@ internal class GoogleMail(private val bearer:String){
    catch(e:java.io.IOException){throw EmlNetworkException(e)}
   return String(out.toByteArray(),Charsets.UTF_8)
  }
- private fun messageLabels(msg:JSONObject,gid:String):Set<String>? {
-  check(msg.opt("id")==gid)
-  if(!msg.has("labelIds"))return null
-  val ids=msg.getJSONArray("labelIds")
-  return buildSet {
-   for(i in 0 until ids.length()){
-    val id=ids.get(i)
-    check(id is String && id.isNotBlank())
-    add(id)
-   }
-  }
- }
+ private fun messageLabels(msg:JSONObject,gid:String)=gmailMessageLabels(msg,gid)
  private fun inFolder(flags:Set<String>,label:String) = label in flags &&
   (label=="TRASH" || label=="SPAM" || ("TRASH" !in flags && "SPAM" !in flags))
 
@@ -264,13 +253,8 @@ internal class GoogleMail(private val bearer:String){
   if(!inFolder(messageLabels(msg,gid).orEmpty(),label))throw MoveProblem("邮件已不在此文件夹，请刷新后重试")
   return body(msg.getJSONObject("payload"),gid)
  }
- private fun currentLabels(gid:String):Set<String> {
-  val msg=get("${messagePath(gid)}?format=minimal",256*1024)
-  messageLabels(msg,gid)?.let{return it}
-  // Gmail may omit an empty label list after archiving the last label.
-  check(!(msg.opt("threadId") as? String).isNullOrBlank())
-  return emptySet()
- }
+ private fun minimalMessage(gid:String)=get("${messagePath(gid)}?format=minimal",256*1024)
+ private fun currentLabels(gid:String)=gmailMinimalLabels(minimalMessage(gid),gid)
  private fun changeLabels(gid:String,change:GoogleChange):Set<String> {
   val path=messagePath(gid)
   val action=if(change.trash)"trash" else "modify"
@@ -337,7 +321,10 @@ internal class GoogleMail(private val bearer:String){
   val ident=accountIdentity(meta) ?: throw AccountChanged()
   if(!ident.user.equals(addr,true) || !ident.oauth || meta.has("key")) throw AccountChanged()
   if(expected!=null && ident!=expected) throw AccountChanged()
-  if(cancelled() || Thread.currentThread().isInterrupted)throw java.util.concurrent.CancellationException()
+  fun active(){if(cancelled() || Thread.currentThread().isInterrupted)throw java.util.concurrent.CancellationException()}
+  active()
+  val mapping=GmailUidMap(meta)
+  val ids=mapping.ids
   val commitBase=captureGmailCommitSnapshot(meta,ident)
   // Captured once before any coverage request. History expiry reuses this pre-repair H0
   // (still captured before the repair list request), so backdated arrivals replay from it.
@@ -345,7 +332,7 @@ internal class GoogleMail(private val bearer:String){
    if(!address().equals(addr,true))throw NeedsConsent()
    ""
   }else requireGmailHistoryId(gmailWatchHistoryId(get("profile?fields=emailAddress,historyId"),addr),"profile historyId")
-  val ids=meta.optJSONObject("ids")?.let{JSONObject(it.toString())}?:JSONObject()
+  active()
   if(one>0){
    // A cache reset may have dropped the row or uid mapping; without envelope metadata
    // there is nothing safe to write back, so report skipped instead of throwing.
@@ -356,9 +343,9 @@ internal class GoogleMail(private val bearer:String){
    cache.saveBody(ident,x,s,mark)
    return 0
   }
-  val reverse=ids.keys().asSequence().associate{ids.getString(it) to it.toLong()}.toMutableMap()
-  var counter=maxOf(meta.optLong("seq"),reverse.values.maxOrNull()?:0L);var skipped=0
+  var skipped=0
   val old=mutableMapOf<Long,Letter>()
+  val removals=mutableListOf<Letter>()
   val coverage=GmailInboxCoverage.read(meta.optJSONObject("gmailCoverage"))
   receiveGmailCoverage(coverage,ids.length()>0 || cache.oldestUid()!=null,
    oldestMillis={cache.list().minOfOrNull{it.time}},older=older,limit=limit,cancelled=cancelled,
@@ -370,17 +357,22 @@ internal class GoogleMail(private val bearer:String){
     }
     override fun history(start:String,token:String?,max:Int):GmailCoveragePage{
      val page=coverageRequest(gmailCoverageHistoryPath(start,token,max),true,token!=null)
-     return parseGmailCoverageHistoryPage(page).also{check(it.next==null || it.next!=token)}
+     return parseGmailCoverageHistoryPage(page){mapping.uid(it)!=null}
     }
     override fun metadata(id:String):Letter?{
-     val msg=try{get("${messagePath(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Reply-To&metadataHeaders=Message-ID&fields=id,labelIds,internalDate,sizeEstimate,payload(headers)")}
-      catch(_:GmailNotFound){return null}
-     val flags=messageLabels(msg,id)?:run{
-      check(msg.has("internalDate"));emptySet()
+     val result=gmailInboxMetadata(id){minimal->
+      active()
+      if(minimal)minimalMessage(id) else get("${messagePath(id)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&metadataHeaders=Reply-To&metadataHeaders=Message-ID&fields=id,labelIds,internalDate,sizeEstimate,payload(headers)")
      }
-     if(!inFolder(flags,"INBOX"))return null
-     val uid=reverse[id]?: (++counter).also{require(it<=0xffffffffL);val _ = ids.put(it.toString(),id);reverse[id]=it}
-     val prior=cache.find(uid);if(prior!=null)old[uid]=prior
+     active()
+     val prior=mapping.uid(id)?.let(cache::find)
+     if(result==null){
+      if(prior!=null){val _ = removals.add(prior)}
+      return null
+     }
+     val (msg,flags)=result
+     val uid=mapping.allocate(id){cache.find(it)!=null}
+     if(prior!=null)old[uid]=prior
      val headers=msg.optJSONObject("payload")?.optJSONArray("headers")?:org.json.JSONArray()
      val h=(0 until headers.length()).map{headers.getJSONObject(it)}.associate{it.optString("name").lowercase() to it.optString("value")}
      val envelope=Letter(uid,h["from"]?:"未知发件人",h["subject"]?:"无主题",msg.optLong("internalDate"),"UNREAD" in flags,"STARRED" in flags,slot=cache.slot,replyTo=h["reply-to"].orEmpty(),messageId=h["message-id"].orEmpty(),rawSize=msg.optLong("sizeEstimate",-1L).takeIf{it>0L},rawSizeApprox=true)
@@ -389,20 +381,18 @@ internal class GoogleMail(private val bearer:String){
      return if(text==null)envelope else envelope.copy(body=text.plain,html=text.html)
     }
    }){state,rows->
-    val synced=JSONObject().put("seq",counter).put("ids",ids).put("gmailCoverage",state.json())
+    val synced=JSONObject().put("seq",mapping.seq).put("ids",ids).put("gmailCoverage",state.json())
      .put("next",state.browseToken.orEmpty()).put("more",state.browseMore).put("paged",true)
     if(!older){val _ = synced.put("last",System.currentTimeMillis())}
-    val targetMeta=JSONObject().put("seq",counter).put("ids",JSONObject(ids.toString()))
-     .put("gmailCoverage",state.json())
-    val commitTarget=captureGmailCommitSnapshot(targetMeta,ident)
-    cache.commit(ident,synced,rows,false,old){
-     if(cancelled() || Thread.currentThread().isInterrupted)throw java.util.concurrent.CancellationException()
+    val commitTarget=captureGmailCommitSnapshot(synced,ident)
+    cache.commit(ident,synced,rows,false,old,removals){
+     active()
      requireGmailCommitCurrent(cache.info(),commitBase,commitTarget,expected)
     }
    }
   return skipped
  }
- // Separate transport for the cache cursor: notification discovery keeps its existing policy.
+ // Shared list/history transport; notification and cache checkpoints remain independent.
  private fun coverageRequest(path:String,history:Boolean,hasToken:Boolean):JSONObject{
   val c=URL("https://gmail.googleapis.com/gmail/v1/users/me/$path").openConnection() as HttpsURLConnection
   try{
@@ -437,77 +427,28 @@ internal class GoogleMail(private val bearer:String){
  fun discoverNew(prevHistoryId:String?,expectedAddress:String):GmailDiscovery{
   val profile=get("profile?fields=emailAddress,historyId")
   val current=gmailWatchHistoryId(profile,expectedAddress)
-  if(prevHistoryId.isNullOrBlank())return GmailDiscovery(emptyList(),current,baseline=true)
-  if(gmailHistoryUnchanged(prevHistoryId,current))return GmailDiscovery(emptyList(),current)
-  val ids=LinkedHashSet<String>()
-  var pageToken:String?=null
-  var lastEntryId:String?=null
-  var responseHistoryId:String?=null
-  var pages=0
-  while(true){
-   val tokenPart=pageToken?.let{"&pageToken=${Uri.encode(it)}"}.orEmpty()
-   val history=historyRequest("history?startHistoryId=${Uri.encode(prevHistoryId)}&historyTypes=messageAdded&labelId=INBOX&maxResults=100$tokenPart", historyFirstPage = pageToken == null)
-    ?:return GmailDiscovery(emptyList(),current,expired=true)
-   pages++
-   history.optString("historyId").takeIf{it.isNotBlank()}?.let{responseHistoryId=it}
-   val entries=history.optJSONArray("history")
-   if(entries!=null)for(i in 0 until entries.length()){
-    val entry=entries.optJSONObject(i)?:continue
-    val rawId=entry.optString("id")
-    val num=rawId.toLongOrNull()?:continue
-    val best=lastEntryId?.toLongOrNull()
-    if(best==null||num>best)lastEntryId=rawId
-   }
-   for(id in gmailNewMessageIds(history))ids.add(id)
-   val next=history.optString("nextPageToken").takeIf{it.isNotBlank()}
-   if(next==null){
-    val advance=responseHistoryId?:lastEntryId?:current
-    return GmailDiscovery(ids.toList(),advance)
-   }
-   if(pages>=10){
-    // Do not swallow the unprocessed range: advance only to the last processed history entry.
-    val advance=lastEntryId?:prevHistoryId
-    return GmailDiscovery(ids.toList(),advance)
-   }
-   pageToken=next
+  return discoverGmailHistory(prevHistoryId,current){start,token->
+   val tokenPart=token?.let{"&pageToken=${Uri.encode(it)}"}.orEmpty()
+   coverageRequest("history?startHistoryId=$start&historyTypes=messageAdded&labelId=INBOX&maxResults=100$tokenPart",true,token!=null)
   }
  }
  fun alertMessage(gmailId:String):AlertMail?{
   val path="${messagePath(gmailId)}?format=metadata&metadataHeaders=From&metadataHeaders=Subject&fields=id,labelIds,internalDate,snippet,payload(headers)"
-  return gmailAlertMail(get(path,256*1024))
+  val msg=get(path,256*1024)
+  if(messageLabels(msg,gmailId)==null){
+   val _ = msg.put("labelIds",org.json.JSONArray(currentLabels(gmailId)))
+  }
+  return gmailAlertMail(msg)
  }
  fun recentInboxAlerts(sinceMillis:Long,max:Int=20):List<AlertMail>{
   if(sinceMillis<=0L||max<=0)return emptyList()
   val page=get("messages?labelIds=INBOX&maxResults=${minOf(max,50)}",256*1024)
-  val refs=page.optJSONArray("messages")?:return emptyList()
+  val refs=parseGmailCoverageListPage(page).ids.distinct()
   val out=ArrayList<AlertMail>()
-  for(i in 0 until refs.length()){
-   if(out.size>=max)break
-   val gid=refs.getJSONObject(i).optString("id")
-   if(gid.isBlank())continue
+  for(gid in refs.take(minOf(max,50))){
    val mail=(try{ alertMessage(gid) }catch(e:GmailNotFound){ continue }) ?: continue
    if(mail.time>sinceMillis)out.add(mail)
   }
   return out
- }
- private fun historyRequest(path:String, historyFirstPage:Boolean):JSONObject?{
-  val c=URL("https://gmail.googleapis.com/gmail/v1/users/me/$path").openConnection() as HttpsURLConnection
-  try{
-   c.instanceFollowRedirects=false;c.useCaches=false;c.connectTimeout=12000;c.readTimeout=20000
-   c.setRequestProperty("Authorization","Bearer $bearer")
-   val status=c.responseCode
-   val body=if(status==403 || status==429)errorBody(c) else ""
-   when(gmailHttpOutcome(status,body,isHistory=true,historyFirstPage=historyFirstPage)){
-    GmailHttpOutcome.OK -> Unit
-    GmailHttpOutcome.HISTORY_EXPIRED -> return null
-    GmailHttpOutcome.HISTORY_PAGE_FAILED -> throw java.io.IOException("Gmail history page failed")
-    GmailHttpOutcome.RATE_LIMITED -> throw GmailRateLimited()
-    GmailHttpOutcome.CONSENT -> throw NeedsConsent()
-    GmailHttpOutcome.NOT_FOUND -> throw GmailNotFound()
-    GmailHttpOutcome.OTHER -> check(status==200)
-   }
-   val json=c.inputStream.use{it.readCapped(4*1024*1024)}
-   return JSONObject(String(json,Charsets.UTF_8)).also{check(!it.has("error"))}
-  }finally{c.disconnect()}
  }
 }
