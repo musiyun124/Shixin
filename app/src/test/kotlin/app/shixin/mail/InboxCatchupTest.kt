@@ -113,7 +113,7 @@ class InboxCatchupTest {
                 expected = gmailExpected,
                 statusPending = { false },
                 readMeta = { meta },
-                sync = { _ -> val _ = syncs++ },
+                sync = { _ -> syncs += 1 },
                 writePending = { pending -> writes += pending }
             )
             assertTrue(expectSynced(result).pending)
@@ -135,7 +135,7 @@ class InboxCatchupTest {
             statusPending = { status },
             readMeta = { meta },
             sync = { _ ->
-                val _ = syncs++
+                syncs += 1
                 if (syncs == 2) meta = gmailMeta(false)
             },
             writePending = { pending ->
@@ -167,7 +167,7 @@ class InboxCatchupTest {
             expected = gmailExpected,
             statusPending = { false },
             readMeta = { gmailMeta(false) },
-            sync = { _ -> val _ = syncs++ },
+            sync = { _ -> syncs += 1 },
             writePending = { pending -> writes += pending }
         )
         assertTrue(idle is InboxCatchupRound.Idle)
@@ -179,7 +179,7 @@ class InboxCatchupTest {
             expected = imapExpected,
             statusPending = { false },
             readMeta = { imapMeta(false) },
-            sync = { _ -> val _ = imapSyncs++ },
+            sync = { _ -> imapSyncs += 1 },
             writePending = { pending -> writes += pending }
         )
         assertTrue(imapIdle is InboxCatchupRound.Idle)
@@ -192,7 +192,7 @@ class InboxCatchupTest {
             expected = gmailExpected,
             statusPending = { staleStatus },
             readMeta = { gmailMeta(false) },
-            sync = { _ -> val _ = statusSyncs++ },
+            sync = { _ -> statusSyncs += 1 },
             writePending = { pending -> staleStatus = pending }
         )
         assertFalse(expectSynced(cleared).pending)
@@ -239,7 +239,7 @@ class InboxCatchupTest {
                 expected = gmailExpected,
                 statusPending = { true },
                 readMeta = { meta },
-                sync = { _ -> val _ = busySyncs++ },
+                sync = { _ -> busySyncs += 1 },
                 writePending = { pending -> writes += pending }
             )
         } finally {
@@ -332,7 +332,7 @@ class InboxCatchupTest {
                 expected = gmailExpected,
                 statusPending = { true },
                 readMeta = { meta },
-                sync = { _ -> val _ = interruptedSyncs++ },
+                sync = { _ -> interruptedSyncs += 1 },
                 writePending = { pending -> writes += pending }
             )
         } finally {
@@ -382,7 +382,7 @@ class InboxCatchupTest {
                     statusPending = { status },
                     readMeta = { meta },
                     sync = { _ ->
-                        val _ = syncs++
+                        syncs += 1
                         meta = gmailMeta(false)
                     },
                     writePending = { pending ->

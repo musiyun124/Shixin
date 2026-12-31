@@ -328,8 +328,8 @@ internal fun <T> receiveGmailCoverage(
             active()
             val _ = requests.metadata(batch.ids[offset])?.let(rows::add)
             active()
-            val _ = offset++
-            val _ = attempts++
+            offset += 1
+            attempts += 1
         }
         return batch.copy(offset = offset)
     }

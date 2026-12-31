@@ -66,7 +66,7 @@ internal class InboxCatchupSchedule {
         InboxCatchupOutcome.BUSY -> INBOX_CATCHUP_INTERVAL_MS
         InboxCatchupOutcome.FAILED -> {
             val delay = inboxCatchupBackoffMs(failures)
-            val _ = failures++
+            failures += 1
             delay
         }
     }

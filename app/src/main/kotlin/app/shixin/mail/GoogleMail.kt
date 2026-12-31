@@ -385,7 +385,7 @@ internal class GoogleMail(private val bearer:String){
      val h=(0 until headers.length()).map{headers.getJSONObject(it)}.associate{it.optString("name").lowercase() to it.optString("value")}
      val envelope=Letter(uid,h["from"]?:"未知发件人",h["subject"]?:"无主题",msg.optLong("internalDate"),"UNREAD" in flags,"STARRED" in flags,slot=cache.slot,replyTo=h["reply-to"].orEmpty(),messageId=h["message-id"].orEmpty(),rawSize=msg.optLong("sizeEstimate",-1L).takeIf{it>0L},rawSizeApprox=true)
      val reuse=prior!=null && prior.sameSource(envelope) && cache.hasBody(prior)
-     val text=if(reuse)null else if(eager)read(id).also{if(it==null){val _ = skipped++}} else null
+     val text=if(reuse)null else if(eager)read(id).also{if(it==null){skipped += 1}} else null
      return if(text==null)envelope else envelope.copy(body=text.plain,html=text.html)
     }
    }){state,rows->

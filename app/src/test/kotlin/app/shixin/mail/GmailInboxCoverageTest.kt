@@ -31,15 +31,15 @@ class GmailInboxCoverageTest {
         override fun history(start: String, token: String?, max: Int): GmailCoveragePage {
             val _ = events.add("history:$start:$token:$max"); return history.invoke(start, token, max)
         }
-        override fun metadata(id: String): String? { val _ = metadataCalls++; val _ = events.add("meta:$id"); return metadata.invoke(id) }
+        override fun metadata(id: String): String? { metadataCalls += 1; val _ = events.add("meta:$id"); return metadata.invoke(id) }
         fun run(older: Boolean = false, limit: Int = 2) {
-            receiveGmailCoverage(saved, hasCache, { val _ = oldestReads++; oldest }, older, limit, this, { cancel }) { state, updates ->
+            receiveGmailCoverage(saved, hasCache, { oldestReads += 1; oldest }, older, limit, this, { cancel }) { state, updates ->
                 val _ = events.add("commit")
                 if (failCommit) throw IOException("disk")
                 // Like Cache.commit, rows + gid allocation + cursor become visible together.
                 for (id in updates) if (id !in rows) rows[id] = ++seq
                 saved = GmailInboxCoverage.read(JSONObject(state.json().toString()))!!
-                val _ = commits++
+                commits += 1
                 hasCache = rows.isNotEmpty()
             }
         }

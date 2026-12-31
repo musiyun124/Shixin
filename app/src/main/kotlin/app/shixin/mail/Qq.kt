@@ -156,7 +156,7 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
       val body=if(reuse)null else if(eager){
        val fetched=(try{text(m)}catch(e:java.util.concurrent.CancellationException){throw e}catch(e:Exception){null})?.takeIf{it.plain.isNotBlank()||hasRenderableMailHtml(it.html)}
        if(cancelled())throw java.util.concurrent.CancellationException()
-       if(fetched==null){val _ = skipped++}
+       if(fetched==null){skipped += 1}
        fetched
       }else null
       if(body==null)envelope else envelope.copy(body=body.plain,html=body.html)

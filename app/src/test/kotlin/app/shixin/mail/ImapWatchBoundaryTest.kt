@@ -114,13 +114,13 @@ class ImapWatchBoundaryTest {
         override fun getUIDNext(): Long = throw AssertionError("SELECT snapshot is not a boundary")
         override fun getMessageCount(): Int {
             check(selected) { "message count read from a closed selected folder" }
-            val _ = countReads++
+            countReads += 1
             onCount?.invoke()
             return nextCount()
         }
         override fun doProtocolCommand(cmd: IMAPFolder.ProtocolCommand): Any? {
             check(selected)
-            val _ = commandCalls++
+            commandCalls += 1
             return cmd.doCommand(selectedProtocol)
         }
     }
@@ -478,7 +478,7 @@ class ImapWatchBoundaryTest {
         val markClosedDone = CountDownLatch(1)
         var ensureCurrentCalls = 0
         var callsAtBlockStart = -1
-        val guard = ImapWatchFence(generation) { val _ = ensureCurrentCalls++ }
+        val guard = ImapWatchFence(generation) { ensureCurrentCalls += 1 }
         val writer = Thread {
             guard.write {
                 callsAtBlockStart = ensureCurrentCalls
@@ -512,11 +512,11 @@ class ImapWatchBoundaryTest {
     @Test
     fun periodicImapCheckCannotBeSkippedByAHealthyHeartbeatButGmailIsUnchanged() {
         var healthReads = 0
-        assertFalse(skipHealthyMailFallback(SyncMode.REALTIME, oauth = false) { val _ = healthReads++; true })
+        assertFalse(skipHealthyMailFallback(SyncMode.REALTIME, oauth = false) { healthReads += 1; true })
         assertEquals(0, healthReads)
-        assertTrue(skipHealthyMailFallback(SyncMode.REALTIME, oauth = true) { val _ = healthReads++; true })
+        assertTrue(skipHealthyMailFallback(SyncMode.REALTIME, oauth = true) { healthReads += 1; true })
         assertFalse(skipHealthyMailFallback(SyncMode.REALTIME, oauth = true) { false })
-        assertFalse(skipHealthyMailFallback(SyncMode.MANUAL, oauth = true) { val _ = healthReads++; true })
+        assertFalse(skipHealthyMailFallback(SyncMode.MANUAL, oauth = true) { healthReads += 1; true })
         assertEquals(1, healthReads)
     }
 }
