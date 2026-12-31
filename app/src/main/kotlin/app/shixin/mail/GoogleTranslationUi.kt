@@ -40,6 +40,9 @@ private val googlePauseIcon by lazy {
 
 internal const val READER_TRANSLATION_ENGINE_KEY = "reader_translation_engine"
 internal const val GOOGLE_TRANSLATION_CONSENT_KEY = "google_" + "online_translation_" + "consent_v1"
+internal fun hasGoogleTranslationConsent(vault: LocalVault): Boolean =
+    vault.read("app", LocalVault.SETTINGS, GOOGLE_TRANSLATION_CONSENT_KEY) == "agreed"
+
 internal fun readReaderTranslationEngine(vault: LocalVault): String =
     vault.read("app", LocalVault.SETTINGS, READER_TRANSLATION_ENGINE_KEY)?.takeIf { it == "ai" } ?: "google"
 
@@ -70,21 +73,6 @@ internal class GoogleReaderState {
     }
 }
 
-/** Compact single-row status bar above the reader body; only one phase is shown at a time. */
-@Composable internal fun GoogleTranslationStatusBar(state: GoogleReaderState, active: Boolean) {
-    if (!active) return
-    GoogleTranslationStatusBar(
-        googleStatusModel(state.running, state.result, state.localError, state.requested, state.consent)
-    ) { phase ->
-        when (phase) {
-            GoogleStatusPhase.TRANSLATING -> state.onCancel?.invoke()
-            GoogleStatusPhase.COMPLETE -> Unit
-            GoogleStatusPhase.SKIPPED -> state.onOriginal?.invoke()
-            GoogleStatusPhase.FAILED, GoogleStatusPhase.PAUSED -> state.onRetry?.invoke()
-        }
-    }
-}
-
 @Composable internal fun GoogleTranslationStatusBar(model: GoogleStatusModel, onAction: (GoogleStatusPhase) -> Unit) {
     val dark = CouiTheme.isDark
     val bg: Color
@@ -106,14 +94,15 @@ internal class GoogleReaderState {
             fg = if (dark) Color(0xFFFFC2BC) else Color(0xFFB3261E)
             actionColor = if (dark) Color(0xFFFFB4AB) else Color(0xFFB3261E)
         }
-        GoogleStatusPhase.PAUSED, GoogleStatusPhase.SKIPPED -> {
+        GoogleStatusPhase.PAUSED, GoogleStatusPhase.SKIPPED, GoogleStatusPhase.NEEDS_CONSENT -> {
             bg = if (dark) Color(0xFF33363A) else Color(0xFFF1F3F4)
             fg = if (dark) Color(0xFFDADCE0) else Color(0xFF5F6368)
             actionColor = if (dark) Color(0xFF8AB4F8) else Color(0xFF1A73E8)
         }
     }
+    val needsConsent = model.phase == GoogleStatusPhase.NEEDS_CONSENT
     Row(
-        Modifier.fillMaxWidth().height(40.dp).clip(RoundedCornerShape(12.dp)).background(bg)
+        Modifier.fillMaxWidth().heightIn(min = 40.dp).clip(RoundedCornerShape(12.dp)).background(bg)
             .padding(start = 12.dp, end = if (model.action.isNotEmpty()) 4.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -136,8 +125,11 @@ internal class GoogleReaderState {
                 GoogleStatusPhase.PAUSED, GoogleStatusPhase.SKIPPED -> Icon(
                     Modifier.size(16.dp), googlePauseIcon, contentDescription = null, tint = fg
                 )
+                GoogleStatusPhase.NEEDS_CONSENT -> Unit
             }
-            T(model.label, 13, true, fg, lines = 1)
+            if (needsConsent) {
+                T(model.label, 13, true, fg, Modifier.padding(vertical = 8.dp), lines = Int.MAX_VALUE)
+            } else T(model.label, 13, true, fg, lines = 1)
             if (model.progress.isNotEmpty()) {
                 T(model.progress, 12, false, fg.copy(alpha = 0.75f), Modifier.weight(1f, fill = false), lines = 1)
             }
@@ -163,7 +155,6 @@ internal class GoogleReaderState {
     active: Boolean, onOriginal: () -> Unit, state: GoogleReaderState, languageCode: String
 ) {
     val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val generation = remember { GoogleRequestGeneration() }
     val latestOriginal by rememberUpdatedState(onOriginal)
     fun clearTranslation() {
@@ -178,7 +169,7 @@ internal class GoogleReaderState {
     SideEffect {
         state.onCancel = { clearTranslation() }
         state.onRetry = {
-            if (state.consent != null) {
+            if (state.consent == true) {
                 state.requested = true
                 state.attempt++
             }
@@ -204,12 +195,13 @@ internal class GoogleReaderState {
         }
     }
     LaunchedEffect(vault) {
-        state.consent = withContext(Dispatchers.IO) {
-            runCatching { vault.read("app", LocalVault.SETTINGS, GOOGLE_TRANSLATION_CONSENT_KEY) == "agreed" }.getOrDefault(false)
-        }
+        state.consent = try {
+            withContext(Dispatchers.IO) { hasGoogleTranslationConsent(vault) }
+        } catch (e: CancellationException) { throw e }
+        catch (_: Exception) { false }
     }
     LaunchedEffect(active, state.requested, state.consent, state.attempt, languageCode) {
-        if (!active || !state.requested || state.consent != true) return@LaunchedEffect
+        if (!googleRequestAllowed(active, state.requested, state.consent)) return@LaunchedEffect
         val gen = generation.start()
         state.running = true
         state.freshSuccess = false
@@ -284,20 +276,6 @@ internal class GoogleReaderState {
         }
         if (toastMessage != null && generation.isCurrent(gen)) {
             Toast.makeText(context, toastMessage, Toast.LENGTH_LONG).show()
-        }
-    }
-    if (active && state.requested && state.consent == false) {
-        Confirm("Google 在线翻译",
-            "在线翻译会将选中的邮件内容发送给 Google。请勿翻译不愿向第三方提供的敏感信息。",
-            "同意并翻译", { clearTranslation(); latestOriginal() }) {
-            state.consent = null
-            scope.launch {
-                try {
-                    withContext(Dispatchers.IO) { vault.write("app", LocalVault.SETTINGS, GOOGLE_TRANSLATION_CONSENT_KEY, "agreed") }
-                    state.consent = true
-                } catch (e: CancellationException) { throw e }
-                catch (_: Exception) { state.consent = false; state.requested = false; state.localError = "无法保存同意设置，请重试" }
-            }
         }
     }
 }

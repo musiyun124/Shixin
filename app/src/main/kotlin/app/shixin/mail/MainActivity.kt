@@ -1912,7 +1912,8 @@ class MainActivity: ComponentActivity(){
         var readerRetryTick by remember{mutableIntStateOf(0)}
         val translatingIds=remember{mutableStateListOf<Long>()}
         var readerTranslationEngine by remember{mutableStateOf<String?>(null)}
-        LaunchedEffect(Unit){
+        // Reload only when entering the reader without an engine (including a settings return).
+        if(readerTranslationEngine==null && stack.lastOrNull()=="reader")LaunchedEffect(vault){
             readerTranslationEngine=withContext(Dispatchers.IO){
                 runCatching{readReaderTranslationEngine(vault)}.getOrNull()
             }
@@ -2097,7 +2098,7 @@ class MainActivity: ComponentActivity(){
           0->if(readerReplyMenuOpen)readerReplyMenuOpen=false else if(itemEnabled(0))readerReplyMenuOpen=true
           1->update(current,if(current.star)BatchAction.UNSTAR else BatchAction.STAR)
           2->if(!busy || activeKind==2)toTrash=listOf(current)
-          3->if(!busy){when{
+          3->if(!busy && stack.lastOrNull()=="reader"){when{
            translationComplete && currentOriginalMode->readerOriginalModeKeys.remove(currentModeKey)
            translationComplete->if(currentModeKey !in readerOriginalModeKeys)readerOriginalModeKeys.add(currentModeKey)
            current.identity in translatingIds->{readerOriginalModeKeys.remove(currentModeKey);readerCompletedKeys.remove(currentModeKey);translatingIds.remove(current.identity)}
@@ -2192,7 +2193,39 @@ class MainActivity: ComponentActivity(){
                   "|a:"+aiState.signature+":"+aiState.complete+":"+aiState.completed+":"+System.identityHashCode(aiState.values)
              }
             }
-            Column(Modifier.fillMaxSize().verticalScroll(readerScroll).padding(start=12.dp,end=12.dp,top=pad.calculateTopPadding()+8.dp,bottom=pad.calculateBottomPadding()+16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
+            val pageStatus=when{
+             !googlePageActive->null
+             aiActive->aiStatusModel(aiState.running,aiState.complete,aiState.completed,aiState.total,aiState.localError,aiState.requested,aiState.skipped,translationLanguage)
+             googleActive->googleState.consent?.let{onlineConsent->
+              googleStatusModel(googleState.running,googleState.result,googleState.localError,googleState.requested,onlineConsent)
+             }
+             else->null
+            }
+            val onStatusAction:(GoogleStatusPhase)->Unit={phase->
+             when(phase){
+              GoogleStatusPhase.NEEDS_CONSENT->if(googleReaderPageActive(stack.lastOrNull(),pagerState.settledPage,page) &&
+                  open==mail.identity && googleState.consent==false && mail.identity in translatingIds){
+               googleState.onOriginal?.invoke()
+               translatingIds.clear()
+               readerTranslationEngine=null
+               push("translation")
+              }
+              GoogleStatusPhase.COMPLETE->Unit
+              GoogleStatusPhase.SKIPPED->(if(aiActive)aiState.onOriginal else googleState.onOriginal)?.invoke()
+              GoogleStatusPhase.TRANSLATING->(if(aiActive)aiState.onCancel else googleState.onCancel)?.invoke()
+              GoogleStatusPhase.FAILED,GoogleStatusPhase.PAUSED->(if(aiActive)aiState.onRetry else googleState.onRetry)?.invoke()
+             }
+            }
+            // Keep the settings action visible even when the user is far down a long message.
+            val consentBar=pageStatus?.takeIf{it.phase==GoogleStatusPhase.NEEDS_CONSENT}
+            val liveGoogleStatus=if(consentBar==null)pageStatus else null
+            Column(Modifier.fillMaxSize()){
+             if(consentBar!=null){
+              Box(Modifier.fillMaxWidth().padding(start=12.dp,end=12.dp,top=pad.calculateTopPadding()+8.dp)){
+               GoogleTranslationStatusBar(consentBar,onStatusAction)
+              }
+             }
+            Column(Modifier.fillMaxSize().verticalScroll(readerScroll).padding(start=12.dp,end=12.dp,top=if(consentBar!=null)8.dp else pad.calculateTopPadding()+8.dp,bottom=pad.calculateBottomPadding()+16.dp),verticalArrangement=Arrangement.spacedBy(10.dp)){
              T(if(googleTranslated)googleDisplaySubject(mail.title,googleState.plan,googleState.result) else mail.title,22,true,m=Modifier.animateContentSize(),lines=10)
              val shown=contactDisplay(mail.from,senderLabel(mail.from),contactBook,ownAddresses)
              Row(verticalAlignment=Alignment.CenterVertically){
@@ -2233,12 +2266,7 @@ class MainActivity: ComponentActivity(){
                  if(pageTranslationComplete){ if(pageModeKey !in readerCompletedKeys)readerCompletedKeys.add(pageModeKey) }
                  else readerCompletedKeys.remove(pageModeKey)
              }
-             val pageStatusActive=(googleActive || aiActive) && googlePageActive
-             val liveGoogleStatus=if(pageStatusActive){
-                 if(aiActive)aiStatusModel(aiState.running,aiState.complete,aiState.completed,aiState.total,aiState.localError,aiState.requested,aiState.skipped,translationLanguage)
-                 else googleStatusModel(googleState.running,googleState.result,googleState.localError,googleState.requested,googleState.consent)
-             }else null
-             val googleBarVisible=pageStatusActive && liveGoogleStatus!=null &&
+             val googleBarVisible=liveGoogleStatus!=null &&
                  (liveGoogleStatus.phase!=GoogleStatusPhase.COMPLETE || (freshTranslationSuccess && !successExpired))
              var frozenGoogleStatus by remember(mail.identity,translationLanguage,readerTranslationEngine){mutableStateOf<GoogleStatusModel?>(null) }
              SideEffect { if(liveGoogleStatus!=null)frozenGoogleStatus=liveGoogleStatus }
@@ -2272,13 +2300,13 @@ class MainActivity: ComponentActivity(){
              val readerSegmentSelected=if(pageOriginalMode)0 else if(readerBilingualMode && biSwitchAvailable)2 else 1
              val biSelected=readerSegmentSelected==2 && biSwitchAvailable
              // Keep status bar and segment control in one Column so hiding the bar leaves no extra spacedBy(10.dp) gap.
-             if(pageStatusActive || biSwitchAvailable){
+             if(liveGoogleStatus!=null || biSwitchAvailable){
               // Reader-only tightening for this block: net ~0dp from spacedBy above the segments (the 48dp
               // 详情 pill already contributes ~10dp of invisible bottom padding) and ~2dp below them, while
               // every other list item keeps its spacedBy(10.dp). While the translation status bar is on
               // screen it keeps the full 10dp gap above it, so the top pull only applies when the segment
               // control is the first element of the block.
-              val segmentTopPull=if(pageStatusActive && liveGoogleStatus!=null)0.dp else 10.dp
+              val segmentTopPull=if(liveGoogleStatus!=null)0.dp else 10.dp
               Column(Modifier.fillMaxWidth().readerSegmentGap(top=segmentTopPull,bottom=8.dp)){
               AnimatedVisibility(
                   visible=googleBarVisible,
@@ -2288,14 +2316,7 @@ class MainActivity: ComponentActivity(){
                   Column(Modifier.fillMaxWidth()){
                    val statusModel=liveGoogleStatus ?: frozenGoogleStatus
                    if(statusModel!=null){
-                    GoogleTranslationStatusBar(statusModel){ phase->
-                        when(phase){
-                            GoogleStatusPhase.COMPLETE->Unit
-                            GoogleStatusPhase.SKIPPED->(if(aiActive)aiState.onOriginal else googleState.onOriginal)?.invoke()
-                            GoogleStatusPhase.TRANSLATING->(if(aiActive)aiState.onCancel else googleState.onCancel)?.invoke()
-                            GoogleStatusPhase.FAILED,GoogleStatusPhase.PAUSED->(if(aiActive)aiState.onRetry else googleState.onRetry)?.invoke()
-                        }
-                    }
+                    GoogleTranslationStatusBar(statusModel,onStatusAction)
                     if(biSwitchAvailable)Spacer(Modifier.height(10.dp))
                    }
                   }
@@ -2402,6 +2423,7 @@ class MainActivity: ComponentActivity(){
                   language=translationLanguage)
              }
              IncomingFiles(pageAcc,mail,stores,!busy && page==pagerState.settledPage,active=page==pagerState.settledPage && stack.lastOrNull()=="reader")
+            }
             }
            }
           }

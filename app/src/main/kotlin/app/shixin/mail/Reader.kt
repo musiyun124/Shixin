@@ -53,15 +53,13 @@ import kotlin.coroutines.resume
   }
   if(source==null){
    if(rememberDelayedLoadingHint(true,owner,html))T("正在加载正文…",13)
-   return@key
-  }
-  if(source.isEmpty()){
+  }else if(source.isEmpty()){
    LaunchedEffect(Unit){fallback()}
    ReaderFallback(fallbackContent,size,onRedownload,failed=true)
-   return@key
+  }else{
+   ReaderDocument(source,size,owner,vault,googlePlan,googleResult,aiPlan,aiValues,
+    aiComplete,aiFailed,fallbackContent,onRedownload,bilingual,fallback)
   }
-  ReaderDocument(source,size,owner,vault,googlePlan,googleResult,aiPlan,aiValues,
-   aiComplete,aiFailed,fallbackContent,onRedownload,bilingual,fallback)
  }
 }
 

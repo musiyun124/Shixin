@@ -1,6 +1,9 @@
 package app.shixin.mail
 
-internal enum class GoogleStatusPhase { TRANSLATING, COMPLETE, FAILED, PAUSED, SKIPPED }
+internal enum class GoogleStatusPhase { TRANSLATING, COMPLETE, FAILED, PAUSED, SKIPPED, NEEDS_CONSENT }
+
+internal fun googleRequestAllowed(active: Boolean, requested: Boolean, consent: Boolean?): Boolean =
+    active && requested && consent == true
 
 internal data class GoogleStatusModel(
     val phase: GoogleStatusPhase,
@@ -11,8 +14,8 @@ internal data class GoogleStatusModel(
 )
 
 /**
- * Single-row reader status for Google translation. Only one phase is shown at a time;
- * [running] wins so progress is visible, then a complete cached result, then failures/pauses.
+ * Missing consent always leads to settings, never retry or resume. Otherwise show progress,
+ * then a complete cached result, then failures/pauses.
  */
 internal fun googleStatusModel(
     running: Boolean,
@@ -21,8 +24,15 @@ internal fun googleStatusModel(
     requested: Boolean,
     consent: Boolean?
 ): GoogleStatusModel {
-    val retryEnabled = consent != null
+    val retryEnabled = consent == true
     return when {
+        consent == false -> GoogleStatusModel(
+            phase = GoogleStatusPhase.NEEDS_CONSENT,
+            label = "请先在邮件翻译设置中启用 Google 在线翻译",
+            progress = "",
+            action = "前往设置",
+            actionEnabled = true
+        )
         running -> GoogleStatusModel(
             phase = GoogleStatusPhase.TRANSLATING,
             label = "正在翻译…",
@@ -47,7 +57,7 @@ internal fun googleStatusModel(
                 action = "重试",
                 actionEnabled = retryEnabled
             )
-        requested && consent != false -> GoogleStatusModel(
+        requested -> GoogleStatusModel(
             phase = GoogleStatusPhase.TRANSLATING,
             label = "正在翻译…",
             progress = "",

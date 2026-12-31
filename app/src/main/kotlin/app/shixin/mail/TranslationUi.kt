@@ -121,6 +121,8 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
     val scope=rememberCoroutineScope()
     val accepted=remember(vault){peekAiConfiguration(vault)?.translationSettings()}
     var readerEngine by remember { mutableStateOf<String?>(accepted?.readerEngine) }
+    var googleConsent by remember(vault) { mutableStateOf<Result<Boolean>?>(null) }
+    var confirmGoogle by remember(vault) { mutableStateOf(false) }
     var configs by remember { mutableStateOf(accepted?.configs ?: emptyList()) }
     var selection by remember { mutableStateOf(accepted?.selection) }
     var followsDefault by remember { mutableStateOf(accepted?.followsDefault ?: true) }
@@ -154,17 +156,36 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
         else -> translationPresetPrompt(style).orEmpty()
     }
     fun update(failure:String="操作失败，请检查配置或本机存储", action:()->Unit){
-        if(busy)return
+        if(busy || confirmGoogle)return
         busy=true;error=""
         scope.launch {
-            try {apply(withContext(Dispatchers.IO){action();readTranslationSettings(vault)})}
-            catch(e:CancellationException){throw e}
+            try {
+                val (state,consent)=withContext(Dispatchers.IO){
+                    action()
+                    val settings=readTranslationSettings(vault)
+                    // Consent is independent of the AI snapshot; a read failure must not discard AI settings.
+                    val result=try {Result.success(hasGoogleTranslationConsent(vault))}
+                        catch(e:CancellationException){throw e}
+                        catch(e:Exception){Result.failure<Boolean>(e)}
+                    settings to result
+                }
+                apply(state)
+                googleConsent=consent
+            }catch(e:CancellationException){throw e}
             catch(e:Exception){error=failure}
             finally {busy=false}
         }
     }
-    LaunchedEffect(Unit){update{}}
-    ReloadOnResume{if(!busy)update{}}
+    fun chooseEngine(requested:String){
+        when(translationEngineChoice(readerEngine,requested,googleConsent?.getOrNull(),busy || confirmGoogle)){
+            TranslationEngineChoice.NONE -> Unit
+            TranslationEngineChoice.SAVE_AI -> update{vault.write("app",LocalVault.SETTINGS,READER_TRANSLATION_ENGINE_KEY,"ai")}
+            TranslationEngineChoice.SAVE_GOOGLE -> update{vault.write("app",LocalVault.SETTINGS,READER_TRANSLATION_ENGINE_KEY,"google")}
+            TranslationEngineChoice.CONFIRM_GOOGLE -> confirmGoogle=true
+        }
+    }
+    LaunchedEffect(vault){update{}}
+    ReloadOnResume{update{}}
     LaunchedEffect(Unit){
         val saved=withContext(Dispatchers.IO){runCatching{vault.read("app",LocalVault.SETTINGS,TRANSLATION_LANGUAGE_KEY)}.getOrNull()}
         if(saved!=null && saved in TRANSLATION_LANGUAGES)previewLanguage=saved
@@ -232,12 +253,38 @@ private const val PREVIEW_SAMPLE="Beneath the moonlit sky, where stars whisper t
     val styleIndex=styleOptions.indexOf(style).let{if(it<0)0 else it}
     com.itos.coui.layout.Group(title="阅读页翻译") {
         AiChoiceRow("翻译引擎",listOf("Google 在线翻译","AI 模型"),
-            if(readerEngine==null)null else if(readerEngine=="ai")1 else 0,!busy && readerEngine!=null){ idx->
-            update{vault.write("app",LocalVault.SETTINGS,READER_TRANSLATION_ENGINE_KEY,if(idx==1)"ai" else "google")}
+            if(readerEngine==null)null else if(readerEngine=="ai")1 else 0,!busy && !confirmGoogle && readerEngine!=null){ idx->
+            when(idx){
+                0 -> chooseEngine("google")
+                1 -> chooseEngine("ai")
+            }
         }
         if(readerEngine=="google") {
-            T("免 Key，直接由手机请求 Google，可在阅读页顶栏切换目标语言（与 AI 翻译共用语言设置）。使用非正式 GTX 端点，不属于 Google Cloud Translation；可用性和限流可能变化。首次翻译前需同意发送选中的邮件内容。",13,
+            T("免 Key，直接由手机请求 Google，可在阅读页顶栏切换目标语言（与 AI 翻译共用语言设置）。使用非正式 GTX 端点，不属于 Google Cloud Translation；可用性和限流可能变化。",13,
                 c=colors.onSurfaceVariant,m=Modifier.padding(horizontal=16.dp,vertical=10.dp),lines=10)
+        }
+        val failed=googleConsent?.isFailure==true
+        if(failed || (readerEngine=="google" && googleConsent?.getOrNull()==false)){
+            Item(enabled=!busy && !confirmGoogle,onClick={
+                if(failed)update{} else chooseEngine("google")
+            },trailing={
+                Text(text=if(failed)"重试" else "立即启用",kind=CouiTextKind.ItemValue,color=colors.accentOnSurface)
+            }){
+                Text(text=if(failed)"无法读取 Google 翻译授权" else "Google 在线翻译未授权",kind=CouiTextKind.ItemTitle)
+            }
+        }
+    }
+    if(confirmGoogle)Confirm("Google 在线翻译",
+        "使用 Google 在线翻译时，待翻译的邮件内容将发送至 Google。请勿翻译不愿向第三方提供的敏感信息。",
+        "同意并启用",{confirmGoogle=false}){
+        if(confirmGoogle && !busy){
+            confirmGoogle=false
+            update("无法保存 Google 翻译授权，请重试"){
+                vault.atomic {
+                    vault.write("app",LocalVault.SETTINGS,GOOGLE_TRANSLATION_CONSENT_KEY,"agreed")
+                    vault.write("app",LocalVault.SETTINGS,READER_TRANSLATION_ENGINE_KEY,"google")
+                }
+            }
         }
     }
     val showLoading=rememberDelayedLoading(readerEngine==null && error.isBlank(),vault)

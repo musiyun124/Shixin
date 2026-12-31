@@ -49,28 +49,28 @@ fun main() {
     check(localError.phase == GoogleStatusPhase.FAILED)
     check(localError.action == "重试")
 
-    // Retry/continue stay disabled while consent has not loaded, enabled once loaded.
+    // Retry/continue require consent. While a request waits for consent, never flash paused.
     check(!googleStatusModel(false, null, "错误", false, null).actionEnabled)
-    check(googleStatusModel(false, null, "错误", false, false).actionEnabled)
     check(googleStatusModel(false, null, "错误", false, true).actionEnabled)
-
-    // A freshly requested translation waits in translating (no paused flash) unless consent
-    // is explicitly false; paused shows continue and follows consent availability.
     val waiting = googleStatusModel(false, null, "", true, null)
     check(waiting.phase == GoogleStatusPhase.TRANSLATING)
     check(waiting.action == "取消" && waiting.actionEnabled)
     check(googleStatusModel(false, null, "", true, true).phase == GoogleStatusPhase.TRANSLATING)
     val denied = googleStatusModel(false, null, "", true, false)
-    check(denied.phase == GoogleStatusPhase.PAUSED)
-    check(denied.label == "已暂停")
-    check(denied.action == "继续翻译" && denied.actionEnabled)
+    check(denied.phase == GoogleStatusPhase.NEEDS_CONSENT)
+    check(denied.label == "请先在邮件翻译设置中启用 Google 在线翻译")
+    check(denied.action == "前往设置" && denied.actionEnabled)
+    check(googleStatusModel(false, null, "错误", false, false) == denied)
+    check(googleStatusModel(false, null, "", false, false) == denied)
+    check(!googleRequestAllowed(true, true, false))
+    check(!googleRequestAllowed(true, true, null))
+    check(googleRequestAllowed(true, true, true))
 
     val paused = googleStatusModel(false, null, "", false, true)
     check(paused.phase == GoogleStatusPhase.PAUSED)
     check(paused.label == "已暂停")
     check(paused.action == "继续翻译" && paused.actionEnabled)
     check(!googleStatusModel(false, null, "", false, null).actionEnabled)
-    check(googleStatusModel(false, null, "", false, false).actionEnabled)
 
     // AI status: running progress, skipped hint, complete, partial failure and pause.
     val aiRunning = aiStatusModel(true, false, 2, 5, "", true, false, "简体中文")
