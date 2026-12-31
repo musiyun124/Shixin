@@ -67,7 +67,7 @@ class ImapWatchBoundaryTest {
         private fun accept(byte: Int) {
             val ch = byte.toChar()
             if (ch == '\r' || ch == '\n') {
-                val _ = line.setLength(0)
+                line.setLength(0)
             } else {
                 val _ = line.append(ch)
                 if (line.toString().uppercase().contains("STATUS"))
