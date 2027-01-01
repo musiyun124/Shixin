@@ -64,14 +64,14 @@ internal class Accounts(private val ctx:Context){
   if(version==MailDataBus.version.value && ordered.map { it.orderKey }!=keys)saveOrder(ordered)
   return if(changes==null)InboxSnapshot(ordered) else base.snapshot.reloaded(ordered)
  }
- suspend fun fetch(targets:List<Account>,secret:String,limit:Int,older:Boolean,full:Boolean,id:Long,mark:Boolean,onFailure:(()->Unit)?=null):String=coroutineScope{
+ suspend fun fetch(targets:List<Account>,secret:String,limit:Int,older:Boolean,id:Long,mark:Boolean,onFailure:(()->Unit)?=null):String=coroutineScope{
   targets.chunked(3).flatMap{batch->batch.map{acc->async(Dispatchers.IO){
    val name=acc.address.substringAfter('@')
    val cancelled={ !isActive }
    try{
     val cache=db(acc.slot)
     val auto=acc.autoCache
-    val run=MailSyncCoordinator.run(acc.owner,SyncPolicy.WAIT){
+    val run=BodyPrefetch.foreground(acc.slot){ MailSyncCoordinator.run(acc.owner,SyncPolicy.WAIT){
      val info=cache.info()
      val ident=accountIdentity(info)
      if(ident==null || ident.user!=acc.address || ident.oauth!=acc.oauth || ident.gen!=acc.generation) null
@@ -91,7 +91,7 @@ internal class Accounts(private val ctx:Context){
       catch(e:AccountChanged){status.endSync(acc.owner);null}
       catch(e:Exception){status.markFailure(acc.owner,syncFailureLabel(e));throw e}
      }
-    }
+    }}
     when(run){
      is SyncRun.Completed->{val skipped=run.value;if(skipped==null){onFailure?.invoke();"$name：账户已变化，请刷新"} else if(skipped>0)"$name：$skipped 封正文暂不支持" else ""}
      SyncRun.Skipped->{onFailure?.invoke();"$name：正在同步，请稍后重试"}

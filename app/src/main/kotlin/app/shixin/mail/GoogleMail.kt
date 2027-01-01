@@ -38,20 +38,28 @@ internal fun gmailWatchHistoryId(profile:JSONObject,expectedAddress:String):Stri
  if(actual.isNullOrBlank() || !actual.equals(expectedAddress,true))throw NeedsConsent()
  return requireNotNull(profile.opt("historyId") as? String)
 }
-internal class GoogleMail(private val bearer:String){
+internal class GoogleMail @JvmOverloads constructor(private val bearer:String,
+ private val openRequest:(String)->HttpsURLConnection={path->URL("https://gmail.googleapis.com/gmail/v1/users/me/$path").openConnection() as HttpsURLConnection}){
  companion object{
-  fun authorized(ctx:Context,addr:String):GoogleMail{
-   val result=Tasks.await(Identity.getAuthorizationClient(ctx).authorize(googleRequest(addr)),30,java.util.concurrent.TimeUnit.SECONDS)
+  fun authorized(ctx:Context,addr:String,io:GmailBodyIo?=null):GoogleMail{
+   io?.check()
+   val task=Identity.getAuthorizationClient(ctx).authorize(googleRequest(addr))
+   // Play Services owns the Task. Leave promptly on preemption without stacking await listeners.
+   if(io!=null)while(!task.isComplete){io.check();Thread.sleep(100)}
+   val result=Tasks.await(task,30,java.util.concurrent.TimeUnit.SECONDS)
+   io?.check()
    return GoogleMail(requireGmailAccessToken(result.hasResolution(),result.accessToken))
   }
  }
- private fun get(path:String, maxBytes:Int = 4 * 1024 * 1024) = request(path,maxBytes,null)
+ private fun get(path:String, maxBytes:Int = 4 * 1024 * 1024, io:GmailBodyIo?=null) = request(path,maxBytes,null,io)
  private fun errorBody(c:HttpsURLConnection):String = runCatching { c.errorStream?.use { String(it.readCapped(64 * 1024), Charsets.UTF_8) } ?: "" }.getOrDefault("")
- private fun request(path:String,maxBytes:Int,postBody:ByteArray?):JSONObject{
-  val c=URL("https://gmail.googleapis.com/gmail/v1/users/me/$path").openConnection() as HttpsURLConnection
+ private fun request(path:String,maxBytes:Int,postBody:ByteArray?,io:GmailBodyIo?=null):JSONObject{
+  io?.check()
+  val c=openRequest(path)
   try{
    c.instanceFollowRedirects=false;c.useCaches=false;c.connectTimeout=12000;c.readTimeout=20000
    c.setRequestProperty("Authorization","Bearer $bearer")
+   io?.attach(c)
    if(postBody!=null){
     c.requestMethod="POST";c.doOutput=true
     c.setFixedLengthStreamingMode(postBody.size)
@@ -59,6 +67,7 @@ internal class GoogleMail(private val bearer:String){
     c.outputStream.use{it.write(postBody)}
    }
    val status=c.responseCode
+   io?.status(status)
    val body=if(status==403 || status==429)errorBody(c) else ""
    when(gmailHttpOutcome(status,body)){
     GmailHttpOutcome.OK -> Unit
@@ -70,22 +79,45 @@ internal class GoogleMail(private val bearer:String){
     GmailHttpOutcome.OTHER -> check(status==200)
    }
    if (c.contentLengthLong > maxBytes) throw FileLimit()
-   val json=c.inputStream.use { it.readCapped(maxBytes) }
+   val json=c.inputStream.use { input->
+    if(io==null)input.readCapped(maxBytes) else {
+     val out=java.io.ByteArrayOutputStream(minOf(32768,maxBytes))
+     val _ = streamAttachment(input,maxBytes,out,io::check,{})
+     out.toByteArray()
+    }
+   }
    return JSONObject(String(json, Charsets.UTF_8)).also{check(!it.has("error"))}
-  }finally{c.disconnect()}
+  }finally{try{c.disconnect()}finally{io?.detach(c)}}
  }
  fun address()=get("profile").getString("emailAddress").also{require(it.contains('@'))}
- private fun body(p:JSONObject,gid:String,depth:Int=0,root:JSONObject=p):MailBody?{
+ internal fun verifyBodyProfile(expected:String,io:GmailBodyIo){
+  val actual=get("profile?fields=emailAddress",64*1024,io).opt("emailAddress") as? String
+  if(actual.isNullOrBlank() || !actual.equals(expected,true))throw NeedsConsent()
+ }
+ private fun body(p:JSONObject,gid:String,depth:Int=0,root:JSONObject=p,io:GmailBodyIo?=null):MailBody?{
+  io?.check()
   if(depth>8 || p.isFilePart())return null
   val parts=p.optJSONArray("parts")
-  if(parts!=null)return preferHtml(minOf(parts.length(),80),p.optString("mimeType").equals("multipart/alternative",true)){body(parts.getJSONObject(it),gid,depth+1,root)}
+  if(parts!=null)return preferHtml(minOf(parts.length(),80),p.optString("mimeType").equals("multipart/alternative",true)){body(parts.getJSONObject(it),gid,depth+1,root,io)}
   val mime=p.optString("mimeType");if(mime!="text/plain"&&mime!="text/html")return null
   val data=p.optJSONObject("body")?.optString("data")?:return null
   if(data.isBlank()||data.length>900000)return null
-  val text=String(Base64.decode(data,Base64.URL_SAFE),Charsets.UTF_8)
+  val bytes=if(io==null)Base64.decode(data,Base64.URL_SAFE) else java.util.Base64.getUrlDecoder().decode(data)
+  val text=String(bytes,Charsets.UTF_8)
   val html=mime=="text/html"
   if(html && text.isBlank())return null
-  return parseBody(text,html){cid->inlinePart(root,cid,gid)}
+  return parseBody(text,html){cid->inlinePart(root,cid,gid,io=io)}
+ }
+ internal fun prefetchBody(gid:String,source:Letter,io:GmailBodyIo):MailBody? {
+  val path="messages/${gmailSegment(requireGmailMessageId(gid))}?format=full&fields=id,internalDate,payload"
+  val msg=get(path,io=io)
+  require(msg.strictMessageId()==gid)
+  val date=requireNotNull((msg.opt("internalDate") as? String)?.toLongOrNull())
+  val remote=gmailEnvelope(msg,emptySet(),source.uid,source.slot)
+  if(date!=source.time || !remote.sameSource(source))return null
+  val result=body(msg.getJSONObject("payload"),gid,io=io)
+  io.check() // preferHtml/retainPictures tolerate part errors, but not cancellation or 401/429.
+  return result?.takeIf{it.plain.isNotBlank() || hasRenderableMailHtml(it.html)}
  }
  private fun read(id:String):MailBody? {
   // A small text body can belong to a large message. Limit the actual response instead
@@ -316,7 +348,16 @@ internal class GoogleMail(private val bearer:String){
   val labels=changeLabels(gid,GoogleChange(false,add,remove))
   check(labels.containsAll(add) && remove.none{it in labels})
  }
- fun sync(cache:Cache,addr:String,limit:Int,older:Boolean,eager:Boolean,one:Long,mark:Boolean,expected:AccountIdentity?=null,source:Letter?=null,cancelled:()->Boolean={false}):Int{
+ private fun gmailSegment(value:String):String {
+  require(value.isNotBlank() && value!="." && value!="..")
+  return java.net.URLEncoder.encode(value,"UTF-8").replace("+","%20")
+ }
+ private fun gmailEnvelope(msg:JSONObject,flags:Set<String>,uid:Long,slot:Int):Letter {
+  val headers=msg.optJSONObject("payload")?.optJSONArray("headers")?:org.json.JSONArray()
+  val h=(0 until headers.length()).map{headers.getJSONObject(it)}.associate{it.optString("name").lowercase() to it.optString("value")}
+  return Letter(uid,h["from"]?:"未知发件人",h["subject"]?:"无主题",msg.optLong("internalDate"),"UNREAD" in flags,"STARRED" in flags,slot=slot,replyTo=h["reply-to"].orEmpty(),messageId=h["message-id"].orEmpty(),rawSize=msg.optLong("sizeEstimate",-1L).takeIf{it>0L},rawSizeApprox=true)
+ }
+ fun sync(cache:Cache,addr:String,limit:Int,older:Boolean,eager:Boolean,one:Long,mark:Boolean,expected:AccountIdentity?=null,source:Letter?=null,cancelled:()->Boolean={false},publish:(()->Unit)?=null):Int{
   val meta=cache.info()
   val ident=accountIdentity(meta) ?: throw AccountChanged()
   if(!ident.user.equals(addr,true) || !ident.oauth || meta.has("key")) throw AccountChanged()
@@ -343,7 +384,6 @@ internal class GoogleMail(private val bearer:String){
    cache.saveBody(ident,x,s,mark)
    return 0
   }
-  var skipped=0
   val old=mutableMapOf<Long,Letter>()
   val removals=mutableListOf<Letter>()
   val coverage=GmailInboxCoverage.read(meta.optJSONObject("gmailCoverage"))
@@ -373,15 +413,14 @@ internal class GoogleMail(private val bearer:String){
      val (msg,flags)=result
      val uid=mapping.allocate(id){cache.find(it)!=null}
      if(prior!=null)old[uid]=prior
-     val headers=msg.optJSONObject("payload")?.optJSONArray("headers")?:org.json.JSONArray()
-     val h=(0 until headers.length()).map{headers.getJSONObject(it)}.associate{it.optString("name").lowercase() to it.optString("value")}
-     val envelope=Letter(uid,h["from"]?:"未知发件人",h["subject"]?:"无主题",msg.optLong("internalDate"),"UNREAD" in flags,"STARRED" in flags,slot=cache.slot,replyTo=h["reply-to"].orEmpty(),messageId=h["message-id"].orEmpty(),rawSize=msg.optLong("sizeEstimate",-1L).takeIf{it>0L},rawSizeApprox=true)
-     val reuse=prior!=null && prior.sameSource(envelope) && cache.hasBody(prior)
-     val text=if(reuse)null else if(eager)read(id).also{if(it==null){skipped += 1}} else null
-     return if(text==null)envelope else envelope.copy(body=text.plain,html=text.html)
+     return gmailEnvelope(msg,flags,uid,cache.slot)
     }
    }){state,rows->
-    val synced=JSONObject().put("seq",mapping.seq).put("ids",ids).put("gmailCoverage",state.json())
+    // A no-change history calibration already returns the actual first page. Keep one
+    // bounded extra page of source stamps for old/backdated rows and empty history pages.
+    val checkpoint=state.json()
+    if(eager)rememberGmailPage(checkpoint,rows,ids)
+    val synced=JSONObject().put("seq",mapping.seq).put("ids",ids).put("gmailCoverage",checkpoint)
      .put("next",state.browseToken.orEmpty()).put("more",state.browseMore).put("paged",true)
     if(!older){val _ = synced.put("last",System.currentTimeMillis())}
     val commitTarget=captureGmailCommitSnapshot(synced,ident)
@@ -389,8 +428,10 @@ internal class GoogleMail(private val bearer:String){
      active()
      requireGmailCommitCurrent(cache.info(),commitBase,commitTarget,expected)
     }
+    publish?.invoke() // First setup only: a failed publication must never register work.
+    if(eager && !cancelled())submitGmailBodies(cache,ident,rows,ids,meta.optJSONObject("gmailCoverage"))
    }
-  return skipped
+  return 0
  }
  // Shared list/history transport; notification and cache checkpoints remain independent.
  private fun coverageRequest(path:String,history:Boolean,hasToken:Boolean):JSONObject{
@@ -413,15 +454,20 @@ internal class GoogleMail(private val bearer:String){
    return JSONObject(c.inputStream.use{String(it.readCapped(cap),Charsets.UTF_8)}).also{check(!it.has("error"))}
   }finally{c.disconnect()}
  }
- private fun inlinePart(p:JSONObject,cid:String,gid:String,depth:Int=0):String?{
+ private fun inlinePart(p:JSONObject,cid:String,gid:String,depth:Int=0,io:GmailBodyIo?=null):String?{
+  if(depth==0)io?.check()
   if(depth>8||cid.isBlank())return null
   val parts=p.optJSONArray("parts")
-  if(parts!=null)for(i in 0 until minOf(80,parts.length()))inlinePart(parts.getJSONObject(i),cid,gid,depth+1)?.let{return it}
+  if(parts!=null)for(i in 0 until minOf(80,parts.length()))inlinePart(parts.getJSONObject(i),cid,gid,depth+1,io)?.let{return it}
   if(!p.optString("mimeType").startsWith("image/"))return null
   val h=p.optJSONArray("headers")?:return null
   if((0 until h.length()).none{val x=h.getJSONObject(it);x.optString("name").equals("Content-ID",true)&&x.optString("value").trim().trim('<','>')==cid})return null
   val b=p.getJSONObject("body");val size=b.optLong("size",-1);if(size !in 1L..380000L)return null
-  val data=if(b.has("attachmentId"))get("messages/${Uri.encode(gid)}/attachments/${Uri.encode(b.getString("attachmentId"))}",540000) else b
+  val data=if(b.has("attachmentId")){
+   val part=b.getString("attachmentId")
+   if(io==null)get("messages/${Uri.encode(gid)}/attachments/${Uri.encode(part)}",540000)
+   else get("messages/${gmailSegment(gid)}/attachments/${gmailSegment(part)}",540000,io)
+  }else b
   return raster(decodeGoogleFile(data,size,380000))
  }
  fun discoverNew(prevHistoryId:String?,expectedAddress:String):GmailDiscovery{

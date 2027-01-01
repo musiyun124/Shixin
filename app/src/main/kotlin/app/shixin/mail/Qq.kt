@@ -34,8 +34,8 @@ internal fun <R> withInbox(user:String,key:String,mode:Int,cfg:AccountSettings?,
 }
 internal fun <R> withMailStore(user:String,key:String,action:(IMAPStore)->R):R = withMailStore(user,key,null,action)
 internal fun <R> withMailStore(user:String,key:String,explicit:AccountSettings?,action:(IMAPStore)->R):R = withMailStore(user,key,explicit,null,action)
-// Verification-only overload: explicit cfg stays off MailRouting, and the session
-// owns cancellable socket factories plus an asynchronously closed store/socket set.
+// Verification and body prefetch use an explicit cfg and a cancellable session
+// owning the socket factories and asynchronously closed store/socket set.
 internal fun <R> withMailStore(user:String,key:String,explicit:AccountSettings?,verify:ImapVerifySession?,action:(IMAPStore)->R):R {
  val cfg=explicit ?: MailRouting.of(user)
  val host=cfg.imapHost.ifBlank{AccountSettings.defaults(user).imapHost.ifBlank{error("unsupported")}}
@@ -142,7 +142,6 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
    fun checkSelection(){
     if(f.getUIDNotSticky() || f.uidValidity!=validity)throw AccountChanged()
    }
-   var skipped=0
    var liveHead=emptySet<Long>()
    val completed = runImapInboxCoverage(coverage,validity,sourceTag,oldest,meta.optBoolean("more",true),validityReset,older,limit,
     uid={f.getUID(it)},
@@ -155,16 +154,8 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
      val old=if(reset)emptyMap() else db.findAll(messages.map { f.getUID(it) })
      val rows=messages.map{m->
       if(cancelled())throw java.util.concurrent.CancellationException()
-      val id=f.getUID(m);require(id in 1L..0xffffffffL);val prior=old[id]
-      val envelope=Letter(id,m.from?.firstOrNull()?.let{(it as? javax.mail.internet.InternetAddress)?.toUnicodeString()?:it.toString()}?:"未知发件人",m.subject?:"无主题",m.sentDate?.time?:0,!m.isSet(Flags.Flag.SEEN),m.isSet(Flags.Flag.FLAGGED),slot=db.slot,replyTo=runCatching{(m.replyTo?.singleOrNull() as? javax.mail.internet.InternetAddress)?.address}.getOrNull().orEmpty(),messageId=(m as? com.sun.mail.imap.IMAPMessage)?.messageID.orEmpty(),rawSize=m.size.takeIf{it>0}?.toLong(),rawSizeApprox=false)
-      val reuse=prior!=null && prior.sameSource(envelope) && db.hasBody(prior)
-      val body=if(reuse)null else if(eager){
-       val fetched=(try{text(m)}catch(e:java.util.concurrent.CancellationException){throw e}catch(e:Exception){null})?.takeIf{it.plain.isNotBlank()||hasRenderableMailHtml(it.html)}
-       if(cancelled())throw java.util.concurrent.CancellationException()
-       if(fetched==null){skipped += 1}
-       fetched
-      }else null
-      if(body==null)envelope else envelope.copy(body=body.plain,html=body.html)
+      val id=f.getUID(m);require(id in 1L..0xffffffffL)
+      m.imapEnvelope(id,db.slot)
      }
      if(cancelled())throw java.util.concurrent.CancellationException()
      val synced=JSONObject().put("v",validity).put(IMAP_COVERAGE_KEY,state.toJson()).put("more",state.more)
@@ -178,6 +169,10 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
       db.commit(ident,synced,rows,reset,old){checkCancelled()}
       expectedV=validity
       expectedCheckpoint=synced.opt(IMAP_COVERAGE_KEY)?.toString()
+      // Only enqueue this committed coverage page. The queue waits for owner release.
+      if(eager && cfg.autoCache && rows.isNotEmpty() && !cancelled()){
+       submitImapBodies(db,ident,validity,sourceTag,cfg,key,rows)
+      }
      }
     })
    // Never delay first setup, a legacy repair or an unfinished coverage bridge.
@@ -212,9 +207,15 @@ internal fun receive(db:Cache,user:String,key:String,limit:Int,older:Boolean,eag
      android.util.Log.w("ShixinCache","IMAP reconciliation skipped: ${e.javaClass.simpleName}")
     }
    }
-   skipped
+   0
  }
 }
+internal fun Message.imapEnvelope(uid:Long,slot:Int):Letter = Letter(
+ uid,from?.firstOrNull()?.let{(it as? javax.mail.internet.InternetAddress)?.toUnicodeString()?:it.toString()}?:"未知发件人",
+ subject?:"无主题",sentDate?.time?:0,!isSet(Flags.Flag.SEEN),isSet(Flags.Flag.FLAGGED),slot=slot,
+ replyTo=runCatching{(replyTo?.singleOrNull() as? javax.mail.internet.InternetAddress)?.address}.getOrNull().orEmpty(),
+ messageId=(this as? com.sun.mail.imap.IMAPMessage)?.messageID.orEmpty(),rawSize=size.takeIf{it>0}?.toLong()
+)
 internal fun imapFolderBody(message:Message):MailBody? = text(message)
 internal fun IMAPFolder.envelopePage(anchor:Long?,limit:Int):Pair<Array<Message>,Int> {
  require(limit>0 && (anchor==null || anchor in 1L..0xffffffffL))

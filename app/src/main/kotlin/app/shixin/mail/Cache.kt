@@ -14,7 +14,7 @@ internal class Cache(ctx:Context,val slot:Int){
   private const val BODY_MEMORY_ENTRIES=64
   private const val BODY_MEMORY_CHARS=4_000_000
  }
- private val appContext=ctx.applicationContext
+ internal val appContext=ctx.applicationContext
  private val db=ctx.openOrCreateDatabase(if(slot==0)"inbox.db" else "mail-$slot.db",0,null)
  init{
   db.execSQL("CREATE TABLE IF NOT EXISTS entries(id INTEGER PRIMARY KEY,data BLOB NOT NULL)")

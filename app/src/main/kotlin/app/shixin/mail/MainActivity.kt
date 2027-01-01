@@ -280,7 +280,6 @@ class MainActivity: ComponentActivity(){
            if(active==1)note=""
        }
    }
-   var eager by remember{mutableStateOf(prefs.getBoolean("eager",false))}
    var count by remember { mutableIntStateOf(pageSize(prefs.getInt("count", 50))) }
    var preview by remember{mutableStateOf(prefs.getBoolean("preview",true))}
    var auto by remember{mutableStateOf(prefs.getBoolean("autoRead",true))}
@@ -487,10 +486,14 @@ class MainActivity: ComponentActivity(){
    }
    LaunchedEffect(reloadGate){
     val gate=reloadGate
+    // Publish committed headers during a refresh, without waiting for other accounts,
+    // reconciliation or transport close. Older paging still needs its stable baseline.
+    // Recheck after IO too: setup, a page request or an optimistic edit can start meanwhile.
+    fun reloadBlocked()=syncMutex.isLocked || (activeKind==1 && loadingOlder) || optimisticOps>0 || accountSetupInFlight
     MailDataBus.version.collectLatest{v->
      gate.observe(v)
      while(gate.pendingVersion!=null){
-      val blocked=syncMutex.isLocked || activeKind==1 || optimisticOps>0 || accountSetupInFlight
+      val blocked=reloadBlocked()
       val request=gate.begin(optimisticEpoch,blocked)
       if(request==null){
        if(blocked){delay(50);continue}
@@ -505,7 +508,7 @@ class MainActivity: ComponentActivity(){
       }catch(e:Exception){
        null
       }
-      when(gate.finish(request,loaded!=null,optimisticEpoch,MailDataBus.version.value,blocked=accountSetupInFlight)){
+      when(gate.finish(request,loaded!=null,optimisticEpoch,MailDataBus.version.value,blocked=reloadBlocked())){
        ReloadOutcome.APPLIED->if(loaded!=null){
         applyLoadedSnapshot(loaded,request.version)
         if(!ready && activeKind==0) busy=false
@@ -613,7 +616,7 @@ class MainActivity: ComponentActivity(){
    fun finishGoogle(token:String?){
     busy=false
     if(token.isNullOrEmpty()){note="未取得 Gmail 授权，请重试";return}
-    val limit=pageSize(count);val full=eager
+    val limit=pageSize(count)
     val visit = if(entryState==AppEntryState.ADD_ACCOUNT) onboardingForm else accountForm
     job("正在读取 Gmail…", done = { result ->
         if(result.isEmpty() && visit!=null && (accountForm===visit || visit===onboardingForm)){
@@ -636,7 +639,8 @@ class MainActivity: ComponentActivity(){
         if(current!=null && !pending && !(current.user.equals(addr,true) && current.oauth)) "账户已变化"
         else if(current!=null && !pending){
          // Re-authorizing an existing account never adds the first-setup marker.
-         api.sync(db,addr,limit,false,full,0,false,expected=current)
+         val cfg=AccountSettings.from(meta,current.user,true)
+         val _ = api.sync(db,addr,limit,false,cfg.autoCache,0,false,expected=current)
          ""
         }else{
          val identity=AccountIdentity(addr,true,newAccountGeneration())
@@ -644,8 +648,12 @@ class MainActivity: ComponentActivity(){
          else try{
           if(!db.beginPendingSetup(identity)) "账户已变化"
           else try{
-           api.sync(db,addr,limit,false,full,0,false,expected=identity)
-           if(!db.completeSetupPending(identity)) "账户已变化，请刷新" else ""
+           val _ = api.sync(db,addr,limit,false,AccountSettings.defaults(addr).autoCache,0,false,expected=identity,
+            publish={if(!db.completeSetupPending(identity))throw AccountChanged()})
+           ""
+          }catch(e:AccountChanged){
+           if(db.rollbackPendingSetup(identity))MailRouting.remove(addr)
+           "账户已变化，请刷新"
           }catch(e:kotlinx.coroutines.CancellationException){
            if(db.rollbackPendingSetup(identity))MailRouting.remove(addr)
            throw e
@@ -832,7 +840,7 @@ class MainActivity: ComponentActivity(){
      older->visible.filter{it.more}
      else->visible
     }
-    val limit=pageSize(count);val full=eager
+    val limit=pageSize(count)
     val isOlder=older && id==0L
     val runScope=if(isOlder) LocalOlderScope(scopeSlot,filter) else null
     val runToken=if(isOlder){ olderToken++; olderActiveToken=olderToken; olderToken } else 0
@@ -855,7 +863,7 @@ class MainActivity: ComponentActivity(){
         }
       },
       failed = { if(isOlder && runScope!=null) olderSyncResult=OlderSyncResult(runScope,runToken,OlderPullOutcome.Failed) }
-    ){stores.fetch(targets,"",limit,older,full,id,mark,onFailure)}
+    ){stores.fetch(targets,"",limit,older,id,mark,onFailure)}
     return true
    }
    var readerReplySession by remember { mutableStateOf<ReaderReplyRequest?>(null) }

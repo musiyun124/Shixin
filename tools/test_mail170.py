@@ -114,33 +114,63 @@ class Mail170SourceTests(unittest.TestCase):
         sync = source('NewImapSync')
         self.ordered(sync, 'fun readNewImapAccount(', '!isPublishedAccount(meta)', 'ident != expected',
                      'fun newImapFirstSync(', 'MailSyncCoordinator.run(owner, SyncPolicy.WAIT',
-                     'readNewImapAccount(cache, expected)', 'receive(', 'published.secret, limit, false, false,',
-                     'expected = expected, cancelled = cancelled', 'if (cfg.autoCache)', '!cache.hasBody(it)',
-                     'is SyncRun.Completed -> run.value', 'when (outcome)',
-                     'if (outcome.settings.autoCache && outcome.missing.isNotEmpty())', 'NewImapBackground.start(')
-        self.ordered(source('Qq'), 'internal fun receive(', 'else if(eager)', 'if(cancelled())throw',
-                     'db.commit(ident,synced,rows,reset,old)')
-        background = sync.split('private object NewImapBackground', 1)[1]
-        self.assertNotIn('MailSyncCoordinator.run(', background)
-        self.ordered(background, 'Semaphore(NEW_IMAP_BODY_CONCURRENCY)', 'previous?.cancel()',
-                     'backgroundStillEligible(', 'session.cancel()', 'permits.withPermit', 'withMailStore(',
-                     'folder.open(Folder.READ_ONLY)', 'folder.uidValidity != validity', 'folder.getMessageByUID(',
-                     'folder.getUID(message) != mail.uid', 'imapFolderBody(message)')
+                     'readNewImapAccount(cache, expected)', 'receive(', 'published.secret, limit, false, published.settings.autoCache,',
+                     'expected = expected, cancelled = cancelled', '!isPublishedAccount(meta) || accountIdentity(meta) != expected',
+                     'is SyncRun.Completed -> run.value', 'SyncRun.Skipped -> NEW_IMAP_FIRST_SYNC_BUSY')
+        self.assertNotRegex(sync, r'\.list\(|BodyPrefetch|submitImapBodies|NewImapBackground|NewImapBodyScheduler')
+        self.assertIn('setProperty("$prefix.peek","true")', source('Qq'))
+        receive = between(source('Qq'), 'internal fun receive(', 'internal fun imapFolderBody(')
+        self.ordered(receive, 'if(one>0&&mark) Folder.READ_WRITE else Folder.READ_ONLY', 'if(one>0){',
+                     'db.find(one)', 'row.sameSource(source)', 'val content=text(msg)',
+                     'if(mark)msg.setFlag(Flags.Flag.SEEN,true)', 'db.saveBody(ident,base,content,mark)')
+        listing = receive.split('val coverage=if(validityReset)', 1)[1]
+        self.assertNotRegex(listing, r'\btext\(|\.content\b|\.inputStream\b|imapFolderBody|saveBody\(|\.list\(|\.setFlag|\.copy\(body=')
+        self.ordered(listing, 'runImapInboxCoverage(', 'commit={state,messages,reset,head->', 'val rows=messages.map',
+                     'm.imapEnvelope(id,db.slot)', 'if(cancelled())throw', 'db.withLock{', 'checkLocal()',
+                     'db.commit(ident,synced,rows,reset,old){checkCancelled()}', 'if(eager && cfg.autoCache && rows.isNotEmpty()',
+                     'submitImapBodies(db,ident,validity,sourceTag,cfg,key,rows)', 'runImapReconcile(')
+        self.assertEqual(receive.count('submitImapBodies('), 1)
+        queue = source('BodyPrefetch')
+        self.ordered(queue, 'PARALLELISM = 2', 'running.size >= PARALLELISM', 'it.slot !in running',
+                     '!MailSyncCoordinator.isRunning(it.owner)', 'running[page.slot] = page', 'scope.launch { execute(page)',
+                     'fun <T> foreground(', 'it.stopped = true', 'interrupted.work.cancel()', 'fun execute(',
+                     'MailSyncCoordinator.isRunning(page.owner)', 'page.work.run { !page.stopped }', 'page.work.renewed()')
+        background = source('ImapBodyPrefetch')
+        self.assertNotRegex(queue + background, r'MailSyncCoordinator\.run\(|READ_WRITE|\.setFlag|\.list\(')
+        self.ordered(background, 'fun submitImapBodies(', '.register(CachedImapBodies(cache), rows)',
+                     'fingerprint(slot.toString(), expected.user.lowercase())', 'fun register(',
+                     'BodyPrefetch.submit(id, owner, work)', 'store.withLock', 'if (!eligible(store.info()))',
+                     'store.hasBody(mail)',
+                     'fingerprint("imap", owner, expected.gen, source, validity.toString()', 'submit(slot, owner, ImapBodyWork(')
+        self.ordered(background, 'withMailStore(plan.expected.user, plan.secret, plan.settings, session)',
+                     'folder.open(Folder.READ_ONLY)', 'folder.getUIDNotSticky()', 'folder.uidValidity != plan.validity',
+                     'checkSelection()', 'folder.getMessageByUID(mail.uid)', 'checkSelection()', 'folder.getUID(message) != mail.uid',
+                     'message.imapEnvelope(mail.uid, mail.slot).sameSource(mail)', 'checkSelection()',
+                     'imapFolderBody(message)', 'checkSelection()', 'folder.getUID(message) == mail.uid')
 
     def test_background_rechecks_published_source_and_yields_to_existing_foreground_body(self):
-        sync = source('NewImapSync')
-        self.ordered(sync, 'cache.check(expected, validity, settings, mail)', 'if (!isActive())', 'session.fetch(mail)',
-                     'if (!isActive())', 'cache.save(expected, validity, settings, mail, body)')
-        self.ordered(sync, 'fun backgroundStillEligible(', '!isPublishedAccount(meta)', 'accountIdentity(meta) != expected',
-                     'meta.optLong("v") != validity', 'meta.optString("key") != plan.secret',
-                     'latest.autoCache && latest == plan.settings')
-        adapter = between(sync, 'class CacheNewImapBodyCache', 'object NewImapBackground')
-        for method, row in [('check', 'mail'), ('save', 'base')]:
-            self.ordered(adapter, f'override fun {method}(', 'cache.withLock', 'if (!backgroundStillEligible(',
-                         f'cache.find({row}.uid)', f'!current.sameSource({row})', f'current.sourceKey() != {row}.sourceKey()',
-                         'if (cache.hasBody(current))')
-        self.ordered(adapter, 'override fun save(', 'return@withLock NewImapBodySave.SKIP',
-                     'cache.saveBody(this.expected, current, body, false)')
+        sync = source('ImapBodyPrefetch')
+        self.ordered(sync, 'class CachedImapBodies', 'override fun save(', 'cache.saveBody(expected, current, body, false)',
+                     'fun eligible(meta:', '!isPublishedAccount(meta)', 'accountIdentity(meta) != expected',
+                     'meta.optLong("v") != validity', 'meta.optString("key") != secret',
+                     'latest.autoCache && latest == settings', 'imapCoverageSource(meta) == source',
+                     'ImapInboxCoverage.fromJson(meta.optJSONObject(IMAP_COVERAGE_KEY), validity, source) != null')
+        self.ordered(sync, 'private fun current(candidate:', 'MailSyncCoordinator.isRunning(plan.owner)',
+                     'if (!plan.eligible(store.info())) throw AccountChanged()',
+                     'store.find(candidate.uid)', 'row.uid != candidate.uid', 'row.sourceKey() != candidate.sourceKey',
+                     'store.hasBody(row)', 'return row')
+        self.ordered(sync, 'override fun cancel()', 'stopped = true', 'tracked?.cancel()', 'override fun renewed()',
+                     'override fun run(', '!stopped && active()', 'if (!live()', 'delay(BODY_RECHECK_MS)',
+                     'eligible()', 'this@ImapBodyWork.cancel()', 'while (live()', 'MAX_CONSECUTIVE_DISCONNECTS',
+                     'MAX_DISCONNECTS', 'store.withLock { current(candidate) }', 'base != null && live()',
+                     'fetch(candidate, base, ::live)', 'body != null && live()', 'store.withLock', 'current(candidate)',
+                     'row.sameSource(base) && live()', 'store.save(plan.expected, row, body)', 'watcher.cancel()', 'closeConnection()')
+        self.ordered(sync, 'private fun fetch(', 'tracked ?: ImapVerifySession()', 'if (!live())', 'AtomicBoolean()',
+                     'ImapVerifyRuntime.shared.schedule(timeoutMs)', 'done.compareAndSet(false, true)', 'session.timeout()',
+                     'reader ?: open(session)', 'store.withLock { current(candidate)?.sameSource(base)',
+                     'session.ensureActive()', 'match && live()', 'connection.fetch(base)', 'deadline.cancel(false)',
+                     '!done.compareAndSet(false, true)', 'if (!live())', 'expired ->', 'ImapVerifyError.AUTH',
+                     'return result.getOrNull()', 'closeConnection()', 'consecutive++', 'disconnects++')
 
     def test_inbox_prewarm_is_bounded_visible_idle_and_cancellable(self):
         policy = source('ReaderFirstPaintPolicy')

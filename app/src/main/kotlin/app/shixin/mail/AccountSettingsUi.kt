@@ -121,7 +121,7 @@ import com.itos.coui.theme.CouiTheme
                 if(!busy) onUpdate(SettingsPatch.SyncModeValue(SyncMode.entries[idx].key))
             }
             Divider()
-            Setting("自动缓存邮件正文",cfg.autoCache,"开启后收信时自动下载正文，关闭后点开再下载"){ if(!busy) onUpdate(SettingsPatch.AutoCache(it)) }
+            Setting("自动缓存邮件正文",cfg.autoCache,"开启后先显示邮件列表，正文在后台缓存；关闭后点开邮件时再下载正文"){ if(!busy) onUpdate(SettingsPatch.AutoCache(it)) }
         }
         Group(title="通知"){
             Setting("新邮件通知",cfg.notifyNewMail,"后台收信发现新邮件时提醒；关闭不影响邮件同步"){ if(!busy) onUpdate(SettingsPatch.NotifyNewMail(it)) }
