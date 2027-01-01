@@ -77,6 +77,22 @@ class DraftSelectionTest {
         assertFalse(request.matches(view(a.slot, loaded = local + hidden), rows.allKeys))
     }
 
+    @Test fun localDeliveryLabelsAreDisplayOnlyAndAcceptedTakesPrecedence() {
+        val pending = first.draft.copy(uncertain = true)
+        val accepted = pending.copy(accepted = true)
+        assertEquals("Project", localDraftTitle(first.draft))
+        assertEquals("（无主题）", localDraftTitle(first.draft.copy(subject = " ")))
+        assertEquals("[待核对] Project", localDraftTitle(pending))
+        assertEquals("[已接受·勿重发] Project", localDraftTitle(accepted))
+        assertEquals("[已接受·勿重发] （无主题）", localDraftTitle(accepted.copy(subject = "")))
+        for (draft in listOf(pending, accepted)) {
+            val loaded = listOf(first.copy(draft = draft))
+            assertTrue(view(query = "待核对", loaded = loaded).locals.isEmpty())
+            assertTrue(view(query = "勿重发", loaded = loaded).locals.isEmpty())
+            assertEquals("Project", view(query = "project", loaded = loaded).locals.single().draft.subject)
+        }
+    }
+
     @Test fun localSearchUsesOnlyRecipientFieldsSubjectAndBody() {
         for (term in listOf(" aLiCe ", "CAROL@", " bob@", "ProJ", "o\nliNes")) {
             assertSame(first, view(a.slot, term).locals.single())
@@ -175,6 +191,57 @@ class DraftSelectionTest {
         val skipped = request.execute({ !attempted }, { attempted = true }) { sent = true; FolderResult(emptySet(), "") }
         assertEquals(setOf(ra.key, rb.key), skipped.failed)
         assertFalse(sent)
+    }
+
+    @Test fun liveAttemptAnywhereInBatchAbortsBeforeAllLocalRemovalAndServerRequests() {
+        for (live in local) {
+            // One owner is re-authorized while the original transport is still active.
+            val sender = if (live == first) live.account else live.account.copy(generation = "older")
+            val attempt = DeliveryClaims.claim(sender, live.draft)
+            try {
+                val rows = view()
+                val request = requireNotNull(rows.confirm(rows.allKeys))
+                var removed = 0
+                var serverCalls = 0
+                val _ = assertThrows(DeliveryAlreadyRunning::class.java) {
+                    val _ = request.execute(current = { true }, commitLocal = {
+                        request.removeLocal(
+                            read = { owner, id -> local.single { it.account.owner == owner && it.draft.id == id }.draft.serialize() },
+                            remove = { _, _, _ -> removed++ }
+                        )
+                    }, deleteServer = { serverCalls++; FolderResult(emptySet(), "") })
+                }
+                assertEquals(0, removed)
+                assertEquals(0, serverCalls)
+            } finally { DeliveryClaims.release(sender, live.draft, attempt) }
+        }
+    }
+
+    @Test fun acceptedLocalReceiptCanStillBeDeletedFromItsExactFolderSnapshot() {
+        val receipt = first.copy(draft = first.draft.copy(accepted = true, uncertain = true, deliveryAttempt = "done"))
+        val rows = view(loaded = listOf(receipt), server = emptyList())
+        val request = requireNotNull(rows.confirm(rows.allKeys, swipe = true))
+        var removed = false
+        request.removeLocal(read = { _, _ -> receipt.draft.serialize() }, remove = { owner, kind, id ->
+            assertEquals(receipt.account.owner, owner)
+            assertEquals(receipt.draft.fileKind, kind)
+            assertEquals(receipt.draft.id, id)
+            removed = true
+        })
+        assertTrue(removed)
+    }
+
+    @Test fun releasedAttemptNoLongerBlocksSnapshotCheckedBatchDeletion() {
+        val attempt = DeliveryClaims.claim(a, first.draft)
+        DeliveryClaims.release(a, first.draft, attempt)
+        val rows = view(server = emptyList())
+        val request = requireNotNull(rows.confirm(rows.allKeys))
+        val removed = mutableListOf<Pair<String, String>>()
+        request.removeLocal(
+            read = { owner, id -> local.single { it.account.owner == owner && it.draft.id == id }.draft.serialize() },
+            remove = { owner, _, id -> removed.add(owner to id) }
+        )
+        assertEquals(local.map { it.account.owner to it.draft.id }, removed)
     }
 
     @Test fun mixedAndRemoteOnlyReturnExactPartialServerFailures() {

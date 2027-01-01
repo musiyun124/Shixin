@@ -114,6 +114,58 @@ class AttachmentStageTest {
     }
 
     @Test
+    fun independentReadersDoNotShareOrResetPosition() {
+        AttachmentStage(temp.newFolder("independent")).use { stage ->
+            stage.output.write(byteArrayOf(10,20,30))
+            val first=stage.rewind()
+            assertEquals(10,first.read())
+            val second=stage.rewind()
+            assertEquals(10,second.read())
+            assertEquals(20,first.read())
+            assertEquals(20,second.read())
+            first.close()
+            assertEquals(30,second.read())
+        }
+    }
+
+    @Test
+    fun writingAfterRewindAppendsWithoutOverwritingPlaintext() {
+        AttachmentStage(temp.newFolder("append")).use { stage ->
+            stage.output.write(byteArrayOf(1,2,3))
+            assertEquals(1,stage.rewind().read())
+            stage.output.write(4)
+            assertArrayEquals(byteArrayOf(1,2,3,4),stage.rewind().use { it.readBytes() })
+        }
+    }
+
+    @Test
+    fun closedInputRejectsFurtherReadWithoutClosingStage() {
+        AttachmentStage(temp.newFolder("input-close")).use { stage ->
+            stage.output.write(7)
+            val input=stage.rewind()
+            input.close(); input.close()
+            assertThrows(IOException::class.java) { input.read() }
+            assertEquals(7,stage.rewind().use { it.read() })
+        }
+    }
+
+    @Test
+    fun stageCloseIsIdempotentAndFlushRejectsClosedDescriptor() {
+        val stage=AttachmentStage(temp.newFolder("double-close"))
+        stage.close(); stage.close()
+        assertThrows(IOException::class.java) { stage.output.flush() }
+    }
+
+    @Test
+    fun zeroLengthReadReturnsZeroEvenAtEnd() {
+        AttachmentStage(temp.newFolder("zero-read")).use { stage ->
+            val input=stage.rewind()
+            assertEquals(0,input.read(ByteArray(0),0,0))
+            assertEquals(-1,input.read())
+        }
+    }
+
+    @Test
     fun openFailureThrowsAndLeavesNoResidue() {
         val dir = temp.newFolder("open-failure")
         try {

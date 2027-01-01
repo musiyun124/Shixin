@@ -9,6 +9,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
+import org.junit.After
 import org.junit.Test
 
 class DraftPersistenceTest {
@@ -59,6 +60,12 @@ class DraftPersistenceTest {
     private val opened = DraftPersistence(EditDraft(a, Draft(id = original.id)))
         .changeFiles(listOf(keep, remove), null).persist(rows, a, original) { accounts }
     private val editing = opened.changeFiles(listOf(add), remove.spec)
+
+    private val attempts = mutableListOf<PreparedDelivery>()
+    private fun DraftPersistence.prepare(snapshot: Draft = checkNotNull(saved).draft, target: Account = sender,
+        current: () -> List<Account> = { accounts }): PreparedDelivery =
+        prepareDelivery(rows, target, snapshot, current).also { attempts.add(it) }
+    @After fun releaseAttempts() { attempts.forEach { it.release() } }
 
     private fun DraftPersistence.choose(target: Account) = checkNotNull(select(target, accounts))
     private fun DraftPersistence.save(snapshot: Draft = edited) = persist(rows, sender, snapshot) { accounts }
@@ -112,7 +119,7 @@ class DraftPersistenceTest {
         val fresh = DraftPersistence(EditDraft(a, edited)).changeFiles(listOf(keep, add), null).choose(b)
         assertNull(fresh.saved)
         val _ = assertThrows(IllegalStateException::class.java) {
-            val _ = fresh.prepareDelivery(rows, b, edited) { accounts }
+            val _ = fresh.prepare(edited, b)
         }
         val saved = fresh.persist(rows, b, edited) { listOf(b) }
         assertEquals(b, saved.saved?.account)
@@ -125,32 +132,39 @@ class DraftPersistenceTest {
         assertStored(b, edited)
         val retried = canceled.choose(a).choose(c).save()
         assertNull(read(b))
-        val ready = retried.prepareDelivery(rows, c, edited) { accounts }
+        val ready = retried.prepare(edited, c)
         assertArrayEquals(keep.bytes, ready.files.first().bytes)
         assertArrayEquals(add.bytes, ready.files.last().bytes)
-        val uncertain = edited.copy(uncertain = true)
+        val attempt = ready.saved.draft.deliveryAttempt
+        assertTrue(attempt.isNotBlank())
+        val uncertain = edited.copy(uncertain = true, deliveryAttempt = attempt)
         assertEquals(uncertain, ready.marked.saved?.draft)
         assertStored(c, uncertain)
+        ready.release()
         val afterFailure = uncertain.copy(subject = "已核对")
         val _ = ready.marked.choose(a).save(afterFailure)
         assertNull(read(c))
         assertStored(a, afterFailure)
     }
 
-    private fun PreparedDelivery.clear(live: List<Account> = accounts) =
-        clearAccepted(rows, { live }) { owner, clear ->
+    private fun PreparedDelivery.clear(live: List<Account> = accounts): Boolean {
+        val accepted = recordAccepted(rows, { live }) { _, action -> action() } ?: return false
+        return accepted.clearAccepted(rows, { live }) { owner, clear ->
             assertEquals(saved.account, owner)
             clear()
         }
+    }
 
-    @Test fun acceptanceRemovesOnlyTheExactMarkedVersionAndItsBlocksInOneTransaction() {
+    @Test fun acceptanceRecordsBeforeRemovingOnlyTheExactMarkedVersionAndItsBlocks() {
         val saved = editing.choose(b).save()
-        val ready = saved.prepareDelivery(rows, b, edited) { accounts }
-        val marked = edited.copy(uncertain = true)
+        val ready = saved.prepare(edited, b)
+        val marked = ready.saved.draft
         assertEquals(marked, read(b))
         // Compare parsed drafts, not JSON formatting. The same id elsewhere is independent.
         rows.write(b.owner, LocalVault.DRAFT, edited.id, JSONObject(marked.serialize()).toString(2))
         val _ = DraftPersistence(EditDraft(c, edited)).changeFiles(listOf(keep, add), null).save(marked)
+        val accepted = checkNotNull(ready.recordAccepted(rows, { accounts }) { _, action -> action() })
+        assertEquals(marked.copy(accepted = true), read(b))
         val count = rows.transactions
         var locked = false
         rows.beforeCommit = {
@@ -158,12 +172,11 @@ class DraftPersistenceTest {
             assertNull(read(b))
             assertFalse(rows.hasRows(b.owner, edited.fileKind))
         }
-        assertTrue(ready.clearAccepted(rows, { accounts }) { target, clear ->
+        assertTrue(accepted.clearAccepted(rows, { accounts }) { target, clear ->
             assertEquals(b, target)
             assertEquals(count, rows.transactions)
             locked = true
-            clear()
-            locked = false
+            try { clear() } finally { locked = false }
         })
         assertEquals(count + 1, rows.transactions)
         assertTrue(rows.data.keys.all { it.first == c.owner })
@@ -172,9 +185,10 @@ class DraftPersistenceTest {
 
     @Test fun acceptedSendDoesNotDeleteConcurrentEditsOrTheirNewAttachments() {
         val saved = editing.choose(b).save()
-        val ready = saved.prepareDelivery(rows, b, edited) { accounts }
+        val ready = saved.prepare(edited, b)
+        ready.release() // Simulate a later session, not a live concurrent transport.
         val other = DraftPersistence(EditDraft(b, checkNotNull(read(b)), persisted = true))
-        val newer = edited.copy(uncertain = true, body = "第二个窗口", files = listOf(keep.spec, remove.spec))
+        val newer = ready.saved.draft.copy(body = "第二个窗口", files = listOf(keep.spec, remove.spec))
         val _ = other.changeFiles(listOf(remove), add.spec).save(newer)
         val before = rows.data.toMap()
         assertFalse(ready.clear())
@@ -184,8 +198,10 @@ class DraftPersistenceTest {
     }
 
     @Test fun acceptedSendRequiresTheMarkerEvenWhenAllOtherFieldsAreIdentical() {
-        val ready = opened.prepareDelivery(rows, a, original) { accounts }
-        val _ = ready.marked.save(original)
+        val ready = opened.prepare(original, a)
+        ready.release()
+        // Simulate an external/legacy writer; ordinary saves cannot erase markers.
+        rows.write(a.owner, LocalVault.DRAFT, original.id, original.serialize())
         val before = rows.data.toMap()
         assertFalse(ready.clear())
         assertEquals(before, rows.data)
@@ -196,20 +212,24 @@ class DraftPersistenceTest {
     }
 
     @Test fun accountReplacementAndFailedCleanupMeanAcceptedButNotCleared() {
-        val ready = opened.prepareDelivery(rows, a, original) { accounts }
+        val ready = opened.prepare(original, a)
         val before = rows.data.toMap()
-        val count = rows.transactions
-        assertFalse(ready.clearAccepted(rows, { accounts }) { _, _ -> throw SenderChangedException() })
-        assertEquals(count, rows.transactions)
         assertFalse(ready.clear(listOf(a.copy(generation = "new"))))
-        assertFalse(ready.clearAccepted(rows, { if (read(a) == null) emptyList() else accounts }) { _, clear -> clear() })
         assertEquals(before, rows.data)
+        val accepted = checkNotNull(ready.recordAccepted(rows, { accounts }) { _, action -> action() })
+        val durable = rows.data.toMap()
+        val count = rows.transactions
+        assertFalse(accepted.clearAccepted(rows, { accounts }) { _, _ -> throw SenderChangedException() })
+        assertEquals(count, rows.transactions)
+        assertFalse(accepted.clearAccepted(rows, { if (read(a) == null) emptyList() else accounts }) { _, clear -> clear() })
+        assertEquals(durable, rows.data)
         rows.beforeCommit = {
             assertTrue(rows.data.isEmpty())
             throw IOException("cleanup commit failed")
         }
-        assertFalse(ready.clear())
-        assertEquals(before, rows.data)
+        assertFalse(accepted.clearAccepted(rows, { accounts }) { _, action -> action() })
+        assertEquals(durable, rows.data)
+        assertTrue(checkNotNull(read(a)).accepted)
     }
 
     private fun blocked(type: Class<out Exception> = IllegalStateException::class.java, action: () -> Any) {
@@ -224,7 +244,7 @@ class DraftPersistenceTest {
         val newer = edited.copy(body = "授权期间更改", files = listOf(keep.spec))
         val _ = other.changeFiles(emptyList(), add.spec).save(newer)
         // A removed attachment must not mask the version conflict.
-        blocked(DraftVersionChanged::class.java) { saved.prepareDelivery(rows, b, edited) { accounts } }
+        blocked(DraftVersionChanged::class.java) { saved.prepare(edited, b) }
         blocked { saved.save() }
         assertEquals(newer, read(b))
         assertArrayEquals(keep.bytes, rows.loadDraftFiles(b, newer).single().bytes)
@@ -237,10 +257,10 @@ class DraftPersistenceTest {
             val saved = baseline.save(snapshot)
             baseline = saved
             rows.beforeCommit = {
-                assertEquals(snapshot.copy(uncertain = true), read(a))
+                assertEquals(snapshot.copy(uncertain = true), read(a)?.copy(deliveryAttempt = ""))
                 throw IOException("marker commit failed")
             }
-            blocked(IOException::class.java) { saved.prepareDelivery(rows, a, snapshot) { accounts } }
+            blocked(IOException::class.java) { saved.prepare(snapshot, a) }
             assertStored(a, snapshot)
             rows.beforeCommit = {}
         }
@@ -252,14 +272,14 @@ class DraftPersistenceTest {
             saved.choose(c).prepareDelivery(rows, b, edited) { accounts }
         }
         blocked(SenderChangedException::class.java) {
-            saved.prepareDelivery(rows, b, edited) {
+            saved.prepare(edited, b) {
                 if (read(b)?.uncertain == true) throw SenderChangedException()
                 accounts
             }
         }
         assertStored(b, edited)
         rows.delete(b.owner, edited.fileKind, "${keep.spec.id}.1")
-        blocked(FileUnavailable::class.java) { saved.prepareDelivery(rows, b, edited) { accounts } }
+        blocked(FileUnavailable::class.java) { saved.prepare(edited, b) }
         assertEquals(edited, read(b))
     }
 
@@ -306,7 +326,7 @@ class DraftPersistenceTest {
         val selected = editing.choose(b)
         val before = rows.data.toMap()
         val _ = assertThrows(FileUnavailable::class.java) { val _ = selected.save() }
-        blocked { selected.prepareDelivery(rows, b, edited) { accounts } }
+        blocked { selected.prepare(edited, b) }
         assertEquals(before, rows.data)
     }
 
@@ -322,10 +342,100 @@ class DraftPersistenceTest {
         assertEquals(before, rows.data)
         assertSame(add, selected.pending.single())
         rows.beforeCommit = {}
-        blocked { selected.prepareDelivery(rows, b, edited) { accounts } }
+        blocked { selected.prepare(edited, b) }
         val saved = selected.save()
         assertStored(b, edited)
         rows.delete(b.owner, LocalVault.DRAFT, edited.id)
-        blocked { saved.prepareDelivery(rows, b, edited) { accounts } }
+        blocked { saved.prepare(edited, b) }
+    }
+
+    @Test fun liveMarkedSnapshotCannotBePreparedSavedMovedOrDeletedByAnotherEditor() {
+        val ready = opened.prepare()
+        val other = DraftPersistence(EditDraft(a, ready.saved.draft, persisted = true))
+        blocked(DeliveryAlreadyRunning::class.java) { other.prepare() }
+        blocked(DeliveryAlreadyRunning::class.java) { other.save(ready.saved.draft.copy(body = "new")) }
+        blocked(DeliveryAlreadyRunning::class.java) { other.choose(b).save(ready.saved.draft) }
+        blocked(DeliveryAlreadyRunning::class.java) { rows.dropDraft(a, ready.saved.draft) }
+        assertEquals(ready.saved.draft, read(a))
+        assertNull(read(b))
+    }
+
+    @Test fun explicitNotSubmittedRestoresExactPriorStateIncludingEarlierUncertainty() {
+        for (olderUncertain in listOf(false, true)) {
+            val old = checkNotNull(read(a)).copy(uncertain = olderUncertain)
+            rows.write(a.owner, LocalVault.DRAFT, old.id, old.serialize())
+            val ready = DraftPersistence(EditDraft(a, old, persisted = true)).prepare()
+            val restored = ready.restoreNotSubmitted(rows, { accounts }) { _, action -> action() }
+            assertEquals(old, restored?.saved?.draft)
+            assertEquals(old, read(a))
+            ready.release()
+        }
+    }
+
+    @Test fun notSubmittedRecoveryIsCASAndCannotDowngradeAnUnrelatedAttempt() {
+        val ready = opened.prepare()
+        val newer = ready.saved.draft.copy(deliveryAttempt = "another-attempt", body = "concurrent")
+        rows.write(a.owner, LocalVault.DRAFT, newer.id, newer.serialize())
+        val before = rows.data.toMap()
+        assertNull(ready.restoreNotSubmitted(rows, { accounts }) { _, action -> action() })
+        assertEquals(before, rows.data)
+        assertFalse(ready.clear())
+        assertEquals(newer, read(a))
+    }
+
+    @Test fun failedExplicitRecoveryRetainsMarkerAndOrdinarySaveCannotClearItsEvidence() {
+        val ready = opened.prepare()
+        rows.beforeCommit = { throw IOException("restore failed") }
+        assertNull(ready.restoreNotSubmitted(rows, { accounts }) { _, action -> action() })
+        assertEquals(ready.saved.draft, read(a))
+        rows.beforeCommit = {}
+        ready.release()
+        blocked(IllegalArgumentException::class.java) { ready.marked.save(original) }
+    }
+
+    @Test fun acceptedDraftCannotBePreparedAgainAndCannotBeDowngradedByOrdinarySave() {
+        val ready = opened.prepare()
+        val accepted = checkNotNull(ready.recordAccepted(rows, { accounts }) { _, action -> action() })
+        ready.release()
+        val receipt = accepted.saved.draft
+        assertNull(accepted.restoreNotSubmitted(rows, { accounts }) { _, action -> action() })
+        blocked(DeliveryAlreadyAccepted::class.java) { receipt.checked() }
+        blocked(DeliveryAlreadyAccepted::class.java) { accepted.marked.prepare() }
+        assertNull(accepted.marked.select(b, accounts))
+        blocked(IllegalArgumentException::class.java) { accepted.marked.changeFiles(emptyList(), keep.spec) }
+        blocked(IllegalArgumentException::class.java) { accepted.marked.save(receipt.copy(accepted = false)) }
+        blocked(IllegalArgumentException::class.java) { accepted.marked.save(receipt.copy(body = "new")) }
+        blocked(IllegalArgumentException::class.java) { DraftPersistence(EditDraft(b, receipt)).save(receipt) }
+        assertEquals(receipt, read(a))
+        rows.dropDraft(a, receipt)
+        assertNull(read(a))
+        assertFalse(rows.hasRows(a.owner, receipt.fileKind))
+    }
+
+    @Test fun successiveReviewedUnknownAttemptsHaveDifferentTokensAndLateRecoveryCannotTouchNewAttempt() {
+        val first = opened.prepare()
+        first.release()
+        val next = first.marked.prepare()
+        assertTrue(first.saved.draft.deliveryAttempt != next.saved.draft.deliveryAttempt)
+        assertNull(first.restoreNotSubmitted(rows, { accounts }) { _, action -> action() })
+        assertEquals(next.saved.draft, read(a))
+    }
+
+    @Test fun staleListDeletionDoesNotRemoveNewContentOrItsAttachmentBlocks() {
+        val _ = editing.save()
+        val before = rows.data.toMap()
+        blocked(DraftVersionChanged::class.java) { rows.dropDraft(a, original) }
+        assertEquals(before, rows.data)
+        assertStored(a, edited)
+        rows.dropDraft(a, edited)
+        assertNull(read(a))
+        assertFalse(rows.hasRows(a.owner, edited.fileKind))
+    }
+
+    @Test fun listDeletionRollsBackBothDraftAndFilesWhenCommitFails() {
+        val before = rows.data.toMap()
+        rows.beforeCommit = { throw IOException("delete failed") }
+        blocked(IOException::class.java) { rows.dropDraft(a, original) }
+        assertEquals(before, rows.data)
     }
 }

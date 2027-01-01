@@ -131,46 +131,105 @@ internal fun streamGoogleAttachment(
         }
     }
 
-    fun parsePart(depth: Int) {
+    fun parseOtherBody() {
+        while (true) {
+            val token = parser.nextToken() ?: throw FileUnavailable()
+            if (token == JsonToken.END_OBJECT) return
+            if (token != JsonToken.FIELD_NAME) throw FileUnavailable()
+            val name = parser.currentName()
+            val value = parser.nextToken() ?: throw FileUnavailable()
+            when (name) {
+                "error" -> throw FileUnavailable()
+                "size" -> if (value != JsonToken.VALUE_NUMBER_INT || parser.longValue < 0L) throw FileUnavailable()
+                "data", "attachmentId" -> if (value != JsonToken.VALUE_STRING) throw FileUnavailable()
+                else -> skipValue(value)
+            }
+        }
+    }
+
+    fun parseHeaders() {
+        while (true) {
+            val token = parser.nextToken() ?: throw FileUnavailable()
+            if (token == JsonToken.END_ARRAY) return
+            if (token != JsonToken.START_OBJECT) throw FileUnavailable()
+            while (true) {
+                val field = parser.nextToken() ?: throw FileUnavailable()
+                if (field == JsonToken.END_OBJECT) break
+                if (field != JsonToken.FIELD_NAME) throw FileUnavailable()
+                val name = parser.currentName()
+                val value = parser.nextToken() ?: throw FileUnavailable()
+                if (name == "name" || name == "value") {
+                    if (value != JsonToken.VALUE_STRING) throw FileUnavailable()
+                } else skipValue(value)
+            }
+        }
+    }
+
+    var remainingParts = 256
+    fun parsePart(depth: Int, selected: Boolean) {
+        if (--remainingParts < 0 || depth > 10) throw FileLimit()
         if (parser.currentToken() != JsonToken.START_OBJECT) throw FileUnavailable()
         val targetKey = if (depth < file.path.size) "parts" else "body"
         var found = false
+        var mime: String? = null
+        var filename = ""
+        var bodyFound = false
+        var partsFound = false
+        var childCount = 0
         while (true) {
             val token = parser.nextToken() ?: throw FileUnavailable()
             if (token == JsonToken.END_OBJECT) break
             if (token != JsonToken.FIELD_NAME) throw FileUnavailable()
             val name = parser.currentName()
             val valueToken = parser.nextToken() ?: throw FileUnavailable()
-            if (name != targetKey) {
-                skipValue(valueToken)
-                continue
-            }
-            if (found) throw FileUnavailable()
-            found = true
-            if (depth < file.path.size) {
-                if (valueToken != JsonToken.START_ARRAY) throw FileUnavailable()
-                val wanted = file.path[depth]
-                var index = 0
-                var selected = false
-                while (true) {
-                    val item = parser.nextToken() ?: throw FileUnavailable()
-                    if (item == JsonToken.END_ARRAY) break
-                    if (index == wanted) {
+            if (name == "error") throw FileUnavailable()
+            if (selected && name == targetKey) found = true
+            when (name) {
+                "parts" -> {
+                    if (valueToken != JsonToken.START_ARRAY) throw FileUnavailable()
+                    partsFound = true
+                    var index = 0
+                    var targetFound = false
+                    while (true) {
+                        val item = parser.nextToken() ?: throw FileUnavailable()
+                        if (item == JsonToken.END_ARRAY) break
                         if (item != JsonToken.START_OBJECT) throw FileUnavailable()
-                        parsePart(depth + 1)
-                        selected = true
-                    } else {
-                        skipValue(item)
+                        val childSelected = selected && depth < file.path.size && index == file.path[depth]
+                        parsePart(depth + 1, childSelected)
+                        if (childSelected) targetFound = true
+                        index++
+                        childCount++
                     }
-                    index++
+                    if (selected && depth < file.path.size && !targetFound) throw FileUnavailable()
                 }
-                if (!selected) throw FileUnavailable()
-            } else {
-                if (valueToken != JsonToken.START_OBJECT) throw FileUnavailable()
-                parseDataContainer(true)
+                "body" -> {
+                    if (valueToken != JsonToken.START_OBJECT) throw FileUnavailable()
+                    bodyFound = true
+                    if (selected && depth == file.path.size) parseDataContainer(true) else parseOtherBody()
+                }
+                "headers" -> {
+                    if (valueToken != JsonToken.START_ARRAY) throw FileUnavailable()
+                    parseHeaders()
+                }
+                "filename", "mimeType" -> {
+                    if (valueToken != JsonToken.VALUE_STRING) throw FileUnavailable()
+                    if (name == "mimeType") mime = parser.text else filename = parser.text
+                    if (selected && depth == file.path.size) {
+                        val value = parser.text
+                        if (name == "filename" && fileLabel(value) != file.name ||
+                            name == "mimeType" && fileType(value) != file.mime) throw FileUnavailable()
+                    }
+                }
+                else -> skipValue(valueToken)
             }
         }
-        if (!found) throw FileUnavailable()
+        val actualMime = mime ?: throw FileUnavailable()
+        if (actualMime.isBlank()) throw FileUnavailable()
+        if (!bodyFound && childCount == 0) throw FileUnavailable()
+        if (!partsFound && actualMime.startsWith("multipart/", true)) throw FileUnavailable()
+        if (selected && depth == file.path.size &&
+            (fileLabel(filename) != file.name || fileType(actualMime) != file.mime)) throw FileUnavailable()
+        if (selected && !found) throw FileUnavailable()
     }
 
     fun parseInlineRoot() {
@@ -187,7 +246,7 @@ internal fun streamGoogleAttachment(
                 if (payloadFound) throw FileUnavailable()
                 if (valueToken != JsonToken.START_OBJECT) throw FileUnavailable()
                 payloadFound = true
-                parsePart(0)
+                parsePart(0, true)
             } else {
                 skipValue(valueToken)
             }

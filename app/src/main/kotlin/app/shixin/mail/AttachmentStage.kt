@@ -13,45 +13,56 @@ internal class AttachmentStage(dir: File) : Closeable {
     private var closed = false
 
     val output: OutputStream = object : OutputStream() {
-        override fun write(b: Int) {
+        override fun write(b: Int) = synchronized(this@AttachmentStage) {
             ensureOpen()
+            raf.seek(raf.length())
             raf.write(b)
         }
 
-        override fun write(b: ByteArray, off: Int, len: Int) {
+        override fun write(b: ByteArray, off: Int, len: Int) = synchronized(this@AttachmentStage) {
             ensureOpen()
+            raf.seek(raf.length())
             raf.write(b, off, len)
         }
 
-        override fun flush() = Unit
+        override fun flush() = synchronized(this@AttachmentStage) { ensureOpen() }
 
+        // Wrappers never own the anonymous descriptor; only AttachmentStage does.
         override fun close() = Unit
     }
 
     val size: Long
-        get() {
+        get() = synchronized(this) {
             ensureOpen()
-            return raf.length()
+            raf.length()
         }
 
-    fun rewind(): InputStream {
+    fun rewind(): InputStream = synchronized(this) {
         ensureOpen()
-        raf.seek(0)
-        return object : InputStream() {
-            override fun read(): Int {
+        object : InputStream() {
+            private var offset = 0L
+            private var inputClosed = false
+            private fun checkInput() {
                 ensureOpen()
-                return raf.read()
+                if (inputClosed) throw IOException("AttachmentStage input is closed")
+            }
+            override fun read(): Int = synchronized(this@AttachmentStage) {
+                checkInput()
+                raf.seek(offset)
+                raf.read().also { if (it >= 0) offset++ }
             }
 
-            override fun read(b: ByteArray, off: Int, len: Int): Int {
-                ensureOpen()
-                return raf.read(b, off, len)
+            override fun read(b: ByteArray, off: Int, len: Int): Int = synchronized(this@AttachmentStage) {
+                checkInput()
+                raf.seek(offset)
+                raf.read(b, off, len).also { if (it > 0) offset += it }
             }
 
-            override fun close() = Unit
+            override fun close() = synchronized(this@AttachmentStage) { inputClosed = true }
         }
     }
 
+    @Synchronized
     override fun close() {
         if (closed) return
         closed = true

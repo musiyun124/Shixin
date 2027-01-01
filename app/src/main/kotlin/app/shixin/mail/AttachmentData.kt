@@ -58,14 +58,7 @@ internal fun fileLabel(raw: String?): String {
 internal fun InputStream.readCapped(max: Int): ByteArray {
     if (max < 0) throw FileLimit()
     val result = ByteArrayOutputStream(minOf(32768, max))
-    val buf = ByteArray(32768)
-    while (true) {
-        val n = read(buf, 0, minOf(buf.size - 1, max - result.size()) + 1)
-        if (n < 0) break
-        if (n == 0) throw FileUnavailable()
-        if (n > max - result.size()) throw FileLimit()
-        result.write(buf, 0, n)
-    }
+    streamAttachment(this, max, result, {}, {})
     return result.toByteArray()
 }
 
@@ -76,11 +69,16 @@ internal fun imapFiles(root: Part, source: String): List<RemoteFile> {
         if (--remaining < 0 || path.size > 10) throw FileLimit()
         val name = p.fileName.orEmpty()
         if (name.isNotBlank() || p.disposition.equals(Part.ATTACHMENT, true)) {
-            val decoded = runCatching { MimeUtility.decodeText(name) }.getOrDefault(name)
-            result.add(RemoteFile(path,fileLabel(decoded),fileType(p.contentType),p.size.toLong(),source))
+            val decoded = try { MimeUtility.decodeText(name) } catch (_: java.io.UnsupportedEncodingException) { name }
+            val size = p.size.toLong()
+            if (size < -1L) throw FileUnavailable()
+            result.add(RemoteFile(path, fileLabel(decoded), fileType(p.contentType), size, source))
         } else if (p.isMimeType("multipart/*")) {
-            val parts = p.content as Multipart
-            for (i in 0 until parts.count) visit(parts.getBodyPart(i), path + i)
+            val parts = p.content as? Multipart ?: throw FileUnavailable()
+            val count = parts.count
+            if (count < 0) throw FileUnavailable()
+            if (count > remaining) throw FileLimit()
+            for (i in 0 until count) visit(parts.getBodyPart(i), path + i)
         }
     }
     visit(root, emptyList())
@@ -90,10 +88,17 @@ internal fun imapFileStream(
     root: Part, target: RemoteFile, source: String, max: Int,
     out: java.io.OutputStream, checkActive: () -> Unit, progress: (Long) -> Unit
 ): Long {
-    if (source != target.source || target.path.size > 10) throw FileUnavailable()
+    if (max < 0) throw FileLimit()
+    if (source != target.source || target.path.size > 10 || target.path.any { it < 0 } || target.size < -1L) throw FileUnavailable()
+    checkActive()
     if (target !in imapFiles(root,source)) throw FileUnavailable()
     checkActive()
-    val part = target.path.fold(root) { p, index -> (p.content as Multipart).getBodyPart(index) }
+    val part = target.path.fold(root) { p, index ->
+        if (!p.isMimeType("multipart/*")) throw FileUnavailable()
+        val parts = p.content as? Multipart ?: throw FileUnavailable()
+        if (index !in 0 until parts.count) throw FileUnavailable()
+        parts.getBodyPart(index)
+    }
     checkActive()
     return part.inputStream.use { streamAttachment(it, max, out, checkActive, progress) }
 }

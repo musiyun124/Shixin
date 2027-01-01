@@ -20,7 +20,9 @@ import javax.mail.Part
 internal data class Draft(
     val id:String = UUID.randomUUID().toString(), val to:String="", val cc:String="", val bcc:String="",
     val subject:String="", val body:String="", val parent:String="", val uncertain:Boolean=false,
-    val files:List<FileSpec> = emptyList()
+    val files:List<FileSpec> = emptyList(),
+    // Empty on legacy drafts. Each prepared send gets a fresh durable CAS token.
+    val deliveryAttempt:String = "", val accepted:Boolean = false
 ) {
     val blank get() = files.isEmpty() && listOf(to,cc,bcc,subject,body).all { it.isBlank() }
 }
@@ -427,6 +429,7 @@ internal fun removeRecipient(raw: String, tokenIndex: Int): String {
     }
 }
 internal fun Draft.checked():Draft {
+    if (accepted) throw DeliveryAlreadyAccepted()
     require(!unsafeHeader.containsMatchIn(subject) && subject.length<=300 && (body.isNotBlank() || files.isNotEmpty()))
     if (files.isNotEmpty()) validateFiles(files)
     val tos=addresses(to);val copies=addresses(cc);val hidden=addresses(bcc)
@@ -443,11 +446,10 @@ internal fun subjectFor(title:String, forward:Boolean):String {
     val prefix=if(forward)"Fwd:" else "Re:"
     return (if(s.startsWith(prefix,true))s else "$prefix $s").take(300)
 }
-internal fun composeMime(session:Session,from:String,draft:Draft,attachments:List<MailFile> = emptyList()):MimeMessage {
+internal fun composeMime(session:Session,from:String,draft:Draft,attachments:List<MailFile> = emptyList(),cfg:AccountSettings = MailRouting.of(from)):MimeMessage {
     val d=draft.checked()
     require(attachments.map { it.spec } == d.files)
     return MimeMessage(session).apply {
-        val cfg=MailRouting.of(from)
         val nick=cfg.senderNick.trim()
         setFrom(if (nick.isNotEmpty()) InternetAddress(addresses(from).single(),nick,"UTF-8") else InternetAddress(addresses(from).single(),true))
         setRecipients(RecipientType.TO, d.to)
@@ -475,8 +477,8 @@ internal fun composeMime(session:Session,from:String,draft:Draft,attachments:Lis
         saveChanges()
     }
 }
-internal fun gmailPayload(from:String,draft:Draft,attachments:List<MailFile> = emptyList()):ByteArray {
-    val mime=composeMime(Session.getInstance(Properties()),from,draft,attachments)
+internal fun gmailPayload(from:String,draft:Draft,attachments:List<MailFile> = emptyList(),cfg:AccountSettings = MailRouting.of(from)):ByteArray {
+    val mime=composeMime(Session.getInstance(Properties()),from,draft,attachments,cfg)
     // Gmail derives its envelope from the To, Cc and Bcc headers of the raw message.
     val out = ByteArrayOutputStream()
     out.write("{\"raw\":\"".toByteArray())
@@ -488,25 +490,54 @@ internal fun smtpSend(from:String,password:String,draft:Draft,attachments:List<M
     smtpSendWith(from,password,from,draft,attachments,MailRouting.of(from))
 }
 
-internal fun smtpSendWith(from:String,password:String,login:String,draft:Draft,attachments:List<MailFile>,cfg:AccountSettings){
-    val host=cfg.smtpHost.ifBlank{AccountSettings.defaults(from).smtpHost.ifBlank{error("Unsupported mail provider")}}
-    val ssl=cfg.smtpSecurity==MailSecurity.SSL
-    val prefix=if(ssl) "mail.smtps" else "mail.smtp"
-    val session=Session.getInstance(Properties().apply {
-        setProperty("$prefix.ssl.checkserveridentity","true")
-        setProperty("$prefix.ssl.protocols","TLSv1.3 TLSv1.2")
-        setProperty("$prefix.auth","true")
-        setProperty("$prefix.connectiontimeout","15000");setProperty("$prefix.timeout","30000")
-        setProperty("$prefix.writetimeout","30000");setProperty("$prefix.quitwait","false")
-        setProperty("$prefix.sendpartial","false")
-        if(!ssl){setProperty("mail.smtp.starttls.enable","true");setProperty("mail.smtp.starttls.required","true")}
-    })
-    val mail=composeMime(session,from,draft,attachments)
-    val envelope=mail.allRecipients
-    mail.removeHeader("Bcc")
-    val secret=if(cfg.smtpKey.isNotBlank()) cfg.smtpKey else password
-    val transport:SMTPTransport=if(ssl) SMTPSSLTransport(session,URLName("smtps",host,cfg.smtpPort,null,null,null))
-        else SMTPTransport(session,URLName("smtp",host,cfg.smtpPort,null,null,null))
-    try { transport.connect(host,cfg.smtpPort,login,secret); transport.sendMessage(mail,envelope) }
-    finally { val _ = runCatching { transport.close() } }
+internal fun smtpSendWith(
+    from: String, password: String, login: String, draft: Draft, attachments: List<MailFile>,
+    cfg: AccountSettings, canSubmit: () -> Boolean = { true }
+) {
+    DeliveryDeadline().use { deadline ->
+        submitOnce(prepare = {
+            val host = cfg.smtpHost.ifBlank { AccountSettings.defaults(from).smtpHost.ifBlank { error("Unsupported mail provider") } }
+            val ssl = cfg.smtpSecurity == MailSecurity.SSL
+            val prefix = if (ssl) "mail.smtps" else "mail.smtp"
+            val session = Session.getInstance(Properties().apply {
+                put("$prefix.socketFactory", DeliverySocketFactory(deadline))
+                put("$prefix.ssl.socketFactory", DeliverySslSocketFactory(deadline))
+                setProperty("$prefix.socketFactory.fallback", "false")
+                setProperty("$prefix.ssl.socketFactory.fallback", "false")
+                setProperty("$prefix.ssl.checkserveridentity", "true")
+                setProperty("$prefix.ssl.protocols", "TLSv1.3 TLSv1.2")
+                setProperty("$prefix.auth", "true")
+                setProperty("$prefix.connectiontimeout", "15000")
+                setProperty("$prefix.timeout", "30000")
+                setProperty("$prefix.writetimeout", "30000")
+                setProperty("$prefix.quitwait", "false")
+                setProperty("$prefix.sendpartial", "false")
+                if (!ssl) {
+                    setProperty("mail.smtp.starttls.enable", "true")
+                    setProperty("mail.smtp.starttls.required", "true")
+                }
+            })
+            val mail = composeMime(session, from, draft, attachments, cfg)
+            val envelope = mail.allRecipients
+            mail.removeHeader("Bcc")
+            val secret = if (cfg.smtpKey.isNotBlank()) cfg.smtpKey else password
+            val transport: SMTPTransport = if (ssl) SMTPSSLTransport(session, URLName("smtps", host, cfg.smtpPort, null, null, null))
+                else SMTPTransport(session, URLName("smtp", host, cfg.smtpPort, null, null, null))
+            try {
+                transport.connect(host, cfg.smtpPort, login, secret)
+            } catch (e: Exception) {
+                try { transport.close() } catch (_: Exception) { }
+                throw e
+            }
+            Triple(transport, mail, envelope)
+        }, submit = { (transport, mail, envelope) ->
+            // JavaMail does not expose a reliable DATA-acceptance boundary on every
+            // exception. All sendMessage exceptions (including partial send) are unknown.
+            beforeSubmission {
+                deadline.check()
+                if (!canSubmit()) throw SenderChangedException()
+            }
+            transport.sendMessage(mail, envelope)
+        }, close = { (transport, _, _) -> transport.close() })
+    }
 }

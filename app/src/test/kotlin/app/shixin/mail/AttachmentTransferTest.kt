@@ -21,6 +21,57 @@ import javax.mail.internet.MimeMessage
 
 class AttachmentTransferTest {
     @Test
+    fun mimeTreeBudgetAccepts256NodesAndDepth10Only() {
+        fun leaf() = javax.mail.internet.MimeBodyPart().apply { setText("body") }
+        fun branch(children: List<javax.mail.BodyPart>) = javax.mail.internet.MimeBodyPart().apply {
+            setContent(javax.mail.internet.MimeMultipart("mixed").apply { children.forEach { addBodyPart(it) } })
+            setHeader("Content-Type", "multipart/mixed")
+        }
+        assertTrue(imapFiles(branch(List(255) { leaf() }), "s").isEmpty())
+        assertThrows(FileLimit::class.java) { imapFiles(branch(List(256) { leaf() }), "s") }
+        fun deep(depth: Int): Part {
+            var part: javax.mail.BodyPart = leaf()
+            repeat(depth) { part = branch(listOf(part)) }
+            return part
+        }
+        assertTrue(imapFiles(deep(10), "s").isEmpty())
+        assertThrows(FileLimit::class.java) { imapFiles(deep(11), "s") }
+    }
+
+    @Test
+    fun mimeWrongMultipartContentIsUnavailableNotClassCast() {
+        val root = object : javax.mail.internet.MimeBodyPart() {
+            override fun isMimeType(mimeType: String): Boolean = mimeType == "multipart/*"
+            override fun getContent(): Any = "not a multipart"
+        }
+        assertThrows(FileUnavailable::class.java) { imapFiles(root, "s") }
+    }
+
+    @Test
+    fun decodedMimeUnknownSizeAcceptsExactCapAndRejectsExtraByte() {
+        val payload = ByteArray(13) { (it * 17).toByte() }
+        val root = atMimeRoot(payload, byteArrayOf())
+        val target = imapFiles(root, "s").single { it.name == "nested.bin" }
+        assertArrayEquals(payload, imapFileBytes(root, target, "s", payload.size))
+        assertThrows(FileLimit::class.java) { imapFileBytes(root, target, "s", payload.size - 1) }
+        assertThrows(FileLimit::class.java) { imapFileBytes(root, target, "s", -1) }
+        assertThrows(FileUnavailable::class.java) { imapFileBytes(root, target.copy(path = listOf(-1)), "s", 20) }
+        assertThrows(FileUnavailable::class.java) { imapFileBytes(root, target.copy(path = List(11) { 0 }), "s", 20) }
+    }
+
+    @Test
+    fun readCappedUsesProductionCopyContractForBoundaryAndBrokenReads() {
+        assertArrayEquals(byteArrayOf(1, 2, 3), AtChunkedInput(byteArrayOf(1, 2, 3), 1).readCapped(3))
+        assertThrows(FileLimit::class.java) { ByteArrayInputStream(byteArrayOf(1)).readCapped(0) }
+        assertThrows(FileUnavailable::class.java) { AtZeroInput(byteArrayOf()).readCapped(1) }
+        val broken = object : InputStream() {
+            override fun read(): Int = 0
+            override fun read(b: ByteArray, off: Int, len: Int): Int = len + 1
+        }
+        assertThrows(FileUnavailable::class.java) { broken.readCapped(100_000) }
+    }
+
+    @Test
     fun copiesShortReadsUpToExactCapWithCumulativeProgress() {
         val payload = ByteArray(10_000) { ((it * 13 + 7) and 0xff).toByte() }
         val chunk = 777

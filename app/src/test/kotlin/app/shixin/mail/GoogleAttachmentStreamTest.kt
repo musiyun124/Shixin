@@ -15,6 +15,84 @@ import java.util.Base64
 import java.util.concurrent.CancellationException
 
 class GoogleAttachmentStreamTest {
+    @Test
+    fun inlineStreamRejectsPartErrorsWrongMetadataAndMalformedSibling() {
+        val file = RemoteFile(emptyList(), "a.bin", "application/octet-stream", 3, "s")
+        val bad = listOf(
+            """{"payload":{}}""",
+            """{"payload":{"mimeType":"application/octet-stream","filename":"a.bin","error":{},"body":{"size":3,"data":"AQID"}}}""",
+            """{"payload":{"mimeType":"application/octet-stream","filename":"different.bin","body":{"size":3,"data":"AQID"}}}""",
+            """{"payload":{"mimeType":"text/plain","filename":"a.bin","body":{"size":3,"data":"AQID"}}}""",
+            """{"payload":{"mimeType":"application/octet-stream","filename":"a.bin","body":{"size":3,"data":"AQID"},"parts":[null]}}""",
+            """{"payload":{"mimeType":"application/octet-stream","filename":"a.bin","body":{"size":3,"data":"AQID"},"parts":[{"mimeType":"text/plain","body":{"error":{}}}]}}""",
+            """{"payload":{"mimeType":"application/octet-stream","filename":"a.bin","body":{"size":3,"data":"AQID"},"headers":[{"name":"other","value":3}]}}"""
+        )
+        for (json in bad) {
+            assertThrows(FileUnavailable::class.java) {
+                streamGoogleAttachment(json.byteInputStream(), file, 3, ByteArrayOutputStream()) {}
+            }
+        }
+    }
+
+    @Test
+    fun inlineStreamEnforcesWholeTreeNodeAndDepthLimits() {
+        fun leaf() = org.json.JSONObject().put("mimeType", "text/plain").put("body", org.json.JSONObject().put("size", 0))
+        fun root(extra: org.json.JSONObject? = null, siblings: Int = 0): String {
+            val part = org.json.JSONObject().put("mimeType", "application/octet-stream").put("filename", "a.bin")
+                .put("body", org.json.JSONObject().put("size", 0))
+            val children = org.json.JSONArray()
+            repeat(siblings) { children.put(leaf()) }
+            if (extra != null) children.put(extra)
+            part.put("parts", children)
+            return org.json.JSONObject().put("payload", part).toString()
+        }
+        val file = RemoteFile(emptyList(), "a.bin", "application/octet-stream", 0, "s")
+        assertEquals(0L, streamGoogleAttachment(root(siblings = 255).byteInputStream(), file, 0, ByteArrayOutputStream()) {})
+        assertThrows(FileLimit::class.java) {
+            streamGoogleAttachment(root(siblings = 256).byteInputStream(), file, 0, ByteArrayOutputStream()) {}
+        }
+        fun deep(n: Int): org.json.JSONObject {
+            var node = leaf()
+            repeat(n) { node = org.json.JSONObject().put("mimeType", "multipart/mixed").put("parts", org.json.JSONArray().put(node)) }
+            return node
+        }
+        assertEquals(0L, streamGoogleAttachment(root(extra = deep(9)).byteInputStream(), file, 0, ByteArrayOutputStream()) {})
+        assertThrows(FileLimit::class.java) {
+            streamGoogleAttachment(root(extra = deep(10)).byteInputStream(), file, 0, ByteArrayOutputStream()) {}
+        }
+    }
+
+    @Test
+    fun metadataAndInlineStreamAgreeOnSelectedFileAndExactLength() {
+        val root = org.json.JSONObject().put("mimeType", "application/octet-stream").put("filename", "a.bin")
+            .put("body", org.json.JSONObject().put("size", 3).put("data", "AQID"))
+        val file = googleFiles(root, "s").single()
+        val out = ByteArrayOutputStream()
+        assertEquals(3L, streamGoogleAttachment(org.json.JSONObject().put("payload", root).toString().byteInputStream(), file, 3, out) {})
+        assertArrayEquals(byteArrayOf(1, 2, 3), out.toByteArray())
+        root.getJSONObject("body").put("size", "3")
+        assertThrows(FileUnavailable::class.java) { googleFiles(root, "s") }
+        assertThrows(FileUnavailable::class.java) {
+            streamGoogleAttachment(org.json.JSONObject().put("payload", root).toString().byteInputStream(), file, 3, ByteArrayOutputStream()) {}
+        }
+    }
+
+    @Test
+    fun responseSizeTypesAndUnknownLengthAreValidated() {
+        val file = RemoteFile(emptyList(), "a.bin", "application/octet-stream", -1, "s", "g-one")
+        for (size in listOf("-1", "3.5", "\"3\"", "null", "true", "9223372036854775808")) {
+            assertThrows(FileUnavailable::class.java) {
+                streamGoogleAttachment("""{"size":$size,"data":"AQID"}""".byteInputStream(), file, 3, ByteArrayOutputStream()) {}
+            }
+        }
+        val out = ByteArrayOutputStream()
+        assertEquals(3L, streamGoogleAttachment("""{"data":"AQID"}""".byteInputStream(), file, 3, out) {})
+        assertArrayEquals(byteArrayOf(1, 2, 3), out.toByteArray())
+        assertThrows(FileLimit::class.java) {
+            streamGoogleAttachment("""{"data":"AQIDBA"}""".byteInputStream(), file, 3, ByteArrayOutputStream()) {}
+        }
+    }
+
     private val smallFile = RemoteFile(
         emptyList(), "a.bin", "application/octet-stream", 4L, "msg-1", "g-one"
     )

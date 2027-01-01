@@ -4,21 +4,58 @@ import android.content.ContentResolver
 import android.net.Uri
 import android.provider.OpenableColumns
 import java.util.Base64
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 
 // Imported documents become immutable, encrypted draft snapshots. Never keep a grant or
 // read an original URI when sending: the user may have changed or removed the original.
-internal fun importFiles(resolver: ContentResolver, current: List<FileSpec>, uris: List<Uri>): List<MailFile> {
-    var left = AttachmentPolicy.remaining(current.sumOf { it.size.toLong() }, current.size, uris.size)
-    if (left < 0) throw FileLimit()
-    return uris.map { uri ->
-        if (uri.scheme != ContentResolver.SCHEME_CONTENT) throw FileUnavailable()
-        val label = resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use {
-            if (it.moveToFirst() && it.columnCount > 0) it.getString(0) else null
-        }
-        val type = fileType(resolver.getType(uri))
-        val data = resolver.openInputStream(uri)?.use { it.readCapped(left) } ?: throw FileUnavailable()
-        left -= data.size
-        MailFile(FileSpec(fileLabel(label), type, data.size), data)
+internal fun importFiles(
+    resolver: ContentResolver, current: List<FileSpec>, uris: List<Uri>,
+    checkActive: () -> Unit = {}, handles: AttachmentHandles = AttachmentHandles()
+): List<MailFile> {
+    if (uris.any { it.scheme != ContentResolver.SCHEME_CONTENT }) throw FileUnavailable()
+    val signal = android.os.CancellationSignal()
+    val check = { handles.checkActive(); checkActive() }
+    return handles.use(java.io.Closeable { signal.cancel() }) {
+        importAttachmentDocuments(current, uris,
+            name = { uri ->
+                resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null, signal)?.use {
+                    val column = it.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (column >= 0 && it.moveToFirst() && !it.isNull(column)) it.getString(column) else null
+                }
+            },
+            type = resolver::getType,
+            open = { uri ->
+                val descriptor=resolver.openAssetFileDescriptor(uri,"r",signal)
+                if (descriptor==null) null else try { descriptor.createInputStream() }
+                catch (t:Throwable) {
+                    try { descriptor.close() } catch (close:Throwable) { t.addSuppressed(close) }
+                    throw t
+                }
+            },
+            checkActive = check, handles = handles)
+    }
+}
+
+// Compose callers must also compare the captured account/editor revision before publishing.
+// Interrupting a thread is not sufficient for providers blocked inside read/query: close the
+// acquired stream and cancel the query as soon as the parent coroutine is cancelled.
+internal suspend fun importFilesCancellable(
+    resolver: ContentResolver, current: List<FileSpec>, uris: List<Uri>
+): List<MailFile> = kotlinx.coroutines.coroutineScope {
+    val handles = AttachmentHandles()
+    val operation = coroutineContext
+    val closer = launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+        try { kotlinx.coroutines.awaitCancellation() }
+        finally { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO + kotlinx.coroutines.NonCancellable) { handles.cancel() } }
+    }
+    try {
+        kotlinx.coroutines.runInterruptible(kotlinx.coroutines.Dispatchers.IO) {
+            importFiles(resolver, current, uris, { operation.ensureActive() }, handles)
+        }.also { operation.ensureActive() }
+    } finally {
+        kotlinx.coroutines.withContext(kotlinx.coroutines.NonCancellable) { closer.cancelAndJoin() }
     }
 }
 

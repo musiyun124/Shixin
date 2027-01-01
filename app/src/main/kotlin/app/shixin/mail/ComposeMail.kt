@@ -85,16 +85,24 @@ import kotlinx.coroutines.sync.withLock
                 Text(text = "${item.account.address} → ${d.to.ifBlank { "未填收件人" }}",
                     kind = CouiTextKind.ItemSummary, color = colors.onSurfaceVariant,
                     maxLines = 2, overflow = TextOverflow.Ellipsis)
-                if(d.uncertain) T("上次发送结果待核对，请先查看已发送邮件",13,lines=3)
+                if(d.accepted) T("服务器已接受邮件，本地草稿尚未清除，请勿重发",13,lines=3)
+                else if(d.uncertain) T("上次发送结果待核对，请先查看已发送邮件",13,lines=3)
             }) {
             Text(text = d.subject.ifBlank { "（无主题）" }, kind = CouiTextKind.ItemTitle,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
-        Row { Action("继续编辑",enabled){edit(item)};Action("删除草稿",enabled){remove=item} }
+        Row { Action(if (d.accepted) "查看草稿" else "继续编辑",enabled){edit(item)};Action("删除草稿",enabled){remove=item} }
     }
     remove?.let { item -> Confirm("删除本地草稿？",item.draft.subject.ifBlank { "（无主题）" },"删除",{remove=null}){
         remove=null; scope.launch {
             try { withContext(Dispatchers.IO){vault.dropDraft(item.account,item.draft)};drafts=drafts-item }
+            catch(e: DraftVersionChanged) {
+                error="草稿已被另一编辑器更新，本次未删除；列表已刷新，请核对后重试"
+                try { drafts=withContext(Dispatchers.IO){accounts.flatMap { vault.drafts(it) }} }
+                catch (_: Exception) { error="草稿已变化，本次未删除；列表刷新失败，请返回后重试" }
+            }
+            catch(e: DeliveryAlreadyRunning){error="草稿正在发送，本次未删除，请等待发送结果"}
+            catch(e: CancellationException){throw e}
             catch(e:Exception){error="未能删除草稿"}
         }
     } }
@@ -107,7 +115,7 @@ internal fun aiEditorSnapshotMatches(
     currentDraft: Draft,
     expectedAccount: Account?,
     currentAccount: Account?
-): Boolean = expectedDraft != null && expectedDraft == currentDraft && !currentDraft.uncertain &&
+): Boolean = expectedDraft != null && expectedDraft == currentDraft && !currentDraft.uncertain && !currentDraft.accepted &&
     expectedAccount != null && currentAccount != null &&
     expectedAccount.owner == currentAccount.owner &&
     expectedAccount.generation == currentAccount.generation &&
@@ -414,7 +422,7 @@ internal class MailEditorCloseHandle(
     val auth = remember { Identity.getAuthorizationClient(activity) }
 
     fun changeFiles(uris: List<android.net.Uri> = emptyList(), remove: FileSpec? = null) {
-        if (!stillCurrent() || sending || switching || translating || review != null || current == null ||
+        if (!stillCurrent() || d.accepted || sending || switching || translating || review != null || current == null ||
             (remove == null && uris.isEmpty())
         ) return
         val before = d
@@ -424,10 +432,8 @@ internal class MailEditorCloseHandle(
         message = ""
         scope.launch {
             try {
-                val imported = withContext(Dispatchers.IO) {
-                    importFiles(activity.contentResolver, before.files, uris)
-                }
-                if (attempt.get() != attemptId || !accountStillValid(account)) return@launch
+                val imported = importFilesCancellable(activity.contentResolver, before.files, uris)
+                if (!stillCurrent() || attempt.get() != attemptId || !accountStillValid(account)) return@launch
                 val next = before.copy(
                     files = before.files.filterNot { it.id == remove?.id } + imported.map { it.spec }
                 )
@@ -479,7 +485,7 @@ internal class MailEditorCloseHandle(
             finish("发件账号已变化或已移除，未保存草稿")
             return
         }
-        if (d.blank) {
+        if (d.accepted || d.blank) {
             finish("")
             return
         }
@@ -522,7 +528,7 @@ internal class MailEditorCloseHandle(
             finish("发件账号已变化或已移除，未保存草稿")
             return
         }
-        val dirty = if (embedded) readerDraftDirty(baseline, d) else !d.blank
+        val dirty = !d.accepted && (if (embedded) readerDraftDirty(baseline, d) else !d.blank)
         if (!dirty) {
             finish("")
             return
@@ -573,61 +579,83 @@ internal class MailEditorCloseHandle(
         delivering = true
         val before = persistence
         scope.launch {
-            var submitted: PreparedDelivery? = null
-            val cleared = try {
-                withContext(Dispatchers.IO) {
-                    val (credential, ready) = lock.withLock {
+            // Result handling is detached from UI liveness, not from structured
+            // concurrency: the local non-cancellable IO block always finishes once.
+            var credential = ""
+            var settings = account.settings
+            val outcome = try {
+                completeDelivery(
+                    prepare = {
+                        if (exited.get() || attempt.get() != attemptId) throw SenderChangedException()
                         stores.withDraftAccounts(null, account) {
-                            // Resolve all local prerequisites before committing the marker.
-                            val secret = if (account.oauth) requireNotNull(token)
-                                else stores.db(account.slot).info().getString("key")
-                            secret to before.prepareDelivery(draftRows, account, snapshot) {
-                                accountsForAttempt(attemptId)
+                            val info = stores.db(account.slot).info()
+                            credential = if (account.oauth) requireNotNull(token) else info.getString("key")
+                            settings = AccountSettings.from(info, account.address, account.oauth)
+                            before.prepareDelivery(draftRows, account, snapshot) {
+                                if (exited.get() || attempt.get() != attemptId) throw SenderChangedException()
+                                latestAccounts.get()
                             }
                         }
-                    }
-                    // No editor, account or vault lock crosses transport IO.
-                    ensureActive()
-                    if (attempt.get() != attemptId || !accountStillValid(account)) throw SenderChangedException()
-                    submitted = ready
-                    if (account.oauth) sendGoogle(account, credential, snapshot, ready.files)
-                    else smtpSend(account.address, credential, snapshot, ready.files)
-                    ready.clearAccepted(draftRows, { accountsForAttempt(attemptId) }) { owner, clear ->
-                        stores.withDraftAccounts(null, owner, clear)
-                    }
-                }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                if (!stillCurrent()) return@launch
-                val sent = submitted
-                if (sent == null) {
-                    // Preparation failed: retain the previous baseline and uncertainty.
-                    // A conflicting newer draft must never be replaced by this snapshot.
-                    if (e is SenderChangedException) {
-                        finish("发件账号已变化或已移除，未发送")
-                        return@launch
-                    }
-                    message = when (e) {
+                    },
+                    canSubmit = {
+                        !exited.get() && attempt.get() == attemptId && accountStillValid(account) &&
+                            stores.withDraftAccounts(null, account) {
+                                AccountSettings.from(stores.db(account.slot).info(), account.address, account.oauth) == settings
+                            }
+                    },
+                    transport = { ready, canSubmit ->
+                        if (account.oauth) sendGoogle(account, credential, snapshot, ready.files, settings, canSubmit)
+                        else smtpSendWith(account.address, credential, account.address, snapshot, ready.files, settings, canSubmit)
+                    },
+                    rows = draftRows,
+                    // Cleanup deliberately does NOT depend on editor liveness. Disk
+                    // identity + generation + exact attempt version are still checked.
+                    currentAccounts = { latestAccounts.get() },
+                    withLockedAccount = { owner, action -> stores.withDraftAccounts(null, owner, action) }
+                )
+            } finally {
+                if (!exited.get() && attempt.get() == attemptId) delivering = false
+            }
+            if (!stillCurrent()) return@launch
+            when (outcome) {
+                is DeliveryOutcome.Accepted -> finish(
+                    if (outcome.cleared) "" else "服务器已接受邮件，本地草稿未清除，请勿重发"
+                )
+                is DeliveryOutcome.PreparationFailed -> {
+                    message = when (outcome.error) {
+                        is SenderChangedException -> "发件账号或设置已变化，本次未发送"
+                        is DeliveryAlreadyRunning -> "此草稿正在另一编辑器发送，请等待后返回草稿列表核对"
+                        is DeliveryAlreadyAccepted -> "服务器已接受此邮件，请勿重发"
                         is DraftVersionChanged -> "本地草稿已变化或已删除，本次未发送。请返回草稿列表核对。"
                         is FileUnavailable -> "草稿附件读取失败，未发送。请移除后重新添加附件。"
                         else -> "发送准备失败，本次未发送。请检查本地存储。"
                     }
-                } else {
-                    persistence = sent.marked
-                    d = sent.saved.draft
-                    message = when (e) {
-                        is javax.mail.AuthenticationFailedException -> "SMTP 登录失败，请核对 SMTP 服务及授权码"
-                        is NeedsConsent, is SendRejected -> "Gmail 未确认发送，请先核对「已发送」邮件，再检查 Gmail 授权"
-                        else -> "未确认发送结果。草稿已保留，重发前请先核对已发送邮件。"
-                    }
+                    sending = false
+                    if (!accountStillValid(account)) finish(message)
                 }
-                if (!accountStillValid(account)) finish(message) else sending = false
-                return@launch
-            } finally {
-                if (attempt.get() == attemptId) delivering = false
+                is DeliveryOutcome.NotSubmitted -> {
+                    persistence = outcome.retained
+                    d = checkNotNull(outcome.retained.saved).draft
+                    val reason = when (outcome.error) {
+                        is javax.mail.AuthenticationFailedException -> "SMTP 登录失败，请核对 SMTP 服务及授权码。"
+                        is NeedsConsent, is SendRejected -> "Gmail 拒绝本次请求，请检查 Gmail 授权。"
+                        is SenderChangedException -> "发件账号、设置或编辑器已变化。"
+                        else -> "传输准备或连接失败。"
+                    }
+                    message = reason + if (outcome.restored) {
+                        if (d.uncertain) "本次未发送；更早的发送结果仍待核对。" else "本次未发送，草稿已保留。"
+                    } else "本次未发送，但本地状态未能恢复，请返回草稿列表核对。"
+                    sending = false
+                    if (!accountStillValid(account)) finish(message)
+                }
+                is DeliveryOutcome.Unknown -> {
+                    persistence = outcome.retained
+                    d = checkNotNull(outcome.retained.saved).draft
+                    message = "未确认发送结果。草稿已保留，重发前请先核对已发送邮件。"
+                    sending = false
+                    if (!accountStillValid(account)) finish(message)
+                }
             }
-            if (stillCurrent()) finish(if (cleared) "" else "服务器已接受邮件，本地草稿未清除，请勿重发")
         }
     }
 
@@ -643,7 +671,7 @@ internal class MailEditorCloseHandle(
     }
 
     fun send(snapshot: Draft) {
-        if (!stillCurrent() || review !== snapshot || sending || switching) return
+        if (!stillCurrent() || review !== snapshot || snapshot.accepted || d.accepted || sending || switching) return
         if (current == null) {
             finish("发件账号已变化或已移除，未发送")
             return
@@ -706,7 +734,7 @@ internal class MailEditorCloseHandle(
     }
 
     fun chooseAccount(target: Account) {
-        if (!stillCurrent() || sending || switching || translating || review != null || awaiting != null) return
+        if (!stillCurrent() || d.accepted || sending || switching || translating || review != null || awaiting != null) return
         if (current == null || askSaveDraft || aiReplyVisible.value || aiInsertPending != null) return
         val next = persistence.select(target, latestAccounts.get()) ?: run {
             message = "该发件账户已变化，请重试"
@@ -722,12 +750,12 @@ internal class MailEditorCloseHandle(
     BackHandler(enabled = !embedded) { onEditorBack() }
 
     val aiCanUse = !sending && !switching && !translating && current != null &&
-        review == null && awaiting == null && !askSaveDraft && !d.uncertain
+        review == null && awaiting == null && !askSaveDraft && !d.uncertain && !d.accepted
     val aiBusy = aiReplyVisible.value || aiInsertPending != null
-    val inputsEnabled = !sending && !switching && current != null && !aiBusy
+    // An accepted draft is a read-only local receipt, never a starting point for new content.
+    val inputsEnabled = !sending && !switching && current != null && !aiBusy && !d.accepted
     val bodyEnabled = inputsEnabled && !translating
-    val canSwitch = accounts.size > 1 && !sending && !translating && !switching && !aiBusy &&
-        review == null && awaiting == null && current != null
+    val canSwitch = accounts.size > 1 && bodyEnabled && review == null && awaiting == null
 
     val aiSnapshot = aiDraftSnapshot
     val aiMatches = aiEditorSnapshotMatches(aiSnapshot, d, aiAccountSnapshot, current)
@@ -834,7 +862,9 @@ internal class MailEditorCloseHandle(
     }
 
     val openReview: () -> Unit = {
-        if (stillCurrent() && !sending && !switching && !translating && !askSaveDraft && review == null) {
+        if (d.accepted) {
+            message = "服务器已接受此邮件，请勿重发。可返回草稿列表清理本地副本。"
+        } else if (stillCurrent() && !sending && !switching && !translating && !askSaveDraft && review == null) {
             message = ""
             review = runCatching { d.checked() }.getOrElse {
                 message = "请填写有效且不重复的收件地址，并填写正文或添加附件。多人用逗号分隔。"
@@ -896,8 +926,8 @@ internal class MailEditorCloseHandle(
             Column(
                 Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 8.dp)
             ) {
-                if (d.uncertain) {
-                    T("此前尝试过发送，请先核对邮箱，避免重复发送。", 12, c = colors.onSurfaceVariant,
+                if (d.accepted || d.uncertain) {
+                    T(if (d.accepted) "服务器已接受邮件，此副本只读。请勿重发，可在草稿列表删除。" else "此前尝试过发送，请先核对邮箱，避免重复发送。", 12, c = colors.onSurfaceVariant,
                         m = Modifier.padding(horizontal = 16.dp, vertical = 4.dp), lines = 2)
                 }
                 RecipientEditor(
@@ -914,7 +944,7 @@ internal class MailEditorCloseHandle(
             Column(
                 Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 16.dp)
             ) {
-                MailForm(footer = if (d.uncertain) "此前尝试过发送，请先核对邮箱，避免重复发送。" else null) {
+                MailForm(footer = if (d.accepted) "服务器已接受邮件，此副本只读。请勿重发，可在草稿列表删除。" else if (d.uncertain) "此前尝试过发送，请先核对邮箱，避免重复发送。" else null) {
                     RecipientEditor(
                         "收件人", d.to, inputsEnabled, book,
                         RecipientField.TO, vault

@@ -267,7 +267,7 @@ internal fun LazyListScope.folderItems(feed:FolderFeed, results:List<FolderMessa
         items(count=localDrafts.size,key={localDraftKey(localDrafts[it])},contentType={"local-draft"}) { index ->
             val entry=localDrafts[index]
             val d=entry.draft
-            val letter=remember(entry){Letter(0L,d.to.ifBlank{"未填写收件人"},d.subject.ifBlank{"（无主题）"},0L,false,false,d.body,entry.account.slot)}
+            val letter=remember(entry){Letter(0L,d.to.ifBlank{"未填写收件人"},localDraftTitle(d),0L,false,false,d.body,entry.account.slot)}
             val row=remember(entry){InboxRow(letter,"")}
             val selecting=selected!=null
             val key=localDraftKey(entry)

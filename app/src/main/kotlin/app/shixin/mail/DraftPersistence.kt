@@ -32,22 +32,32 @@ internal class DraftPersistence private constructor(
     constructor(start: EditDraft) : this(start.account, start.takeIf { it.persisted }, emptyList())
 
     fun select(target: Account, accounts: List<Account>): DraftPersistence? {
-        if (accounts.composeAccount(sender) == null) return null
+        if (saved?.draft?.accepted == true || accounts.composeAccount(sender) == null) return null
         val live = accounts.composeAccount(target) ?: return null
         return if (live.slot == sender.slot) this else DraftPersistence(live, saved, pending)
     }
 
-    fun changeFiles(imported: List<MailFile>, remove: FileSpec?): DraftPersistence =
-        DraftPersistence(sender, saved, pending.filterNot { it.spec.id == remove?.id } + imported)
+    fun changeFiles(imported: List<MailFile>, remove: FileSpec?): DraftPersistence {
+        require(saved?.draft?.accepted != true)
+        return DraftPersistence(sender, saved, pending.filterNot { it.spec.id == remove?.id } + imported)
+    }
 
     fun persist(
         rows: DraftRows, target: Account, snapshot: Draft, currentAccounts: () -> List<Account>
     ): DraftPersistence {
-        require(!snapshot.blank)
+        // Accepted rows are immutable receipts. Only the delivery path can create one.
+        require(!snapshot.blank && !snapshot.accepted && saved?.draft?.accepted != true)
+        // Ordinary saves may edit content, never downgrade delivery evidence.
+        saved?.draft?.let { previous ->
+            require(!previous.uncertain || snapshot.uncertain)
+            require(previous.deliveryAttempt == snapshot.deliveryAttempt)
+        }
         if (listOf(sender).composeAccount(target) == null) throw SenderChangedException()
         rows.commitDraft(saved?.account, saved?.draft, target, snapshot, pending) {
             // In-memory only. Check again before committing, so a stale attempt rolls back.
             val live = currentAccounts()
+            saved?.let { DeliveryClaims.checkEditable(it.account, it.draft) }
+            DeliveryClaims.checkEditable(target, snapshot)
             if (live.composeAccount(target) == null) throw SenderChangedException()
             if (saved != null) check(live.composeAccount(saved.account) != null)
         }
@@ -62,32 +72,73 @@ internal class DraftPersistence private constructor(
         check(saved != null && saved.draft == snapshot && !snapshot.blank && pending.isEmpty() &&
             listOf(saved.account).composeAccount(target) != null)
         if (listOf(sender).composeAccount(target) == null) throw SenderChangedException()
-        val marked = EditDraft(target, snapshot.copy(uncertain = true), persisted = true)
-        return saved.withSavedVersion(rows, currentAccounts) {
-            // Compare before loading files: a concurrent edit may have replaced them.
-            val files = try {
-                rows.loadDraftFiles(target, snapshot)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) {
-                throw FileUnavailable()
+        if (snapshot.accepted) throw DeliveryAlreadyAccepted()
+        val attempt = DeliveryClaims.claim(target, snapshot)
+        val marked = EditDraft(target, snapshot.copy(uncertain = true, deliveryAttempt = attempt), persisted = true)
+        try {
+            return saved.withSavedVersion(rows, currentAccounts) {
+                // Compare before loading files: a concurrent edit may have replaced them.
+                val files = try {
+                    rows.loadDraftFiles(target, snapshot)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (_: Exception) {
+                    throw FileUnavailable()
+                }
+                rows.write(target.owner, LocalVault.DRAFT, snapshot.id, marked.draft.serialize())
+                PreparedDelivery(DraftPersistence(marked), files, saved)
             }
-            rows.write(target.owner, LocalVault.DRAFT, snapshot.id, marked.draft.serialize())
-            PreparedDelivery(DraftPersistence(marked), files)
+        } catch (e: Throwable) {
+            DeliveryClaims.release(target, snapshot, attempt)
+            throw e
         }
     }
 }
 
-internal class PreparedDelivery(val marked: DraftPersistence, val files: List<MailFile>) {
+internal class PreparedDelivery(
+    val marked: DraftPersistence, val files: List<MailFile>, private val previous: EditDraft
+) {
     val saved = checkNotNull(marked.saved)
 
-    // Only called after transport acceptance. Even a generation change while
-    // acquiring the slot lock is a cleanup failure, never an unsent message.
+    fun release() = DeliveryClaims.release(saved.account, saved.draft, saved.draft.deliveryAttempt)
+
+    // Restore the exact pre-attempt snapshot, including any OLDER uncertainty.
+    // This is not an unconditional clear and can never overwrite a concurrent edit.
+    fun restoreNotSubmitted(
+        rows: DraftRows, currentAccounts: () -> List<Account>,
+        withLockedAccount: (Account, () -> Unit) -> Unit
+    ): DraftPersistence? = replace(rows, currentAccounts, withLockedAccount, previous.draft)
+
+    fun recordAccepted(
+        rows: DraftRows, currentAccounts: () -> List<Account>,
+        withLockedAccount: (Account, () -> Unit) -> Unit
+    ): PreparedDelivery? = replace(rows, currentAccounts, withLockedAccount,
+        saved.draft.copy(accepted = true, uncertain = true))?.let { PreparedDelivery(it, files, previous) }
+
+    private fun replace(
+        rows: DraftRows, currentAccounts: () -> List<Account>,
+        withLockedAccount: (Account, () -> Unit) -> Unit, next: Draft
+    ): DraftPersistence? = try {
+        // Once accepted, this version can only be cleared, never rolled back.
+        check(!saved.draft.accepted)
+        withLockedAccount(saved.account) {
+            saved.withSavedVersion(rows, currentAccounts) {
+                rows.write(saved.account.owner, LocalVault.DRAFT, saved.draft.id, next.serialize())
+            }
+        }
+        DraftPersistence(EditDraft(saved.account, next, persisted = true))
+    } catch (_: Exception) {
+        // Cancellation is a local persistence failure too; it must not erase acceptance.
+        null
+    }
+
+    // A durable accepted marker is written in a separate transaction BEFORE deletion.
+    // A failed delete therefore leaves a clearly accepted draft, never retryable failure.
     fun clearAccepted(
         rows: DraftRows, currentAccounts: () -> List<Account>,
         withLockedAccount: (Account, () -> Unit) -> Unit
     ): Boolean = try {
-        check(saved.draft.uncertain)
+        check(saved.draft.accepted && saved.draft.uncertain && saved.draft.deliveryAttempt.isNotBlank())
         withLockedAccount(saved.account) {
             saved.withSavedVersion(rows, currentAccounts) {
                 rows.removeKind(saved.account.owner, saved.draft.fileKind)
@@ -95,8 +146,6 @@ internal class PreparedDelivery(val marked: DraftPersistence, val files: List<Ma
             }
         }
         true
-    } catch (e: CancellationException) {
-        throw e
     } catch (_: Exception) {
         false
     }

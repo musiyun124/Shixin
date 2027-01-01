@@ -28,6 +28,15 @@ internal fun draftScope(slot: Int, accounts: List<Account>): DraftScope = DraftS
 
 internal fun localDraftKey(edit: EditDraft): String = "local:${edit.account.owner}:${edit.draft.id}"
 
+internal fun localDraftTitle(draft: Draft): String {
+    val subject = draft.subject.ifBlank { "（无主题）" }
+    return when {
+        draft.accepted -> "[已接受·勿重发] $subject"
+        draft.uncertain -> "[待核对] $subject"
+        else -> subject
+    }
+}
+
 private fun Draft.matchesDraft(query: String): Boolean = query.isEmpty() ||
     to.contains(query, true) || cc.contains(query, true) || bcc.contains(query, true) ||
     subject.contains(query, true) || body.contains(query, true)
@@ -79,6 +88,9 @@ internal class DraftDeletion(
     fun removeLocal(read: (owner: String, id: String) -> String?,
                     remove: (owner: String, fileKind: String, id: String) -> Unit) {
         for (entry in locals) {
+            // Same transaction as validation/deletion. A live transport owns its
+            // marker until the durable outcome is recorded; do not erase evidence.
+            DeliveryClaims.checkEditable(entry.account, entry.draft)
             val id = entry.draft.id
             check(parseDraft(id, checkNotNull(read(entry.account.owner, id))) == entry.draft)
         }
